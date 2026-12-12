@@ -2,6 +2,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>TrackCrate</string>
 <key>CFBundleIdentifier</key><string>local.yiwang.trackcrate</string>
+<key>CFBundleIconFile</key><string>TrackCrate.icns</string>
 <key>CFBundleName</key><string>TrackCrate</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>

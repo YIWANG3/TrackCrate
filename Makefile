@@ -6,6 +6,7 @@ build:
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	swiftc $(FLAGS) $(SOURCES) -o $(APP)/Contents/MacOS/TrackCrate
 	cp Resources/Info.plist $(APP)/Contents/
+	cp Resources/TrackCrate.icns $(APP)/Contents/Resources/
 	cp -R Resources/Playlists $(APP)/Contents/Resources/
 	codesign --force --sign - $(APP)
 	codesign --verify $(APP)
