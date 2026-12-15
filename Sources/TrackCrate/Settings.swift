@@ -1,0 +1,665 @@
+import SwiftUI
+import AppKit
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "自动"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+enum WindowMode: String, CaseIterable, Identifiable {
+    case floating
+    case notch
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .floating: return "页面悬浮"
+        case .notch: return "刘海吸顶"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .floating: return "置顶悬浮，自由拖动"
+        case .notch: return "贴合刘海，悬停弹出"
+        }
+    }
+}
+
+@MainActor
+final class AppSettings: ObservableObject {
+    private let defaults = UserDefaults.standard
+
+    @Published var windowMode: WindowMode {
+        didSet { defaults.set(windowMode.rawValue, forKey: "windowMode") }
+    }
+    @Published var archivePath: String {
+        didSet { defaults.set(archivePath, forKey: "archivePath") }
+    }
+    @Published var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: "appearance") }
+    }
+    @Published var autoClearInput: Bool {
+        didSet { defaults.set(autoClearInput, forKey: "autoClearInput") }
+    }
+    @Published var maxBatchSize: Int {
+        didSet { defaults.set(maxBatchSize, forKey: "maxBatchSize") }
+    }
+    @Published var cliTimeout: Double {
+        didSet { defaults.set(cliTimeout, forKey: "cliTimeout") }
+    }
+    @Published var alwaysConfirmMatch: Bool {
+        didSet { defaults.set(alwaysConfirmMatch, forKey: "alwaysConfirmMatch") }
+    }
+    @Published var ocrInterval: Int {
+        didSet { defaults.set(ocrInterval, forKey: "ocrInterval") }
+    }
+    @Published var ocrMaxMinutes: Int {
+        didSet { defaults.set(ocrMaxMinutes, forKey: "ocrMaxMinutes") }
+    }
+    @Published var ocrRegion: OCRRegion {
+        didSet { defaults.set(ocrRegion.rawValue, forKey: "ocrRegion") }
+    }
+
+    init() {
+        self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
+        self.archivePath = defaults.string(forKey: "archivePath") ?? music.path
+        self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
+        let savedBatch = defaults.integer(forKey: "maxBatchSize")
+        self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
+        let savedTimeout = defaults.double(forKey: "cliTimeout")
+        self.cliTimeout = savedTimeout > 0 ? savedTimeout : 150
+        self.alwaysConfirmMatch = defaults.bool(forKey: "alwaysConfirmMatch")
+        let savedInterval = defaults.integer(forKey: "ocrInterval")
+        self.ocrInterval = savedInterval > 0 ? savedInterval : 6
+        let savedMinutes = defaults.integer(forKey: "ocrMaxMinutes")
+        self.ocrMaxMinutes = savedMinutes > 0 ? savedMinutes : 60
+        self.ocrRegion = OCRRegion(rawValue: defaults.string(forKey: "ocrRegion") ?? "") ?? .bottom
+    }
+
+    var archiveURL: URL {
+        let trimmed = archivePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return music }
+        return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    var displayArchivePath: String {
+        let path = archiveURL.path
+        if path.hasPrefix(home.path) {
+            return "~" + path.dropFirst(home.path.count)
+        }
+        return path
+    }
+
+    var archiveFolderName: String {
+        archiveURL.lastPathComponent.isEmpty ? "BGM" : archiveURL.lastPathComponent
+    }
+
+    var engineConfig: EngineConfig {
+        EngineConfig(
+            cliTimeout: cliTimeout,
+            ocrInterval: ocrInterval,
+            ocrMaxMinutes: ocrMaxMinutes,
+            ocrRegion: ocrRegion
+        )
+    }
+
+    func chooseArchiveFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "选择音乐归档目录"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = archiveURL
+        if panel.runModal() == .OK, let url = panel.url {
+            archivePath = url.path
+        }
+    }
+
+    func resetArchiveFolder() {
+        archivePath = music.path
+    }
+}
+
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case ai
+    case download
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .general: return "通用"
+        case .ai: return "AI 与工具"
+        case .download: return "下载与识别"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .ai: return "cpu.fill"
+        case .download: return "waveform"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var settings: AppSettings
+    let onClose: () -> Void
+    @State private var tab: SettingsTab = .general
+    @Namespace private var tabNamespace
+    @Namespace private var appearanceNamespace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch tab {
+                    case .general: generalTab
+                    case .ai: aiTab
+                    case .download: downloadTab
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 22)
+            }
+            .id(tab)
+        }
+        .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+    }
+
+    private var header: some View {
+        HStack {
+            GhostIconButton(symbol: "xmark.circle.fill", help: "关闭设置", size: 15) {
+                onClose()
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                ForEach(SettingsTab.allCases) { item in
+                    let active = tab == item
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { tab = item }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .frame(width: 14, height: 14)
+                            Text(item.label)
+                                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
+                        .foregroundStyle(active ? .primary : .secondary)
+                        .background {
+                            if active {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.11))
+                                    .matchedGeometryEffect(id: "settingsTab", in: tabNamespace)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                }
+            }
+            .padding(3)
+            .background(Color.primary.opacity(0.05), in: .capsule)
+            Spacer(minLength: 0)
+            Color.clear.frame(width: 28, height: 28)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 58)
+        .background { WindowDragArea() }
+    }
+
+    // MARK: - General Tab
+
+    private var generalTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsSectionLabel("窗口形态")
+            HStack(spacing: 10) {
+                ForEach(WindowMode.allCases) { mode in
+                    WindowModeCard(
+                        mode: mode,
+                        selected: settings.windowMode == mode
+                    ) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            settings.windowMode = mode
+                        }
+                    }
+                }
+            }
+
+            SettingsSectionLabel("偏好设置")
+            SettingsCard {
+                SettingRow(title: "归档目录", subtitle: settings.displayArchivePath, monospacedSubtitle: true) {
+                    HStack(spacing: 6) {
+                        GhostButton("更改…") { settings.chooseArchiveFolder() }
+                        if settings.archiveURL.path != music.path {
+                            GhostButton("重置") { settings.resetArchiveFolder() }
+                        }
+                        GhostIconButton(symbol: "folder.fill", help: "在访达中打开", size: 14) { lib.reveal() }
+                    }
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "外观模式", subtitle: "悬浮窗液态玻璃随主题适配") {
+                    HStack(spacing: 2) {
+                        ForEach(AppAppearance.allCases) { mode in
+                            let selected = settings.appearance == mode
+                            Button {
+                                settings.appearance = mode
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: mode.symbol)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(mode.label)
+                                        .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                }
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .contentShape(Rectangle())
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .background {
+                                    if selected {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.11))
+                                            .matchedGeometryEffect(id: "appearanceTab", in: appearanceNamespace)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .pointerStyle(.link)
+                        }
+                    }
+                    .padding(2)
+                    .background(Color.primary.opacity(0.05), in: .capsule)
+                    .animation(.easeOut(duration: 0.14), value: settings.appearance)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "单次批量上限", subtitle: "单次最多连续处理的曲目数") {
+                    Menu {
+                        ForEach([10, 20, 30, 50, 100], id: \.self) { count in
+                            Button("\(count) 首") { settings.maxBatchSize = count }
+                        }
+                    } label: {
+                        Text("\(settings.maxBatchSize) 首")
+                            .monospacedDigit()
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .pointerStyle(.link)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "完成后自动清空输入", subtitle: "全部成功且无跳过时清空输入框") {
+                    Toggle("", isOn: $settings.autoClearInput)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(trackAccent)
+                        .pointerStyle(.link)
+                }
+            }
+        }
+    }
+
+    // MARK: - AI & Tools Tab
+
+    private var aiTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsSectionLabel("AI 引擎")
+            SettingsCard {
+                SettingRow(title: "默认 CLI 后端", subtitle: "用于解析自然语言、核对版本与 OCR 整理") {
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(lib.tools.backends, id: \.self) { name in
+                                Button(labels[name] ?? name) {
+                                    lib.backend = name
+                                    lib.check = ""
+                                }
+                            }
+                        } label: {
+                            Text(labels[lib.backend] ?? "未检测到")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 6)
+                                .frame(height: 26)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
+
+                        WhisperActionButton(
+                            title: lib.check.isEmpty ? "测试连接" : lib.check,
+                            enabled: !lib.testing && !lib.working && !lib.backend.isEmpty
+                        ) {
+                            lib.test()
+                        }
+                    }
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "请求超时", subtitle: "单次 CLI 推理最长等待时间") {
+                    Menu {
+                        ForEach([60, 120, 150, 240, 300], id: \.self) { sec in
+                            Button("\(sec) 秒") { settings.cliTimeout = Double(sec) }
+                        }
+                    } label: {
+                        Text("\(Int(settings.cliTimeout)) 秒")
+                            .monospacedDigit()
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .pointerStyle(.link)
+                }
+            }
+
+            if !lib.check.isEmpty && !lib.checkError.isEmpty {
+                Text(lib.checkError)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+            }
+
+            HStack {
+                SettingsSectionLabel("本地依赖检测")
+                Spacer()
+                GhostButton("重新检测", symbol: "arrow.clockwise") {
+                    lib.refresh()
+                }
+                .disabled(lib.testing || lib.working)
+            }
+
+            SettingsCard {
+                let allTools = ["codex", "claude", "gemini", "yt-dlp", "ffmpeg", "ffprobe"]
+                ForEach(Array(allTools.enumerated()), id: \.element) { idx, tool in
+                    let path = lib.tools.find(tool)
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(path == nil ? Color.secondary.opacity(0.32) : Color.mint)
+                            .frame(width: 7, height: 7)
+                        Text(labels[tool] ?? tool)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .frame(width: 90, alignment: .leading)
+                        Spacer()
+                        Text(path ?? "未检测到")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(path == nil ? .tertiary : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    if idx < allTools.count - 1 {
+                        SettingsRowDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Download & OCR Tab
+
+    private var downloadTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsSectionLabel("音源匹配")
+            SettingsCard {
+                SettingRow(title: "始终人工确认候选音源", subtitle: "开启后每首都会展示候选列表供试听选择") {
+                    Toggle("", isOn: $settings.alwaysConfirmMatch)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(trackAccent)
+                        .pointerStyle(.link)
+                }
+            }
+
+            SettingsSectionLabel("B 站画面 OCR 识曲")
+            SettingsCard {
+                SettingRow(title: "抽帧间隔", subtitle: "间隔越短越不易漏歌名卡片，耗时略增") {
+                    Menu {
+                        ForEach([3, 6, 10, 15], id: \.self) { sec in
+                            Button("每 \(sec) 秒") { settings.ocrInterval = sec }
+                        }
+                    } label: {
+                        Text("每 \(settings.ocrInterval) 秒")
+                            .monospacedDigit()
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .pointerStyle(.link)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "识别最大时长", subtitle: "超长合集视频的抽帧截断上限") {
+                    Menu {
+                        ForEach([15, 30, 60, 120], id: \.self) { mins in
+                            Button("\(mins) 分钟") { settings.ocrMaxMinutes = mins }
+                        }
+                    } label: {
+                        Text("\(settings.ocrMaxMinutes) 分钟")
+                            .monospacedDigit()
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .pointerStyle(.link)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "画面裁剪区域", subtitle: "歌名卡片出现在上方或全屏时可切换") {
+                    Menu {
+                        ForEach(OCRRegion.allCases) { region in
+                            Button(region.label) { settings.ocrRegion = region }
+                        }
+                    } label: {
+                        Text(settings.ocrRegion.label)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .pointerStyle(.link)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Settings Components
+
+private struct SettingsSectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+    }
+}
+
+private struct SettingsCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
+        )
+    }
+}
+
+private struct SettingsRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.065))
+            .frame(height: 0.5)
+            .padding(.leading, 14)
+    }
+}
+
+private struct WindowModeCard: View {
+    let mode: WindowMode
+    let selected: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Mini macOS desktop wireframe preview
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: 54)
+                    if mode == .floating {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(selected ? trackAccent.opacity(0.28) : Color.primary.opacity(0.14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(selected ? trackAccent : Color.primary.opacity(0.2), lineWidth: 1)
+                            )
+                            .frame(width: 92, height: 26)
+                            .padding(.top, 14)
+                    } else {
+                        NotchShape(topCornerRadius: 4, bottomCornerRadius: 7)
+                            .fill(selected ? Color.black : Color.primary.opacity(0.32))
+                            .overlay(
+                                NotchShape(topCornerRadius: 4, bottomCornerRadius: 7)
+                                    .stroke(selected ? trackAccent : Color.clear, lineWidth: 1)
+                            )
+                            .frame(width: 84, height: 22)
+                    }
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(mode.label)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(mode.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(selected ? trackAccent : Color.secondary.opacity(0.35))
+                }
+            }
+            .padding(12)
+            .contentShape(Rectangle())
+            .background(
+                Color.primary.opacity(selected ? 0.08 : (hover ? 0.06 : 0.04)),
+                in: .rect(cornerRadius: 14)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(selected ? trackAccent.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: selected ? 1.2 : 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hover = $0 }
+    }
+}
+
+private struct SettingRow<Control: View>: View {
+    let title: String
+    let subtitle: String
+    var monospacedSubtitle: Bool = false
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(subtitle)
+                    .font(monospacedSubtitle ? .system(size: 11.5, design: .monospaced) : .system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}

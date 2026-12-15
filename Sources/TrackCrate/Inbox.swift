@@ -1,247 +1,770 @@
 import SwiftUI
 import AppKit
 
-private let ink = Color(red:0.092,green:0.095,blue:0.105)
-private let tile = Color.white.opacity(0.05)
-private let accent = Color(red:1,green:0.61,blue:0.34)
+let trackAccent = Color(red: 0.28, green: 0.56, blue: 1.0)
 
-struct Inbox:View {
-    @ObservedObject var lib:Downloader
-    @State private var settings = false
-    @FocusState private var focused:Bool
-    private var bv:String? {Bili.id(lib.note.trimmingCharacters(in:.whitespacesAndNewlines))}
-    private var canSubmit:Bool {
-        !lib.working && !lib.note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
-        (lib.playlist.isEmpty || !lib.selected.isEmpty) && (lib.tools.missing.isEmpty || (lib.isPlaylist && lib.playlist.isEmpty))
-    }
-    var body:some View {
-        VStack(spacing:0) {
-            header
-            VStack(spacing:14) {
-                editor
-                actions
-            }.padding(.horizontal,22).padding(.bottom,18)
-            if !lib.status.isEmpty || !lib.entries.isEmpty || !lib.tools.missing.isEmpty {
-                Divider()
-                statusBar
-                results
-            }
-        }.frame(width:640)
-        .background(ink.ignoresSafeArea())
-        .onAppear {focused=true}
-    }
-    private var header:some View {
-        HStack(spacing:10) {
-            HStack(spacing:2.5) {
-                ForEach(Array([7,15,23,12,19,9].enumerated()),id:\.offset) { _,h in
-                    Capsule().fill(accent).frame(width:3,height:CGFloat(h))
-                }
-            }.accessibilityHidden(true)
-            Text("Track").font(.system(size:19,weight:.bold,design:.rounded)).tracking(0.4)
-            Text("Crate").font(.system(size:19,weight:.regular)).foregroundStyle(.secondary).padding(.leading,-9)
-            Spacer()
-            Button {lib.reveal()} label:{Label("下载目录",systemImage:"folder").frame(height:28)}
-                .help("~/Desktop/Music/BGM")
-            Divider().frame(height:14)
-            Button {settings.toggle()} label:{Image(systemName:"slider.horizontal.3").frame(width:28,height:28)}
-                .help("模型与工具").accessibilityLabel("模型与工具")
-                .popover(isPresented:$settings) {ToolSettings(lib:lib)}
-        }.buttonStyle(.plain).padding(.horizontal,22).frame(height:56)
-    }
-    private var editor:some View {
-        HStack(alignment:.top,spacing:10) {
-            if let bv, !lib.note.contains("\n") {
-                Image(systemName:"play.rectangle.fill").font(.title2).foregroundStyle(accent)
-                VStack(alignment:.leading,spacing:5) {
-                    Text("哔哩哔哩").font(.system(size:14,weight:.medium))
-                    Text(bv).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
-                }.help(lib.note)
-                Spacer()
+struct MainPanelRoot: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var wm: WindowManager
+
+    var body: some View {
+        Group {
+            if settings.windowMode == .notch {
+                NotchContainer(
+                    lib: lib,
+                    settings: settings,
+                    geo: wm.notchGeometry,
+                    expanded: wm.notchExpanded,
+                    onOpenSettings: { wm.openSettings() },
+                    onDismiss: { wm.hideMainWindow() },
+                    onHoverChanged: { wm.handleNotchHover($0) },
+                    onTapCollapsed: { wm.showMainWindow() }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .preferredColorScheme(.dark)
             } else {
-                ZStack(alignment:.topLeading) {
-                    TextEditor(text:$lib.note).focused($focused).scrollContentBackground(.hidden)
-                        .font(.system(size:15)).lineSpacing(3).disabled(lib.working)
-                        .accessibilityLabel("音乐描述、链接或歌单")
-                    if lib.note.isEmpty {
-                        Text("粘贴视频链接、歌单，或输入歌名和歌手")
-                            .font(.system(size:15)).foregroundStyle(.secondary).padding(.leading,5).allowsHitTesting(false)
-                    }
-                }.frame(height:lib.note.contains("\n") ? 100:46)
+                Inbox(
+                    lib: lib,
+                    settings: settings,
+                    isNotchMode: false,
+                    notchHeight: wm.notchGeometry.notchHeight,
+                    onOpenSettings: { wm.openSettings() },
+                    onDismiss: { wm.hideMainWindow() }
+                )
             }
-            Button {
-                if let value=NSPasteboard.general.string(forType:.string) {lib.note=value.trimmingCharacters(in:.whitespacesAndNewlines);focused=true}
-            } label:{Image(systemName:"doc.on.clipboard").frame(width:24,height:24)}
-                .help("粘贴并替换").accessibilityLabel("粘贴并替换")
-            if !lib.note.isEmpty {
-                Button {lib.note="";focused=true} label:{Image(systemName:"xmark.circle.fill").frame(width:22,height:24)}
-                    .help("清空").accessibilityLabel("清空")
-            }
-        }.disabled(lib.working).buttonStyle(.plain).padding(14)
-        .background(tile,in:.rect(cornerRadius:10))
-        .overlay(RoundedRectangle(cornerRadius:10).stroke(focused ? accent.opacity(0.55):.white.opacity(0.12)))
+        }
+        .environmentObject(wm)
     }
-    private var actions:some View {
-        HStack(spacing:18) {
-            Menu {
-                ForEach(lib.tools.backends,id:\.self) {name in
-                    Button(labels[name] ?? name){lib.backend=name;lib.check=""}
-                }
-            } label:{Label(labels[lib.backend] ?? "仅链接",systemImage:"cpu")}
-                .menuStyle(.borderlessButton).fixedSize().disabled(lib.working || lib.tools.backends.isEmpty)
-            Spacer()
-            if lib.working {
-                Button(lib.stopAfterCurrent ? "正在停止…" : "停止任务"){lib.stop()}.disabled(lib.stopAfterCurrent).frame(height:34)
+}
+
+private struct NotchContainer: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var settings: AppSettings
+    let geo: NotchGeometry
+    let expanded: Bool
+    let onOpenSettings: () -> Void
+    let onDismiss: () -> Void
+    let onHoverChanged: (Bool) -> Void
+    let onTapCollapsed: () -> Void
+
+    private var collapsedWidth: CGFloat {
+        geo.hasNotch ? (lib.working ? geo.notchWidth + 68 : geo.notchWidth) : 184
+    }
+
+    var body: some View {
+        let shape = NotchShape(
+            topCornerRadius: expanded ? 16 : 6,
+            bottomCornerRadius: expanded ? 24 : 12
+        )
+        ZStack(alignment: .top) {
+            if expanded {
+                Inbox(
+                    lib: lib,
+                    settings: settings,
+                    isNotchMode: true,
+                    notchHeight: geo.notchHeight,
+                    onOpenSettings: onOpenSettings,
+                    onDismiss: onDismiss
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else {
-                if bv != nil {
-                    Button("画面识别"){lib.submit(frames:true)}.help("本地抽帧识别前 60 分钟的曲名").disabled(!lib.tools.missing.isEmpty)
-                    Button("保存视频音轨"){lib.submit(original:true)}.help("直接保存原视频音轨，不分曲").disabled(!lib.tools.missing.isEmpty)
-                }
-                Button {lib.submit()} label:{
-                    HStack(spacing:8) {
-                        Text(lib.action).fontWeight(.semibold)
-                        Text("⌘↩").font(.caption).opacity(0.7)
-                    }.padding(.horizontal,15).frame(height:34)
-                    .foregroundStyle(canSubmit ? Color.black:Color.secondary)
-                    .background(canSubmit ? accent:tile,in:.rect(cornerRadius:8))
-                }.keyboardShortcut(.return,modifiers:.command).disabled(!canSubmit)
+                NotchCollapsedContent(lib: lib, geo: geo, width: collapsedWidth, onTap: onTapCollapsed)
+                    .transition(.opacity)
             }
-        }.buttonStyle(.plain)
-    }
-    @ViewBuilder private var results:some View {
-        if !lib.choices.isEmpty {
-            VStack(spacing:5) {
-                ForEach(lib.choices) {song in Candidate(song:song){lib.select(song)}}
-            }.padding(.horizontal,16).padding(.bottom,16)
-        } else if !lib.playlist.isEmpty && !lib.working {
-            ScrollView {
-                LazyVStack(spacing:1) {
-                    ForEach(lib.playlist.indices,id:\.self) {index in
-                        PlaylistRow(line:lib.playlist[index],selected:lib.selected.contains(index)) {
-                            if lib.selected.contains(index) {lib.selected.remove(index)}
-                            else if lib.selected.count < 30 {lib.selected.insert(index)}
-                        }
-                    }
-                }
-            }.frame(height:min(280,CGFloat(lib.playlist.count)*40)).padding(.horizontal,14).padding(.bottom,14)
-        } else if lib.entries.count == 1 {
-            DownloadResult(entry:lib.entries[0]).fixedSize(horizontal:false,vertical:true).padding(.horizontal,16).padding(.bottom,16)
-        } else if !lib.entries.isEmpty {
-            ScrollView {
-                LazyVStack {ForEach(lib.entries){entry in DownloadResult(entry:entry)}}
-            }.frame(height:min(260,CGFloat(lib.entries.count)*58)).padding(.horizontal,16).padding(.bottom,16)
+        }
+        .frame(width: expanded ? 644 : collapsedWidth, alignment: .top)
+        .frame(minHeight: geo.notchHeight, alignment: .top)
+        .background(Color.black, in: shape)
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.white.opacity(expanded ? 0.09 : 0), lineWidth: 0.5).allowsHitTesting(false))
+        .shadow(color: Color.black.opacity(expanded ? 0.48 : 0), radius: expanded ? 22 : 0, x: 0, y: 10)
+        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: expanded)
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: lib.working)
+        .onHover { hovering in
+            onHoverChanged(hovering)
         }
     }
-    private var statusBar:some View {
-        HStack(spacing:9) {
-            if lib.working && lib.choices.isEmpty {ProgressView().controlSize(.small)}
-            if !lib.tools.missing.isEmpty && lib.status.isEmpty {
-                Text("缺少 "+lib.tools.missing.joined(separator:"、")).foregroundStyle(.orange)
-            } else if lib.status.isEmpty {
-                Image(systemName:"folder").foregroundStyle(.secondary)
-                Text("~/Desktop/Music/BGM").foregroundStyle(.secondary)
-                Spacer()
-                Text("⌘ ↩  提交").foregroundStyle(.secondary)
+}
+
+private struct NotchCollapsedContent: View {
+    @ObservedObject var lib: Downloader
+    let geo: NotchGeometry
+    let width: CGFloat
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            if geo.hasNotch {
+                if lib.working {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 2) {
+                            ForEach(Array([5, 10, 14, 8].enumerated()), id: \.offset) { idx, h in
+                                Capsule()
+                                    .fill(trackAccent.opacity(0.8 + Double(idx % 2) * 0.2))
+                                    .frame(width: 2, height: CGFloat(h))
+                            }
+                        }
+                        .frame(width: 26)
+
+                        Spacer(minLength: geo.notchWidth)
+
+                        Group {
+                            if lib.total > 1 {
+                                Text("\(lib.current)/\(lib.total)")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                            } else {
+                                Circle()
+                                    .fill(trackAccent)
+                                    .frame(width: 6, height: 6)
+                            }
+                        }
+                        .frame(width: 26)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(width: width, height: geo.notchHeight)
+                } else {
+                    Color.clear
+                        .frame(width: width, height: geo.notchHeight)
+                }
             } else {
-                Text(lib.choices.isEmpty ? lib.status : "选择音源 · "+lib.candidateTitle)
-                    .lineLimit(1).truncationMode(.middle).help(lib.status)
-                Spacer()
-                if lib.working && lib.total>1 {
-                    Text("\(lib.current) / \(lib.total)").monospacedDigit().foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    HStack(spacing: 2) {
+                        ForEach(Array([5, 10, 14, 8, 12, 6].enumerated()), id: \.offset) { idx, h in
+                            Capsule()
+                                .fill(trackAccent.opacity(0.75 + Double(idx % 3) * 0.12))
+                                .frame(width: 2, height: CGFloat(h))
+                        }
+                    }
+                    if lib.working {
+                        Text(lib.total > 1 ? "\(lib.current)/\(lib.total)" : "处理中…")
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text("TrackCrate")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
                 }
-                if !lib.playlist.isEmpty && !lib.working {
-                    Button(lib.selected.isEmpty ? (lib.playlist.count>30 ? "选择前 30 首":"全选"):"取消全选") {
-                        lib.selected = lib.selected.isEmpty ? Set(lib.playlist.indices.prefix(30)):[]
-                    }.buttonStyle(.plain)
-                }
-                if !lib.choices.isEmpty {Button("跳过"){lib.select(nil)}.buttonStyle(.glass)}
-                if !lib.working && lib.playlist.isEmpty && !lib.entries.isEmpty {
-                    Button("关闭"){lib.entries=[];lib.status="";focused=true}.buttonStyle(.plain)
-                }
+                .frame(width: width, height: geo.notchHeight)
             }
-        }.font(.system(size:12,weight:.medium)).frame(height:32)
-            .padding(.horizontal,16).padding(.vertical,6)
+        }
+        .buttonStyle(.plain)
     }
 }
 
-private struct PlaylistRow:View {
-    let line:String
-    let selected:Bool
-    let toggle:()->Void
+struct GhostButton: View {
+    let title: String
+    var symbol: String? = nil
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hover = false
-    var body:some View {
-        Button(action:toggle) {
-            HStack(spacing:12) {
-                Image(systemName:selected ? "checkmark.circle.fill":"circle")
-                    .font(.system(size:16)).foregroundStyle(selected ? accent:.gray)
-                Text(Bili.query(line)).lineLimit(1)
-                Spacer()
-                Text(line.matches(of:/\d{1,3}:\d\d/).map{String($0.output)}.joined(separator:"  ·  "))
-                    .monospacedDigit().font(.caption).foregroundStyle(.secondary)
-            }.padding(.horizontal,12).frame(height:39)
-                .background(.white.opacity(hover ? 0.115 : selected ? 0.035:0),in:.rect(cornerRadius:11))
-        }.buttonStyle(.plain).onHover {hover=$0}.help(line)
+
+    init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .regular))
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .foregroundStyle(hover ? .primary : .secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(isEnabled ? .link : .default)
+        .onHover { hover = $0 }
     }
 }
 
-private struct Candidate:View {
-    let song:Song
-    let choose:()->Void
-    var body:some View {
-        HStack(spacing:12) {
-            AsyncImage(url:URL(string:"https://i.ytimg.com/vi/"+song.id+"/mqdefault.jpg")) { image in
-                image.resizable().scaledToFill()
-            } placeholder:{Image(systemName:"music.note").foregroundStyle(.secondary)}
-            .frame(width:100,height:56).background(.black.opacity(0.3)).clipShape(.rect(cornerRadius:9))
-            VStack(alignment:.leading,spacing:4) {
-                Text(song.title).fontWeight(.medium).lineLimit(2).help(song.title)
-                Text(song.channel).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-            }
-            Spacer()
-            Link(destination:URL(string:youtube+song.id)!) {Label("试听",systemImage:"arrow.up.right")}
-                .foregroundStyle(.secondary).help("在 YouTube 试听")
-            Button("下载",action:choose).buttonStyle(.glass)
-        }.padding(9).background(tile,in:.rect(cornerRadius:14))
+struct GhostIconButton: View {
+    let symbol: String
+    let help: String
+    var size: CGFloat = 15
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .frame(width: 28, height: 28)
+                .foregroundStyle(hover ? .primary : .secondary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(isEnabled ? .link : .default)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { hover = $0 }
     }
 }
 
-private struct DownloadResult:View {
-    let entry:Entry
-    var body:some View {
-        HStack(spacing:12) {
-            Image(systemName:entry.failed ? "exclamationmark.circle":"checkmark.circle")
-                .foregroundStyle(entry.failed ? Color.orange:Color.mint)
-            Text(entry.text).textSelection(.enabled).lineLimit(entry.failed ? nil:2).truncationMode(.middle)
-            Spacer()
-            if let url=entry.file {
-                Button {NSWorkspace.shared.activateFileViewerSelecting([url])} label:{Image(systemName:"folder")}
-                    .buttonStyle(.glass).help("在访达中显示")
-            }
-        }.padding(12).background(tile,in:.rect(cornerRadius:12))
-    }
-}
+struct WhisperActionButton: View {
+    let title: String
+    var shortcutHint: String? = nil
+    var enabled: Bool = true
+    let action: () -> Void
+    @State private var hover = false
 
-private struct ToolSettings:View {
-    @ObservedObject var lib:Downloader
-    var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Text("模型与工具").font(.headline)
-                Spacer()
-                Button("重新检测"){lib.refresh()}.disabled(lib.working)
-            }
-            ForEach(["codex","claude","gemini","yt-dlp","ffmpeg","ffprobe"],id:\.self) {tool in
-                HStack {
-                    Image(systemName:lib.tools.find(tool) == nil ? "minus.circle":"checkmark.circle.fill")
-                        .foregroundStyle(lib.tools.find(tool) == nil ? Color.secondary:.mint)
-                    Text(labels[tool] ?? tool).frame(width:90,alignment:.leading)
-                    Text(lib.tools.find(tool) ?? "未检测到").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                if let shortcutHint {
+                    Text(shortcutHint)
+                        .font(.system(size: 11, design: .monospaced))
+                        .opacity(0.65)
                 }
             }
-            Divider()
-            HStack {
-                Button("测试 "+(labels[lib.backend] ?? "后端")) {lib.test()}.disabled(lib.working || lib.backend.isEmpty)
-                Text(lib.check).font(.callout)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+            .foregroundStyle(enabled ? Color.primary : Color.secondary)
+            .glassEffect(
+                enabled
+                    ? .regular.tint(trackAccent.opacity(hover ? 0.34 : 0.22)).interactive()
+                    : .regular,
+                in: .capsule
+            )
+            .opacity(enabled ? 1 : 0.78)
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(enabled ? .link : .default)
+        .disabled(!enabled)
+        .onHover { hover = $0 }
+    }
+}
+
+struct Inbox: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var settings: AppSettings
+    let isNotchMode: Bool
+    var notchHeight: CGFloat = 32
+    let onOpenSettings: () -> Void
+    let onDismiss: () -> Void
+    @EnvironmentObject private var wm: WindowManager
+    @FocusState private var focused: Bool
+    @State private var editingLink = false
+
+    private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    private var canSubmit: Bool {
+        !lib.testing && !lib.working && !lib.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (lib.playlist.isEmpty || (!lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize)) && (lib.tools.missing.isEmpty || (lib.isPlaylist && lib.playlist.isEmpty))
+    }
+
+    var body: some View {
+        let hasDrawer = !lib.choices.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
+        let content = VStack(spacing: 0) {
+            header
+            editor
+                .padding(.leading, 22)
+                .padding(.trailing, 20)
+                .padding(.top, 2)
+                .padding(.bottom, 3)
+            if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
+                if lib.entries.count == 1 && lib.entries[0].failed && lib.choices.isEmpty && lib.playlist.isEmpty && !lib.working {
+                    ErrorBanner(text: lib.entries[0].text) {
+                        lib.entries = []
+                        lib.status = ""
+                        focused = true
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 2)
+                } else {
+                    statusRow
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, hasDrawer ? 3 : 0)
+                    results
+                }
             }
-        }.padding(20).frame(width:440).buttonStyle(.glass)
+            footerActions
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+        }
+        .padding(.horizontal, isNotchMode ? 12 : 0)
+        .frame(
+            minWidth: isNotchMode ? 644 : 480,
+            maxWidth: isNotchMode ? 644 : 960,
+            alignment: .top
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            wm.fitContent(height: height, notch: isNotchMode)
+        }
+
+        Group {
+            if isNotchMode {
+                content
+            } else {
+                content
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+        }
+        .onAppear { focused = !lib.working }
+        .onChange(of: lib.working) { _, busy in
+            if busy { editingLink = false }
+            focused = !busy && lib.playlist.isEmpty
+        }
+        .onChange(of: lib.note) { _, note in
+            if note.isEmpty { editingLink = false }
+        }
+        .onChange(of: settings.maxBatchSize) { _, cap in
+            if lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 2.5) {
+                    ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
+                        Capsule()
+                            .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
+                            .frame(width: 2.5, height: CGFloat(h))
+                    }
+                }
+                .accessibilityHidden(true)
+
+                HStack(spacing: 0) {
+                    Text("Track")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    Text("Crate")
+                        .font(.system(size: 15, weight: .regular, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .allowsHitTesting(false)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 2) {
+                GhostButton(settings.archiveFolderName, symbol: "folder", action: lib.reveal)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(settings.displayArchivePath)
+
+                GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onOpenSettings)
+                GhostIconButton(
+                    symbol: isNotchMode ? "chevron.up.circle" : "xmark.circle",
+                    help: isNotchMode ? "收起到顶部" : "隐藏窗口",
+                    action: onDismiss
+                )
+            }
+            .imageScale(.small)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, isNotchMode ? notchHeight + 6 : 16)
+        .padding(.bottom, 8)
+        .background { if !isNotchMode { WindowDragArea() } }
+    }
+
+    private var editor: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if !lib.playlist.isEmpty {
+                GhostButton("编辑原文", symbol: "pencil") {
+                    lib.playlist = []
+                    lib.selected = []
+                    lib.status = ""
+                    editingLink = true
+                }
+                Spacer()
+            } else if let bv, !lib.note.contains("\n"), !editingLink {
+                Button { editingLink = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(trackAccent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("哔哩哔哩视频")
+                                    .font(.system(size: 15, weight: .medium))
+                                Text(bv)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(lib.note)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(lib.working ? .default : .link)
+                .help("编辑链接")
+            } else {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $lib.note)
+                        .focused($focused)
+                        .onAppear { focused = !lib.working }
+                        .scrollContentBackground(.hidden)
+                        .font(.system(size: 16, weight: .regular))
+                        .lineSpacing(4)
+                        .disabled(lib.working)
+                        .accessibilityLabel("音乐描述、链接或歌单")
+                    if lib.note.isEmpty {
+                        Text("粘贴视频链接、歌单，或直接描述想找的歌…")
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 5)
+                            .padding(.top, 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(height: lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30))
+            }
+
+            if !lib.note.isEmpty {
+                GhostIconButton(symbol: "xmark.circle.fill", help: "清空", size: 12) {
+                    lib.note = ""
+                    focused = true
+                }
+            }
+        }
+        .disabled(lib.working)
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: 8) {
+            if lib.working && lib.choices.isEmpty {
+                ProgressView().controlSize(.small)
+            }
+            if !lib.tools.missing.isEmpty && lib.status.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.orange)
+                Text("缺少 " + lib.tools.missing.joined(separator: "、"))
+                    .foregroundStyle(.orange)
+            } else if !lib.status.isEmpty {
+                Text(lib.choices.isEmpty ? lib.status : "选择音源 · " + lib.candidateTitle)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(lib.status)
+            }
+            Spacer()
+            if lib.working && lib.total > 1 {
+                Text("\(lib.current) / \(lib.total)")
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+            if !lib.playlist.isEmpty && !lib.working {
+                Text("\(lib.selected.count) / \(min(settings.maxBatchSize, lib.playlist.count))").monospacedDigit().foregroundStyle(.secondary)
+                let cap = settings.maxBatchSize
+                GhostButton(lib.selected.isEmpty ? (lib.playlist.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
+                    lib.selected = lib.selected.isEmpty ? Set(lib.playlist.indices.prefix(cap)) : []
+                }
+            }
+            if !lib.choices.isEmpty {
+                GhostButton("跳过") { lib.select(nil) }
+            }
+            if !lib.working && lib.playlist.isEmpty && !lib.status.isEmpty {
+                GhostButton("关闭") {
+                    lib.entries = []
+                    lib.status = ""
+                    focused = true
+                }
+            }
+        }
+        .font(.system(size: 12))
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        if !lib.choices.isEmpty {
+            VStack(spacing: 4) {
+                ForEach(Array(lib.choices.enumerated()), id: \.element.id) { index, song in
+                    CandidateRow(song: song, recommended: index == 0) {
+                        lib.select(song)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 2)
+        } else if !lib.playlist.isEmpty && !lib.working {
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(lib.playlist.indices, id: \.self) { index in
+                        PlaylistRow(line: lib.playlist[index], selected: lib.selected.contains(index)) {
+                            if lib.selected.contains(index) {
+                                lib.selected.remove(index)
+                            } else if lib.selected.count < settings.maxBatchSize {
+                                lib.selected.insert(index)
+                            }
+                        }
+                        .disabled(!lib.selected.contains(index) && lib.selected.count >= settings.maxBatchSize)
+                    }
+                }
+            }
+            .frame(height: min(264, CGFloat(lib.playlist.count) * 38 - 2))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 2)
+        } else if lib.entries.count == 1 {
+            DownloadResultRow(entry: lib.entries[0])
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+        } else if !lib.entries.isEmpty {
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(lib.entries) { entry in
+                        DownloadResultRow(entry: entry)
+                    }
+                }
+            }
+            .frame(height: min(240, CGFloat(lib.entries.count) * 44 - 2))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 2)
+        }
+    }
+
+    private var footerActions: some View {
+        HStack(spacing: 6) {
+            Menu {
+                ForEach(lib.tools.backends, id: \.self) { name in
+                    Button(labels[name] ?? name) {
+                        lib.backend = name
+                        lib.check = ""
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text(labels[lib.backend] ?? "仅链接")
+                        .font(.system(size: 12.5))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .frame(height: 28)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .pointerStyle(lib.testing || lib.working || lib.tools.backends.isEmpty ? .default : .link)
+            .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
+
+            Spacer()
+
+            if lib.working {
+                GhostButton(lib.stopAfterCurrent ? "正在停止…" : "停止任务", symbol: "stop.circle.fill") {
+                    lib.stop()
+                }
+                .disabled(lib.stopAfterCurrent)
+            } else {
+                if bv != nil {
+                    GhostButton("画面识别", symbol: "viewfinder.circle.fill") {
+                        lib.submit(frames: true)
+                    }
+                    .help("本地抽帧识别前 \(settings.ocrMaxMinutes) 分钟的曲名")
+                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
+
+                    GhostButton("原音轨", symbol: "waveform.circle.fill") {
+                        lib.submit(original: true)
+                    }
+                    .help("直接保存原视频音轨，不分曲")
+                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
+                }
+
+                WhisperActionButton(title: lib.action, shortcutHint: "⌘↩", enabled: canSubmit) {
+                    lib.submit()
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+    }
+}
+
+private struct PlaylistRow: View {
+    let line: String
+    let selected: Bool
+    let toggle: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 11) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(trackAccent)
+                        .frame(width: 18)
+                } else {
+                    Circle()
+                        .fill(Color.secondary.opacity(hover ? 0.5 : 0.25))
+                        .frame(width: 7, height: 7)
+                        .frame(width: 18)
+                }
+                Text(Bili.query(line))
+                    .font(.system(size: 13.5, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+                Spacer()
+                Text(line.matches(of: /\d{1,3}:\d\d/).map { String($0.output) }.joined(separator: " · "))
+                    .monospacedDigit()
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .contentShape(Rectangle())
+            .background(
+                Color.primary.opacity(hover ? 0.065 : selected ? 0.035 : 0),
+                in: .rect(cornerRadius: 10)
+            )
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(isEnabled ? .link : .default)
+        .onHover { hover = $0 && isEnabled }
+        .help(isEnabled ? line : "已达到单批上限，请先取消其他曲目")
+    }
+}
+
+private struct CandidateRow: View {
+    let song: Song
+    let recommended: Bool
+    let choose: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: Engine.valid(song.id) ? URL(string: "https://i.ytimg.com/vi/" + song.id + "/mqdefault.jpg") : nil) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Image(systemName: "music.note")
+                    .font(.system(size: 14, weight: .light))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(width: 84, height: 48)
+            .background(Color.primary.opacity(0.06))
+            .clipShape(.rect(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .lineLimit(1)
+                    .help(song.title)
+                Text(song.channel + (recommended ? " · 推荐" : ""))
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Link(destination: URL(string: youtube + song.id)!) {
+                HStack(spacing: 3) {
+                    Text("试听")
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help("在 YouTube 试听")
+
+            Button(action: choose) {
+                Text("下载")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 54, height: 30)
+                    .background(trackAccent.opacity(0.24), in: Capsule())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .accessibilityLabel("下载 " + song.title)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .background(hover ? Color.primary.opacity(0.055) : .clear, in: .rect(cornerRadius: 14))
+        .onHover { hover = $0 }
+    }
+}
+
+private struct ErrorBanner: View {
+    let text: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(.orange)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(2)
+                .textSelection(.enabled)
+                .help(text)
+            Spacer(minLength: 6)
+            GhostIconButton(symbol: "xmark", help: "关闭提示", size: 11.5) {
+                onDismiss()
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.11), in: .rect(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.orange.opacity(0.24), lineWidth: 0.5)
+        )
+    }
+}
+
+private struct DownloadResultRow: View {
+    let entry: Entry
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(entry.failed ? Color.orange : Color.mint)
+            Text(entry.text)
+                .font(.system(size: 13))
+                .textSelection(.enabled)
+                .lineLimit(entry.failed ? 2 : 1)
+                .help(entry.text)
+                .truncationMode(.middle)
+            Spacer()
+            if let url = entry.file {
+                GhostIconButton(symbol: "folder.fill", help: "在访达中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .background(hover ? Color.primary.opacity(0.05) : .clear, in: .rect(cornerRadius: 10))
+        .onHover { hover = $0 }
     }
 }

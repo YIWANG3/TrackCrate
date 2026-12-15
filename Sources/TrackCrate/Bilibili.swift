@@ -73,6 +73,7 @@ enum Bili {
             let base = "v2/reply?type=1&sort=2&ps=20&oid="+aid.stringValue
             let paths = [base+"&pn=1","v2/reply/main?type=1&mode=3&next=0&oid="+aid.stringValue,base+"&pn=2",base+"&pn=3"]
             for path in paths {
+                try Task.checkCancellation()
                 guard let data = try? await request(path,bv:bv) else {continue}
                 guard (data["replies"] as? [Object])?.isEmpty == false || !messages(data).isEmpty else {continue}
                 pages += 1

@@ -30,12 +30,51 @@ struct Tools {
     var backends: [String] { ["codex","claude","gemini"].filter{find($0) != nil} }
     var missing: [String] { ["yt-dlp","ffmpeg","ffprobe"].filter{find($0) == nil} }
 }
+enum OCRRegion: String, CaseIterable, Identifiable {
+    case bottom = "bottom"
+    case full = "full"
+    case top = "top"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .bottom: return "底部 44%（推荐）"
+        case .full: return "全画面"
+        case .top: return "顶部 44%"
+        }
+    }
+    var cropFilter: String? {
+        switch self {
+        case .bottom: return "crop=iw:ih*0.44:0:ih*0.56"
+        case .full: return nil
+        case .top: return "crop=iw:ih*0.44:0:0"
+        }
+    }
+}
+struct EngineConfig {
+    var cliTimeout: Double = 150
+    var ocrInterval: Int = 6
+    var ocrMaxMinutes: Int = 60
+    var ocrRegion: OCRRegion = .bottom
+}
+// Shared by the detached parsing, matching and extraction steps of one submission.
+final class JobCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    func cancel() { lock.withLock { stopped = true } }
+    func check() throws {
+        if lock.withLock({ stopped }) { throw CancellationError() }
+    }
+}
+
 struct Engine {
+    var cancellation = JobCancellation()
     let tools: Tools
     let backend: String
     let root: URL
+    var config: EngineConfig = EngineConfig()
     let report: (String)->Void
     func run(_ tool: String, _ args: [String], input: String = "", timeout: Double = 150) throws -> String {
+        try cancellation.check()
         guard let path = tools.find(tool) else { throw Failure("未检测到 "+tool) }
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:temp,withIntermediateDirectories:true)
@@ -61,10 +100,23 @@ struct Engine {
         let done = DispatchSemaphore(value:0)
         task.terminationHandler = { _ in done.signal() }
         try task.run()
-        if done.wait(timeout:.now()+timeout) == .timedOut {
+        let deadline = DispatchTime.now() + timeout
+        do {
+            while done.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
+                try cancellation.check()
+                if DispatchTime.now() >= deadline {
+                    throw Failure(tool + " 超时，请检查登录和网络连接")
+                }
+            }
+        } catch {
             if task.isRunning { task.terminate() }
-            throw Failure(tool+" 超时，请检查登录和网络连接")
+            if done.wait(timeout: .now() + 1) == .timedOut, task.isRunning {
+                kill(task.processIdentifier, SIGKILL)
+                task.waitUntilExit()
+            }
+            throw error
         }
+        try cancellation.check()
         let output = try String(contentsOf:file("out"),encoding:.utf8)
         guard task.terminationStatus == 0 else {
             let detail = (try? String(contentsOf:file("err"),encoding:.utf8)) ?? ""
@@ -88,7 +140,7 @@ struct Engine {
         case "gemini": args = ["-p","Read stdin and return only JSON.","--output-format","text","--approval-mode","plan"]
         default: throw Failure("请先安装或选择 Codex、Claude 或 Gemini CLI")
         }
-        return try parse(run(backend,args,input:prompt))
+        return try parse(run(backend,args,input:prompt,timeout:config.cliTimeout))
     }
     static func valid(_ key:String) -> Bool {
         key.count == 11 && key.range(of:"^[a-zA-Z0-9_-]{11}$",options:.regularExpression) != nil
@@ -129,9 +181,16 @@ struct Engine {
                 }
             }
         }
-        let result = try ask(#"按曲目解析 {"queries":["艺人 歌名 版本"],"browse":false}。只有歌手、风格、场景或模糊推荐时 browse=true 给一个搜索短语。歌单逐首输出，忽略时间戳，保留不同版本。资料不足返回空数组。"#,context)
-        guard let list = result["queries"] as? [String], !list.isEmpty else { throw Failure("请补充歌名、歌手或歌单评论") }
-        return list.map{["query":$0,"browse":result["browse"] as? Bool ?? true]}
+        report("正在用 " + backend + " 解析曲名…")
+        let result = try ask(#"按曲目解析 {"queries":["艺人 歌名 版本"],"browse":false}。只有歌手、风格、场景、模糊推荐、或用户只给了歌名未写歌手时，保留原关键词作为搜索短语并设 browse=true（让用户选择具体歌手/版本），不要返回空数组。歌单逐首输出，忽略时间戳，保留不同版本。仅当输入完全无意义或空白时返回空数组。"#,context)
+        if let list = result["queries"] as? [String], !list.isEmpty {
+            return list.map{["query":$0,"browse":result["browse"] as? Bool ?? true]}
+        }
+        let plain = note.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !plain.contains("http://") && !plain.contains("https://") && plain.count >= 2 && plain.count <= 80 && !plain.contains("\n") {
+            return [["query":plain,"browse":true]]
+        }
+        throw Failure("请补充歌名、歌手或歌单评论")
     }
     func match(_ query:String, browse:Bool) throws -> ([Song],Bool) {
         report("搜索 YouTube · "+query)
@@ -142,6 +201,7 @@ struct Engine {
             guard let id = row["id"] as? String, Self.valid(id),let title = row["title"] as? String,
                   row["live_status"] as? String != "is_live" else {continue}
             let channel = row["channel"] as? String ?? row["uploader"] as? String ?? ""
+            guard choices[id] == nil else { continue }
             choices[id] = Song(id:id,title:title,channel:channel)
             rows.append(["id":id,"title":title,"channel":channel,"duration":row["duration"] ?? 0])
         }
@@ -175,12 +235,12 @@ struct Engine {
         let stage = root.appendingPathComponent(".work-"+UUID().uuidString)
         try fm.createDirectory(at:stage,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:stage)}
-        let files = try fm.contentsOfDirectory(at:root.deletingLastPathComponent(),includingPropertiesForKeys:nil)
+        let files = (try? fm.contentsOfDirectory(at:root.deletingLastPathComponent(),includingPropertiesForKeys:nil)) ?? []
         let source:URL
         var meta = Object()
         if let local = files.first(where:{$0.deletingPathExtension().lastPathComponent.hasSuffix("["+key+"]") && ["webm","opus","mp4","m4a"].contains($0.pathExtension)}) {
             source = local
-            meta["title"] = String(local.deletingPathExtension().lastPathComponent.dropLast(13)).trimmingCharacters(in:.whitespaces)
+            meta["title"] = String(local.deletingPathExtension().lastPathComponent.dropLast(key.count + 2)).trimmingCharacters(in:.whitespaces)
         } else {
             report("正在下载 · "+query)
             let data = try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o",stage.path+"/source.%(ext)s","--",link],timeout:600))

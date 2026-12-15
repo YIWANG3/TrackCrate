@@ -1,15 +1,36 @@
 SOURCES := $(wildcard Sources/TrackCrate/*.swift)
-APP := .build/TrackCrate.app
+ASSETS := Resources/Assets.xcassets/Contents.json $(wildcard Resources/Assets.xcassets/AppIcon.appiconset/*)
+OUT := .build
+APP := $(OUT)/TrackCrate.app
+BINARY := $(APP)/Contents/MacOS/TrackCrate
+ASSETS_CAR := $(APP)/Contents/Resources/Assets.car
 FLAGS := -enable-bare-slash-regex -module-cache-path .build/cache
-.PHONY: build run test
-build:
+SIGN_IDENTITY ?= -
+MACOS_MIN := $(shell plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
+.DEFAULT_GOAL := build
+.PHONY: build run test test-ui release
+
+$(ASSETS_CAR): $(ASSETS) Resources/Info.plist
+	mkdir -p $(APP)/Contents/Resources
+	xcrun actool Resources/Assets.xcassets --compile $(APP)/Contents/Resources --platform macosx --minimum-deployment-target $(MACOS_MIN) --app-icon AppIcon --output-partial-info-plist $(OUT)/assetcatalog_info.plist >/dev/null
+
+build: $(ASSETS_CAR)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	swiftc $(FLAGS) $(SOURCES) -o $(APP)/Contents/MacOS/TrackCrate
+ifeq ($(UNIVERSAL),1)
+	swiftc $(FLAGS) -O -whole-module-optimization -target arm64-apple-macosx$(MACOS_MIN) $(SOURCES) -o $(OUT)/TrackCrate-arm64
+	swiftc $(FLAGS) -O -whole-module-optimization -target x86_64-apple-macosx$(MACOS_MIN) $(SOURCES) -o $(OUT)/TrackCrate-x86_64
+	xcrun lipo -create $(OUT)/TrackCrate-arm64 $(OUT)/TrackCrate-x86_64 -output $(BINARY)
+else
+	swiftc $(FLAGS) $(SOURCES) -o $(BINARY)
+endif
 	cp Resources/Info.plist $(APP)/Contents/
 	cp Resources/TrackCrate.icns $(APP)/Contents/Resources/
 	cp -R Resources/Playlists $(APP)/Contents/Resources/
-	codesign --force --sign - $(APP)
-	codesign --verify $(APP)
+	codesign --force --sign "$(SIGN_IDENTITY)" $(if $(filter-out -,$(SIGN_IDENTITY)),--options runtime --timestamp) $(APP)
+	codesign --verify --strict $(APP)
+
+release:
+	$(MAKE) build OUT=.build/release UNIVERSAL=1
 
 run: build
 	open $(APP)
@@ -18,3 +39,8 @@ test:
 	mkdir -p .build
 	swiftc $(FLAGS) Sources/TrackCrate/Engine.swift Sources/TrackCrate/Bilibili.swift Tests/main.swift -o .build/tests
 	.build/tests
+
+test-ui:
+	mkdir -p .build
+	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/PanelTests.swift -o .build/panel-tests
+	.build/panel-tests
