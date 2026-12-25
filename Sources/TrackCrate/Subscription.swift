@@ -119,6 +119,7 @@ extension Engine {
             result = try run(backend, provider.requestArguments, input: prompt, timeout: config.cliTimeout,
                              executable: path, environment: env)
         } catch {
+            try cancellation.check()
             throw Subscription.requestError(error.localizedDescription)
         }
         guard let reply = try? parse(result) else { throw Subscription.requestError(result) }

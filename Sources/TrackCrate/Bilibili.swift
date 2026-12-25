@@ -4,6 +4,8 @@ struct TrackList {
     let source: String
     let rows: [String]
     var videoTitle: String?
+    /// Why the agent can't check versions any more: reading the list took the job's request, or it failed.
+    var spent: String?
 }
 
 enum Bili {
@@ -107,13 +109,21 @@ enum Bili {
         }
         if !evidence.isEmpty || !title.isEmpty {
             engine.report("正在从简介和评论中识别曲目…")
-            let reply = try? await Task.detached {
+            let reply: Object
+            do {
+                reply = try await Task.detached {
                 try engine.ask(#"标题中明确的单曲也要提取，连曲按歌曲分开，不要把游戏或影视名当歌名。仅提取资料中明确列出的本期歌曲，保留歌手、版本、时间戳，去重。排除网友推荐、章节标题、广告。无歌单返回空数组。返回 {"rows":["歌名 歌手 时间"]}"#,["title":title,"texts":evidence])
-            }.value
-            if let rows = reply?["rows"] as? [String], !rows.isEmpty {
-                return TrackList(source:"简介与评论 · 模型提取",rows:rows)
+                }.value
+                best.spent = Engine.requestSpent
+            } catch {
+                try engine.cancellation.check()
+                guard !best.rows.isEmpty else {throw Failure(error.localizedDescription+"。也可以直接粘贴歌单。")}
+                best.spent = error.localizedDescription
+                return best
             }
-            if reply == nil && best.rows.isEmpty {throw Failure("未能从标题中识别曲目。请检查订阅登录，或直接粘贴歌单。")}
+            if let rows = reply["rows"] as? [String], !rows.isEmpty {
+                return TrackList(source:"简介与评论 · 模型提取",rows:rows,spent:best.spent)
+            }
         }
         if !best.rows.isEmpty {return best}
         let reason = pages == 0 ? "B 站公开评论暂时无法读取" : "标题、简介和评论中没有明确的曲名"
@@ -131,7 +141,7 @@ enum Bili {
             try engine.ask(#"提取标题和简介中明确的歌曲，包括单曲，排除游戏名。返回 {"rows":["歌名 — 艺人"]}，不确定返回空数组。"#,["title":title,"description":String(desc.prefix(2500))])
         }.value
         guard let rows = reply["rows"] as? [String],!rows.isEmpty else {throw Failure("未找到曲名，请尝试画面识别或保存视频音轨。")}
-        return TrackList(source:"视频信息",rows:rows,videoTitle:title)
+        return TrackList(source:"视频信息",rows:rows,videoTitle:title,spent:Engine.requestSpent)
     }
 
     static func query(_ line:String) -> String {

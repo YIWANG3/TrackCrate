@@ -21,7 +21,8 @@ struct FileStamp: Codable, Equatable, Sendable {
 
     /// 2026-12-24T09:30:00.250000+00:00, or without the fraction on a full second, the way AfterFrame writes a file's time.
     var text: String {
-        let (seconds, micros) = Int((modified * 1_000_000).rounded(.toNearestOrEven)).quotientAndRemainder(dividingBy: 1_000_000)
+        let total = Int((modified * 1_000_000).rounded(.toNearestOrEven))
+        let micros = (total % 1_000_000 + 1_000_000) % 1_000_000, seconds = (total - micros) / 1_000_000
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = TimeZone(identifier: "UTC")

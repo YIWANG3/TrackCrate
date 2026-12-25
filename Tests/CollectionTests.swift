@@ -47,6 +47,7 @@ struct CollectionTests {
         print("PASS: playable source addresses, cue identity, merge, searchable notes, edit, reload and removal")
 
         try await checkCatalogs()
+        try await checkCatalogSafety()
 
         let url = try MusicCatalog.request(for: "C++ & 東京", country: "US").url!
         precondition(url.absoluteString.contains("C%2B%2B%20%26%20") && url.absoluteString.contains("entity=song"))

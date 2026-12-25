@@ -21,7 +21,10 @@ enum CatalogPanels {
         panel.directoryURL = library.file.url.deletingLastPathComponent()
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        attempt("无法新建曲库") { try library.create(at: url) }
+        attempt("无法新建曲库") {
+            try library.create(at: url)
+            Task { await library.sync() }
+        }
     }
 
     static func open(in library: TrackCollection) {
@@ -35,7 +38,10 @@ enum CatalogPanels {
     }
 
     static func open(_ url: URL, in library: TrackCollection) {
-        do { try library.open(url) } catch {
+        do {
+            try library.open(url)
+            Task { await library.sync() }
+        } catch {
             let catalog = CatalogFile(url: url.canonical), listed = library.catalogs.contains(catalog)
             let alert = NSAlert()
             alert.messageText = "无法打开曲库"
@@ -158,7 +164,10 @@ struct SongList: View {
             HStack(spacing: 6) {
                 if let problem = library.problem {
                     Text(problem).lineLimit(1).truncationMode(.middle).foregroundStyle(.orange).help(problem)
-                    GhostButton("重试") { library.load() }
+                    GhostButton("重试") {
+                        library.load()
+                        Task { await library.sync() }
+                    }
                 } else if let error = player.error ?? library.scanProblem {
                     Text(error).lineLimit(1).foregroundStyle(.orange).help(error)
                 } else if library.items.isEmpty {

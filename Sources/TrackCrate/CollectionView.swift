@@ -97,14 +97,21 @@ struct CollectionView: View {
             Button("移除", role: .destructive) {
                 do {
                     try library.remove(item.id)
-                    if search.matching?.id == item.id { search.prepare("") }
+                    if search.matching?.id == item.id {
+                        search.prepare("")
+                        if library.section == .match { library.section = .songs }
+                    }
                 } catch { failure = error.localizedDescription }
             }
         } message: { item in
             Text("将移除「\(item.title)」的链接、来源和备注。已下载的文件会留在音乐文件夹里，不再加回曲库。")
         }
         .sheet(item: $editItem) { item in
-            EditFavorite(draft: item, library: library)
+            EditFavorite(draft: item, original: item, library: library)
+        }
+        .onChange(of: library.file) {
+            editItem = nil
+            deleting = nil
         }
     }
 
@@ -410,6 +417,7 @@ struct CollectionView: View {
 
 private struct EditFavorite: View {
     @State var draft: Favorite
+    let original: Favorite
     let library: TrackCollection
     @Environment(\.dismiss) private var dismiss
     @State private var error = ""
@@ -435,11 +443,11 @@ private struct EditFavorite: View {
                 Button("保存") {
                     do {
                         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if let original = draft.sources.first {
+                        if let source = draft.sources.first {
                             guard sourceTime.isEmpty || sourceTime.wholeMatch(of: /(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d/) != nil else {
                                 error = "请输入分:秒或时:分:秒"; return
                             }
-                            draft.sources[0] = Discovery(link: original.link, seconds: Discovery.timestamp(sourceTime), caption: original.caption)
+                            draft.sources[0] = Discovery(link: source.link, seconds: Discovery.timestamp(sourceTime), caption: source.caption)
                         }
                         if link.isEmpty { draft.recording = nil }
                         else if let url = Discovery.from(link)?.destination {
@@ -448,7 +456,7 @@ private struct EditFavorite: View {
                             }
                             draft.recording = url
                         } else { error = "版本链接需要有效的网页地址"; return }
-                        try library.edit(draft)
+                        try library.edit(draft, from: original)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }
@@ -514,7 +522,7 @@ private struct LocalFileRows: View {
         var updated = item
         updated.files = files
         do {
-            try library.edit(updated)
+            try library.edit(updated, from: item)
             issue = ""
             Task { await library.sync() }
         } catch { issue = error.localizedDescription }

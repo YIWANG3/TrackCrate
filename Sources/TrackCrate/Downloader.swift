@@ -164,7 +164,7 @@ struct SongResult: Identifiable {
                     entries = [Entry(text: error.localizedDescription, file: nil, failed: true)]
                 }
             }
-            if stopping { status = "已停止" }
+            if stopping { status = ["已停止", saved(entries.count { !$0.failed })].filter { !$0.isEmpty }.joined(separator: " · ") }
             job = nil
             cancellation = nil
             active = nil
@@ -190,7 +190,7 @@ struct SongResult: Identifiable {
             download(selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } })
         } else if !playlist.isEmpty {
             let requests = selected.sorted().map { request(for: playlist[$0]) }
-            run("正在搜索…") { try await self.search(requests, asking: true, with: $0) }
+            run("正在搜索…") { try await self.search(requests, with: $0) }
         } else if let ids = Engine.links(note) {
             download(ids.map { Download(key: $0, query: $0) })
         } else if isPlaylist {
@@ -203,7 +203,7 @@ struct SongResult: Identifiable {
                 let requests = items.map {
                     SongResult(query: $0["query"] as? String ?? "", songs: [], browse: $0["browse"] as? Bool, origin: origin)
                 }
-                try await self.search(requests, asking: !asked, with: engine)
+                try await self.search(requests, spent: asked ? Engine.requestSpent : nil, with: engine)
             }
         }
     }
@@ -238,16 +238,18 @@ struct SongResult: Identifiable {
                 self.status = "\(list.source) · \(list.rows.count) 首" + (list.rows.count > limit ? "，一次最多选 \(limit) 首" : "")
                 return
             }
-            try await self.search(list.rows.map(self.request), asking: true, with: engine)
+            try await self.search(list.rows.map(self.request), spent: list.spent, with: engine)
         }
     }
 
-    private func search(_ requests: [SongResult], asking: Bool, with engine: Engine) async throws {
+    /// `spent` says why the agent isn't asked about a batch, usually because it already read the list.
+    private func search(_ requests: [SongResult], spent: String? = nil, with engine: Engine) async throws {
+        guard !requests.isEmpty else { throw Failure("没有识别出歌曲，请补充歌名或歌手") }
         guard requests.count <= settings.maxBatchSize else { throw Failure("一次最多 \(settings.maxBatchSize) 首，请分批添加") }
         let songs = requests.map { (query: $0.query, browse: $0.browse) }
         // The user compares the versions of a single song. A batch needs a choice made for each one.
         let reply: (songs: [SongMatch], problem: String?) = try await Task.detached {
-            songs.count == 1 ? (try engine.find(songs, limit: 8), nil) : try engine.match(songs, asking: asking)
+            songs.count == 1 ? (try engine.find(songs, limit: 8), nil) : try engine.match(songs, asking: spent == nil)
         }.value
         try engine.cancellation.check()
         if let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
@@ -267,11 +269,23 @@ struct SongResult: Identifiable {
         if !isBatch {
             status = "\(results[0].songs.count) 个版本"
         } else if let problem = reply.problem {
-            status = "未经 Agent 核对 · " + problem
+            status = "未经 Agent 核对 · " + (spent ?? problem)
         } else {
-            let unsure = results.count { !$0.certain }
-            status = "已为 \(results.count) 首选好版本" + (unsure > 0 ? " · \(unsure) 首待确认" : "")
+            let chosen = results.filter { $0.pick != nil }, unsure = chosen.count { !$0.certain }
+            status = chosen.isEmpty ? "没有找到合适的版本，可以逐首换版本"
+                : "已为 \(chosen.count == results.count ? "" : "\(chosen.count) / ")\(results.count) 首选好版本" + (unsure > 0 ? " · \(unsure) 首待确认" : "")
         }
+    }
+
+    /// Tick or untick a line of the playlist or a song of the batch.
+    func toggle(_ index: Int) {
+        if selected.remove(index) == nil && selected.count < settings.maxBatchSize { selected.insert(index) }
+    }
+
+    /// Take another version of a song in the batch.
+    func choose(_ song: Song, at index: Int) {
+        results[index].pick = song.id
+        if !selected.contains(index) { toggle(index) }
     }
 
     /// Ask the agent to compare the versions of the one song on screen.
@@ -333,7 +347,8 @@ struct SongResult: Identifiable {
         if let id = (item.recording ?? source).flatMap(Engine.videoID) {
             return download([Download(key: id, query: item.title, item: item.id)], fromInput: false)
         }
-        if let bv = item.recording.flatMap({ Bili.id($0.absoluteString) }) {
+        // One part of a longer video can't be told from the video's ID, so that song is searched for.
+        if let link = item.recording?.absoluteString, let bv = Bili.id(link), link.wholeMatch(of: /.*[?&]p=(?!1\b)\d+.*/) == nil {
             return download([Download(key: bv, query: item.title, bilibili: true, item: item.id)], fromInput: false)
         }
         guard !item.isUntitled else {
@@ -342,8 +357,9 @@ struct SongResult: Identifiable {
         }
         let query = [item.artist, item.title].filter { !$0.isEmpty }.joined(separator: " ")
         note = query
+        clear()
         run("正在搜索…") {
-            try await self.search([SongResult(query: query, songs: [], browse: false, item: item.id)], asking: false, with: $0)
+            try await self.search([SongResult(query: query, songs: [], browse: false, item: item.id)], with: $0)
         }
     }
 
@@ -352,6 +368,8 @@ struct SongResult: Identifiable {
         run("准备下载…") { engine in
             guard jobs.count <= self.settings.maxBatchSize else { throw Failure("一次最多 \(self.settings.maxBatchSize) 首，请分批添加") }
             var saved = [Entry](), failed = [Entry]()
+            // Stopping keeps what was finished.
+            defer { if self.results.isEmpty { self.entries = failed + saved } }
             self.total = jobs.count
             for job in jobs {
                 try engine.cancellation.check()
@@ -373,15 +391,27 @@ struct SongResult: Identifiable {
                 }
             }
             // The list stays when something is left to do in it: a retry, or more songs to choose from.
-            if fromInput && failed.isEmpty && self.settings.autoClearInput && self.results.first?.browse != true {
+            if fromInput && failed.isEmpty && self.settings.autoClearInput && !self.hasMore {
                 self.note = ""
                 self.clear()
             }
-            if self.results.isEmpty { self.entries = failed + saved }
-            self.status = [saved.isEmpty ? "" : "已下载 \(saved.count) 首到「\(self.collection.file.name)」",
-                           failed.isEmpty ? "" : "\(failed.count) 首失败",
+            // A song from the catalog has no row in the results that could show what went wrong.
+            let reason = !fromInput && !self.results.isEmpty ? failed.first?.text : nil
+            self.status = [self.saved(saved.count), failed.isEmpty ? "" : reason ?? "\(failed.count) 首失败",
                            (self.collection.problem ?? self.collection.scanProblem).map { "没能写进曲库：" + $0 } ?? ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
+    private func saved(_ count: Int) -> String {
+        count == 0 ? "" : "已下载 \(count) 首到「\(collection.file.name)」"
+    }
+
+    /// Songs in the results that could still be downloaded.
+    private var hasMore: Bool {
+        guard isBatch else { return results.first?.browse == true }
+        return results.contains { result in
+            !result.songs.isEmpty && !result.songs.contains { collection.download(of: $0.link) != nil }
         }
     }
 

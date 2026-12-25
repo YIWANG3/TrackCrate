@@ -105,6 +105,15 @@ precondition(requests().isEmpty && used.problem != nil && used.songs[0].songs.co
 let stopped = Engine(tools:fakeTools,backend:"codex",root:temp,report:{_ in})
 stopped.cancellation.cancel()
 do { _ = try stopped.match(batch); preconditionFailure("A cancelled batch continued") } catch is CancellationError {}
+// Reading a playlist takes the request too, so whoever matches it afterwards is told.
+try Data(#"{"rows":["Song1 — Iris"]}"#.utf8).write(to:answer)
+do {
+    let reader = Engine(tools:fakeTools,backend:"codex",root:temp,report:{_ in})
+    let list = try await Bili.fromMetadata(["title":"Mix","description":"no times"],engine:reader)
+    precondition(list.rows == ["Song1 — Iris"] && list.spent == Engine.requestSpent)
+    let plain = try await Bili.fromMetadata(["title":"《晴天》 - 周杰伦"],engine:reader)
+    precondition(plain.spent == nil)
+}
 print("PASS: quota, refusal and a used request fall back to manual choices, cancellation stops the batch")
 
 let discovery = TrackMetadata.discovery(row: "02：31 Test 05:08", source: "B 站评论", video: "BV12g4y137UA", title: "Fixture playlist")

@@ -312,7 +312,7 @@ struct Inbox: View {
                 library: lib.collection,
                 expanded: wm.localTracksExpanded,
                 maxRows: hasDrawer ? 3 : 5,
-                query: listing ? "" : lib.note,
+                query: listing || !wm.localTracksExpanded ? "" : lib.note,
                 busy: lib.working || lib.testing || !lib.tools.missing.isEmpty,
                 download: lib.fetch,
                 openFolder: lib.reveal
@@ -337,7 +337,7 @@ struct Inbox: View {
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
-        .alert("没能存进曲库", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
+        .alert("操作没有完成", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
             Button("好") { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
@@ -350,7 +350,7 @@ struct Inbox: View {
             if note.isEmpty { editingLink = false }
         }
         .onChange(of: settings.maxBatchSize) { _, cap in
-            if !lib.playlist.isEmpty && lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
+            if lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
         }
     }
 
@@ -525,11 +525,11 @@ struct Inbox: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(lib.results.enumerated()), id: \.element.id) { index, result in
-                        BatchRow(result: result, selected: lib.selected.contains(index), state: state(result.picked)) {
-                            if lib.selected.remove(index) == nil { lib.selected.insert(index) }
-                        } choose: { song in
-                            lib.results[index].pick = song.id
-                            lib.selected.insert(index)
+                        BatchRow(result: result, selected: lib.selected.contains(index),
+                                 full: lib.selected.count >= settings.maxBatchSize, state: state(result.picked)) {
+                            lib.toggle(index)
+                        } choose: {
+                            lib.choose($0, at: index)
                         }
                     }
                 }
@@ -544,7 +544,7 @@ struct Inbox: View {
                 LazyVStack(spacing: 4) {
                     ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
                         CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working,
-                                     saved: lib.collection.items.contains { $0.hasRecording(song.link) }) {
+                                     saved: lib.collection.contains(song.link)) {
                             lib.keep(song)
                         } choose: {
                             lib.download(song)
@@ -562,11 +562,7 @@ struct Inbox: View {
                 LazyVStack(spacing: 2) {
                     ForEach(lib.playlist.indices, id: \.self) { index in
                         PlaylistRow(line: lib.playlist[index], selected: lib.selected.contains(index)) {
-                            if lib.selected.contains(index) {
-                                lib.selected.remove(index)
-                            } else if lib.selected.count < settings.maxBatchSize {
-                                lib.selected.insert(index)
-                            }
+                            lib.toggle(index)
                         }
                         .disabled(!lib.selected.contains(index) && lib.selected.count >= settings.maxBatchSize)
                     }
@@ -737,6 +733,7 @@ private extension Song {
 private struct BatchRow: View {
     let result: SongResult
     let selected: Bool
+    let full: Bool
     let state: SongState
     let toggle: () -> Void
     let choose: (Song) -> Void
@@ -770,7 +767,7 @@ private struct BatchRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(result.pick == nil)
+            .disabled(result.pick == nil || full && !selected)
             .help(detail.text)
             .accessibilityValue(selected ? "已选" : "未选")
 

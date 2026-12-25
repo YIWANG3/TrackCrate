@@ -33,6 +33,8 @@ func checkFlow(settings: AppSettings) throws {
        k=$(printf '%s' "$last" | sed 's/.*Song\\([0-9]*\\).*/\\1/'); printf '{"entries":['
        for i in 0 1 2 3 4 5 6 7 8 9; do [ $i = 0 ] || printf ,; printf '{"id":"vid%04d___%d","title":"Song%s take %d","channel":"C","duration":205}' "$k" $i "$k" $i; done; printf ']}';;
     *9) echo 'blocked' >&2; exit 1;;
+    *WAIT*) sleep 20;;
+    *DOTS*) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"...Ready/For It? ","channel":"C"}' "${last##*v=}";;
     *) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Video %s","channel":"C"}' "${last##*v=}" "${last##*v=}";;
     esac
     """)
@@ -53,6 +55,11 @@ func checkFlow(settings: AppSettings) throws {
         let deadline = Date().addingTimeInterval(20)
         while model.working && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         precondition(!model.working, label + " never finished")
+    }
+    func pump(_ body: @escaping @MainActor () async -> Void) {
+        var done = false
+        Task { await body(); done = true }
+        while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
     func submit(_ note: String) {
         model.note = note
@@ -99,12 +106,40 @@ func checkFlow(settings: AppSettings) throws {
     model.fetch(library.items[0])
     precondition(!model.working && !model.collectionError.isEmpty, "A moment in an unnamed video says nothing about the song")
 
+    // Its file was deleted, the folder around it wasn't. The new one takes its place.
+    let lost = library.audio(filled)!
+    try fm.removeItem(at: lost)
+    pump { await library.sync() }
+    precondition(library.audio(library.items.first { $0.id == apple }!) == nil)
+    try library.edit({ var song = library.items.first { $0.id == apple }!; song.recording = URL(string: youtube + "vid0007___1"); return song }())
+    model.fetch(library.items.first { $0.id == apple }!)
+    finish("deleted file")
+    let restored = library.items.first { $0.id == apple }!
+    precondition(model.failures.isEmpty && restored.files?.count == 1 && restored.files != [lost] && library.audio(restored) != nil)
+    // A failure is explained although the results on screen belong to another song.
+    submit("Song1")
+    try library.add([Favorite(title: "Blocked", recording: URL(string: youtube + "vid0099___9"))])
+    model.fetch(library.items[0])
+    finish("blocked song")
+    precondition(model.results.count == 1 && model.status.contains("Blocked") && model.status.contains("blocked"))
+    try library.remove(library.items[0].id)
+
     // A link already names its recording.
     model.note = "https://youtu.be/LINK1234567"
     precondition(model.action == "下载")
     let before = lines(searches)
     submit(model.note)
     precondition(lines(searches) == before && library.download(of: URL(string: youtube + "LINK1234567")) != nil && model.note.isEmpty)
+    submit(youtube + "DOTS1234567")
+    let visible = library.download(of: URL(string: youtube + "DOTS1234567"))!
+    precondition(visible.lastPathComponent == "Ready-For It? [DOTS1234567].opus", visible.lastPathComponent)
+    model.note = youtube + "FAST1234567\n" + youtube + "WAIT1234567"
+    model.submit()
+    let patience = Date().addingTimeInterval(10)
+    while model.current < 2 && Date() < patience { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    model.stop()
+    finish("stopped links")
+    precondition(model.status.hasPrefix("已停止 · 已下载 1 首") && model.entries.count == 1 && !model.entries[0].failed)
     print("PASS: noted songs and links download without a needless search")
 
     // A playlist is searched at once, with one version chosen per song.
@@ -127,12 +162,21 @@ func checkFlow(settings: AppSettings) throws {
     let link = model.results[1].picked?.link
     model.submit()
     finish("another version")
-    precondition(library.download(of: link) != nil && model.results.isEmpty && model.note.isEmpty)
+    precondition(library.download(of: link) != nil && model.results.count == 4 && !model.note.isEmpty, "Song13 is still to do")
+    model.choose(model.results[2].songs[0], at: 2)
+    model.submit()
+    finish("last of the batch")
+    precondition(model.results.isEmpty && model.note.isEmpty)
+    try Data(#"{"songs":[{"id":"S1","picks":[]},{"id":"S2","picks":["made-up"]}]}"#.utf8).write(to: answer)
+    submit("1. Song21 Iris\n2. Song22 Iris")
+    precondition(model.results.count == 2 && model.selected.isEmpty && model.status.hasPrefix("没有找到合适的版本"))
 
     // Too long for one go: the user picks the lines to search.
     settings.maxBatchSize = 10
     let count = lines(searches)
     submit((1...12).map { String(format: "%02d:00 Song%d", $0, $0) }.joined(separator: "\n"))
+    model.toggle(11)
+    precondition(!model.selected.contains(11), "The limit holds for every tick")
     precondition(model.playlist.count == 12 && model.results.isEmpty && lines(searches) == count && model.action == "搜索 10 首")
     model.selected = [0, 1]
     try Data("{}".utf8).write(to: answer)

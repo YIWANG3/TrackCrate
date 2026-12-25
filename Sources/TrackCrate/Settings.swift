@@ -293,7 +293,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "完成后自动清空输入", subtitle: "选中的歌全部下载成功后清空输入框") {
+                SettingRow(title: "完成后自动清空输入", subtitle: "没有剩下的歌要下载时清空输入框") {
                     Toggle("", isOn: $settings.autoClearInput)
                         .labelsHidden()
                         .toggleStyle(.switch)

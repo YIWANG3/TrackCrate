@@ -174,6 +174,17 @@ final class WindowManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // What was being matched or found belongs to the other catalog, also while the window is closed.
+        downloader.collection.$file
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [catalog, finder, weak library = downloader.collection] _ in
+                catalog.prepare("")
+                finder.prepare("")
+                if library?.section == .match { library?.section = .songs }
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in

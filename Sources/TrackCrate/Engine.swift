@@ -129,7 +129,7 @@ struct Engine {
     var config: EngineConfig = EngineConfig()
     let report: (String)->Void
     func run(_ tool: String, _ args: [String], input: String = "", timeout: Double = 150, executable: String? = nil,
-             environment: [String:String]? = nil, useErrorOutput: Bool = false) throws -> String {
+             environment: [String:String]? = nil, useErrorOutput: Bool = false, in folder: URL? = nil) throws -> String {
         try cancellation.check()
         guard let path = executable ?? tools.find(tool) else { throw Failure("未检测到 "+tool) }
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -138,7 +138,7 @@ struct Engine {
         let task = Process()
         task.executableURL = URL(fileURLWithPath:path)
         task.arguments = args
-        task.currentDirectoryURL = temp
+        task.currentDirectoryURL = folder ?? temp
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = tools.dirs.joined(separator:":")
         task.environment = environment ?? env
@@ -302,7 +302,7 @@ struct Engine {
     func match(_ requests:[(query:String,browse:Bool?)], asking:Bool = true) throws -> (songs:[SongMatch],problem:String?) {
         // Long playlists send fewer candidates per song to keep the request reviewable.
         let found = try find(requests,limit:max(5,min(10,120 / max(1,requests.count))))
-        var reply:(songs:[SongMatch],problem:String?) = asking ? try check(found) : (found,"本次 Agent 调用已用于解析曲名")
+        var reply:(songs:[SongMatch],problem:String?) = asking ? try check(found) : (found,Self.requestSpent)
         for index in reply.songs.indices {reply.songs[index].songs = Array(reply.songs[index].songs.prefix(5))}
         return reply
     }
@@ -341,6 +341,8 @@ struct Engine {
         return (matches,seen.isEmpty ? "Agent 未返回可用结果" : nil)
     }
 
+    static let requestSpent = "本次 Agent 调用已用于解析曲名"
+
     static let matchInstruction = """
     songs 是同一批要下载的歌曲，逐首独立核对，每个 id 返回一条。picks 只能用该首自己的 candidates 中的 id，最合适的放在首位。
     优先 Topic 和官方纯音频，排除串烧、解说、剧情 MV 和错误版本。
@@ -368,14 +370,15 @@ struct Engine {
             meta["title"] = String(local.deletingPathExtension().lastPathComponent.dropLast(key.count + 2)).trimmingCharacters(in:.whitespaces)
         } else {
             report("正在下载 · "+query)
-            let data = try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o",stage.path+"/source.%(ext)s","--",link],timeout:600))
+            // yt-dlp fills in % and $ in an output path, so it gets the name only.
+            let data = try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o","source.%(ext)s","--",link],timeout:600,in:stage))
             guard (bilibili || data["id"] as? String == key), let file = try fm.contentsOfDirectory(at:stage,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent=="source"}) else {throw Failure("音源下载不完整")}
             source = file
             for k in TrackMetadata.fields where !(data[k] is NSNull) { meta[k] = data[k] }
         }
         report("提取并校验音频 · "+query)
         let probeFields = "stream=codec_name,sample_rate,channels:format=duration,bit_rate:format_tags:stream_tags"
-        let info = try parse(run("ffprobe",["-v","error","-select_streams","a:0","-show_entries",probeFields,"-of","json",source.path]))
+        let info = try parse(run("ffprobe",["-v","error","-protocol_whitelist","file","-select_streams","a:0","-show_entries",probeFields,"-of","json",source.path]))
         guard let stream = (info["streams"] as? [Object])?.first, let codec = stream["codec_name"] as? String else {throw Failure("文件没有音轨")}
         let format = info["format"] as? Object
         let tagKeys = ["title":"track", "artist":"artist", "album":"album", "album_artist":"album_artist",
@@ -395,11 +398,14 @@ struct Engine {
         let ext = ["opus":"opus","aac":"m4a","mp3":"mp3","flac":"flac"][codec] ?? "mka"
         var title = meta["title"] as? String ?? key
         if let artist = meta["artist"] as? String, let track = meta["track"] as? String {title=artist+" - "+track}
-        title = String(title.components(separatedBy:CharacterSet(charactersIn:"/:\n\r")).joined(separator:"-").prefix(52))
+        // A leading dot would hide the file.
+        title = String(title.components(separatedBy:CharacterSet(charactersIn:"/:").union(.controlCharacters).union(.newlines)).joined(separator:"-").prefix(52))
+            .replacingOccurrences(of:#"^[\s.]+|\s+$"#,with:"",options:.regularExpression)
+        if title.isEmpty {title = key}
         let name = title+" ["+key+"]."+ext
         let audio = stage.appendingPathComponent(name)
-        _ = try run("ffmpeg",["-nostdin","-v","error","-n","-i",source.path,"-map","0:a:0","-c:a","copy",audio.path])
-        _ = try run("ffmpeg",["-v","error","-nostdin","-xerror","-i",audio.path,"-f","null","-"],timeout:300)
+        _ = try run("ffmpeg",["-nostdin","-v","error","-n","-protocol_whitelist","file","-i",source.path,"-map","0:a:0","-c:a","copy",audio.path])
+        _ = try run("ffmpeg",["-v","error","-nostdin","-xerror","-protocol_whitelist","file","-i",audio.path,"-f","null","-"],timeout:300)
         if source.deletingLastPathComponent().resolvingSymlinksInPath().path == stage.resolvingSymlinksInPath().path {try fm.removeItem(at:source)}
         meta["duration"] = format?["duration"]
         meta["audio"]=name
@@ -408,7 +414,12 @@ struct Engine {
         meta["query"]=query
         meta["url"]=link
         try JSONSerialization.data(withJSONObject:meta,options:[.prettyPrinted,.sortedKeys]).write(to:stage.appendingPathComponent("track.json"))
-        let final = root.appendingPathComponent(title+" ["+key+"]")
+        // The folder is still there when only its audio was deleted.
+        var final = root.appendingPathComponent(title+" ["+key+"]"), copy = 2
+        while fm.fileExists(atPath:final.path) {
+            final = root.appendingPathComponent(title+" (\(copy)) ["+key+"]")
+            copy += 1
+        }
         try fm.moveItem(at:stage,to:final)
         return final.appendingPathComponent(name).resolvingSymlinksInPath()
     }

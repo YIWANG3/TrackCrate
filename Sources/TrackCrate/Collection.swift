@@ -209,8 +209,8 @@ final class TrackCollection: ObservableObject {
     @Published private(set) var file: CatalogFile
     @Published private(set) var folder: URL
     @Published private(set) var recents: [CatalogFile] = []
-    @Published private(set) var items: [Favorite] = [] { didSet { index = [:] } }
-    @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { index = [:] } }
+    @Published private(set) var items: [Favorite] = [] { didSet { forgetDerived() } }
+    @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { forgetDerived() } }
     /// The catalog itself can't be read, so nothing may be written to it.
     @Published private(set) var problem: String?
     /// The music folder couldn't be scanned. Songs can still be saved.
@@ -221,7 +221,11 @@ final class TrackCollection: ObservableObject {
     @Published var filter = ""
     /// How many songs each known catalog had when it was last open, by path.
     private var sizes: [String: Int] = [:]
+    // Worked out when a view first asks, and again after `items` or `local` changed.
     private var index: [UUID: String] = [:]
+    private var downloads: [String: URL]?
+    private var recordings: Set<String>?
+    private var missing: Int?
     private var revision = 0
     private var work: Task<Void, Never>?
 
@@ -232,6 +236,7 @@ final class TrackCollection: ObservableObject {
         let folder = saved.isEmpty ? music : URL(fileURLWithPath: (saved as NSString).expandingTildeInPath, isDirectory: true)
         self.folder = folder
         recents = (defaults.stringArray(forKey: "catalogs") ?? []).map { CatalogFile(url: URL(fileURLWithPath: $0)) }
+            .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         let last = defaults.string(forKey: "catalog").map { URL(fileURLWithPath: $0) }
         file = CatalogFile(url: last ?? folder.deletingLastPathComponent().appendingPathComponent("我的曲库.tccatalog"))
         sizes = defaults.dictionary(forKey: "catalogSizes") as? [String: Int] ?? [:]
@@ -263,6 +268,13 @@ final class TrackCollection: ObservableObject {
         if let selection, !items.contains(where: { $0.id == selection }) { self.selection = nil }
     }
 
+    private func forgetDerived() {
+        index = [:]
+        downloads = nil
+        recordings = nil
+        missing = nil
+    }
+
     private func remember() {
         recents = [file] + recents.filter { $0 != file }
         defaults?.set(file.url.path, forKey: "catalog")
@@ -285,7 +297,8 @@ final class TrackCollection: ObservableObject {
     /// "42 首 · 6 首未下载". Only the open catalog is read, the others show their last count.
     func summary(_ catalog: CatalogFile) -> String {
         guard catalog == file else { return sizes[catalog.url.path].map { "\($0) 首" } ?? catalog.url.deletingLastPathComponent().tildePath }
-        let missing = items.count { audio($0) == nil }
+        let missing = missing ?? items.count { audio($0) == nil }
+        self.missing = missing
         return "\(items.count) 首" + (missing > 0 ? " · \(missing) 首未下载" : "")
     }
 
@@ -350,11 +363,16 @@ final class TrackCollection: ObservableObject {
             if problem != nil || isNew && claims.isEmpty && !fm.fileExists(atPath: folder.path) { return }
             do {
                 try prepare()
-                let file = file, started = revision
+                let file = file
+                var seen = revision
                 syncing = true
                 var contents = try await Task.detached { try file.sync(claims: claims) }.value
+                // Something was edited meanwhile.
+                while seen != revision, file == self.file {
+                    seen = revision
+                    contents = try await Task.detached { try file.read() }.value
+                }
                 guard !Task.isCancelled, file == self.file else { return }
-                if started != revision { contents = try file.read() }
                 show(contents)
                 scanProblem = nil
             } catch {
@@ -370,13 +388,24 @@ final class TrackCollection: ObservableObject {
 
     /// The file downloaded from a link.
     func download(of link: URL?) -> URL? {
-        local.values.first { Discovery.sameRecording($0.link, link) }?.file
+        guard let link else { return nil }
+        let known = downloads ?? Dictionary(local.values.compactMap { track in
+            track.link.map { (Discovery.recordingKey($0), track.file) }
+        }, uniquingKeysWith: { first, _ in first })
+        downloads = known
+        return known[Discovery.recordingKey(link)]
     }
 
-    /// The audio to play for a song, nil when it isn't downloaded or its file is gone.
-    func audio(_ item: Favorite) -> URL? {
-        item.files?.first { local[$0] != nil } ?? item.files?.first { fm.fileExists(atPath: $0.path) }
+    /// The song is in the catalog, downloaded or not.
+    func contains(_ link: URL?) -> Bool {
+        guard let link else { return false }
+        let known = recordings ?? Set(items.compactMap { $0.recording.map(Discovery.recordingKey) })
+        recordings = known
+        return known.contains(Discovery.recordingKey(link))
     }
+
+    /// The audio to play for a song, nil when it isn't downloaded or its file was gone at the last scan.
+    func audio(_ item: Favorite) -> URL? { item.files?.first { local[$0] != nil } }
 
     /// Songs with every word somewhere in their names, notes, tags or sources.
     func search(_ input: String) -> [Favorite] {
@@ -422,12 +451,13 @@ final class TrackCollection: ObservableObject {
         var firstID = first.id
         for var incoming in favorites.reversed() {
             if let oldID, let index = updated.firstIndex(where: { $0.id == oldID }) {
-                let previous = updated.remove(at: index)
+                let previous = updated.remove(at: index), found = incoming
                 incoming.id = previous.id
                 incoming.created = previous.created
                 incoming.files = previous.files
                 incoming.sources = previous.sources
                 incoming.note = previous.note
+                incoming.absorb(found)
             }
             if let index = updated.firstIndex(where: { $0.includes(incoming) }) {
                 updated[index].absorb(incoming)
@@ -441,10 +471,21 @@ final class TrackCollection: ObservableObject {
         return firstID
     }
 
-    func edit(_ item: Favorite) throws {
+    /// Take over what differs from `original`. The rest may have changed while the user was editing.
+    func edit(_ item: Favorite, from original: Favorite? = nil) throws {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { throw Failure("这首歌已移除") }
         var updated = items
-        updated[index] = item
+        let base = original ?? items[index]
+        func take<T: Equatable>(_ field: WritableKeyPath<Favorite, T>) {
+            if item[keyPath: field] != base[keyPath: field] { updated[index][keyPath: field] = item[keyPath: field] }
+        }
+        take(\.title)
+        take(\.artist)
+        take(\.album)
+        take(\.note)
+        take(\.recording)
+        take(\.sources)
+        take(\.files)
         try commit(updated)
     }
 
