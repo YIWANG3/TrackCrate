@@ -612,7 +612,7 @@ struct Inbox: View {
                     }
                 }
             }
-            if !lib.working && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
+            if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
                 GhostButton("请 \(labels[lib.backend] ?? lib.backend) 推荐", symbol: "sparkles") { lib.recommend() }
                     .fixedSize()
                     .help("把这些候选交给 Agent 比较，发送前会先让你确认")

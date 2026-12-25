@@ -25,7 +25,7 @@
 | `asset_files` | 文件路径，`role` 为 `primary` |
 | `image_lookup_registry` | 每个文件一行 `unmatched`，AfterFrame 的列表靠它显示素材 |
 | `asset_tags` | 文件里的风格标签，`source` 为 `file` |
-| `collections`、`collection_items` | 歌单，`kind` 是 `manual`。`collection_items` 里是歌单中已下载歌曲的文件，每首歌一个。没下载的歌和顺序在 `tc_playlist_tracks` |
+| `collections`、`collection_items` | 歌单，`kind` 是 `manual`。`collection_items` 里是歌单中已下载歌曲的文件，每首歌一个，取第一个还在磁盘上的。没下载的歌和顺序在 `tc_playlist_tracks` |
 | `deleted_files` | 从曲库移除、但文件仍在的歌，扫描时不会再加回来 |
 
 - `fingerprint` 是文件前后各 64 KB、`head-tail` 和文件大小的 SHA-1，不超过 64 KB 的文件只读一次。`asset_id` 是 `audio_` 加上 `指纹:路径` 的 SHA-1 前 24 位。两者都与 AfterFrame 自己算出来的相同。

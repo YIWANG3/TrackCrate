@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 let labels = ["codex": "Codex", "claude": "Claude Code"]
 
@@ -83,6 +84,15 @@ struct SongResult: Identifiable {
     /// Where the songs of a batch go besides the catalog.
     enum Destination: Equatable { case playlist(UUID), new(String) }
     @Published var destination: Destination?
+    /// The playlist that was made for the songs on screen.
+    private var ownList: UUID?
+    /// Lines that weren't ticked because their songs are here already. They belong to a playlist of the whole list.
+    private var here = Set<Int>()
+    /// The songs this list has put into the playlist, by line.
+    private var filed: [Int: UUID] = [:]
+    /// The results are the songs of a playlist, even when it has only one.
+    private var fromList = false
+    private var watching = Set<AnyCancellable>()
     /// One result lists its versions, several are a batch with one version each.
     @Published var results: [SongResult] = []
     /// The chosen lines of `playlist`, or songs of a batch.
@@ -95,6 +105,8 @@ struct SongResult: Identifiable {
     /// The song of the catalog that is being downloaded.
     @Published private(set) var activeItem: UUID?
     @Published var failures: [Song.ID: String] = [:]
+    /// Why a download that was started in the library window failed.
+    @Published var fetchProblem = ""
     @Published var current = 0
     /// Songs this job has saved so far.
     private var finished = 0
@@ -124,7 +136,7 @@ struct SongResult: Identifiable {
     /// A link to a playlist on YouTube, which says exactly which videos are in it.
     var isPlaylistLink: Bool { Engine.playlistID(input) != nil }
     var isPlaylist: Bool { isPlaylistLink || Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
-    var isBatch: Bool { results.count > 1 }
+    var isBatch: Bool { results.count > 1 || fromList && !results.isEmpty }
     /// Guesses for one song of the catalog, which can only be one of them.
     var choosesOne: Bool { isBatch && results.contains { $0.item != nil } }
     var agentName: String { labels[backend] ?? "Agent" }
@@ -194,6 +206,19 @@ struct SongResult: Identifiable {
             return try await self.aside { try $0.streams(video) }
         }
         self.player.convert = { [weak self] file in try? await self?.aside { try $0.playable(file) } }
+        self.collection.$items.dropFirst().sink { [weak self] items in
+            guard let player = self?.player, player.tune != nil else { return }
+            let known = Set(items.map(\.id)), files = Set(items.flatMap { $0.files ?? [] })
+            player.drop { tune in
+                guard let song = tune.song, !known.contains(song) else { return false }
+                // Two songs may have become one.
+                if case .file(let file) = tune.source { return !files.contains(file) }
+                return true
+            }
+        }.store(in: &watching)
+        self.collection.$playlists.sink { [weak self] lists in
+            if case .playlist(let id) = self?.destination, !lists.contains(where: { $0.id == id }) { self?.destination = nil }
+        }.store(in: &watching)
         refresh()
     }
 
@@ -211,13 +236,13 @@ struct SongResult: Identifiable {
     /// A version that was found. It is played from the disk when it is there, otherwise from its site.
     func tune(_ song: Song) -> Tune {
         let file = collection.download(of: song.link)
-        return Tune(source: file.map(Tune.Source.file) ?? .video(song.video), title: song.title, artist: song.channel, seconds: song.duration, picture: song.picture ?? song.video.picture)
+        return Tune(source: file.map(Tune.Source.file) ?? .video(song.video), title: song.title, artist: song.channel, seconds: song.duration, picture: song.picture ?? song.video.picture, song: collection.item(for: file)?.id)
     }
 
     /// A song of the catalog, nil when there is no file to play.
     func tune(_ item: Favorite) -> Tune? {
         guard let file = collection.audio(item) else { return nil }
-        return Tune(source: .file(file), title: item.title, artist: item.artist, seconds: collection.local[file]?.seconds, picture: collection.picture(item))
+        return Tune(source: .file(file), title: item.title, artist: item.artist, seconds: collection.local[file]?.seconds, picture: collection.picture(item), song: item.id)
     }
 
     /// A version may have been downloaded while it was being listened to.
@@ -294,6 +319,10 @@ struct SongResult: Identifiable {
         failures = [:]
         status = ""
         destination = nil
+        ownList = nil
+        here = []
+        filed = [:]
+        fromList = false
         playlistInfo = nil
         playlistName = ""
     }
@@ -356,6 +385,7 @@ struct SongResult: Identifiable {
         guard !working && !testing else { return }
         let engine = engine()
         entries = []
+        fetchProblem = ""
         finished = 0
         current = 0
         total = 0
@@ -522,8 +552,10 @@ struct SongResult: Identifiable {
                 try engine.cancellation.check()
                 self.playlistName = list.title
                 self.destination = .new(self.suggestedName)
+                self.fromList = true
                 self.results = list.songs.map { SongResult(query: $0.title, songs: [$0], pick: $0.id, certain: true) }
-                self.selected = Set(self.results.indices.filter { self.collection.download(of: list.songs[$0].link) == nil }.prefix(limit))
+                self.here = Set(self.results.indices.filter { self.collection.download(of: list.songs[$0].link) != nil })
+                self.selected = Set(self.results.indices.filter { !self.here.contains($0) }.prefix(limit))
                 self.status = [list.title.isEmpty ? "" : "「\(list.title)」", "\(list.songs.count) 首", list.songs.count > limit ? "一次最多下载 \(limit) 首" : ""]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
             }
@@ -597,7 +629,11 @@ struct SongResult: Identifiable {
             return result
         }
         playlist = []
-        selected = choosesOne ? [] : Set(results.indices.filter { results[$0].picked.map { collection.download(of: $0.link) == nil } ?? false })
+        // The lines are the ones that were ticked before.
+        filed = [:]
+        let picked = choosesOne ? [] : results.indices.filter { results[$0].picked != nil }
+        here = Set(picked.filter { collection.download(of: results[$0].picked!.link) != nil })
+        selected = Set(picked).subtracting(here)
         if !isBatch {
             let missed = results[0].songs.isEmpty && own == nil ? results[0].failure.map { [$0] } ?? [] : reply.songs[0].missed
             if let own { results[0].songs = [own] + results[0].songs.filter { $0.id != own.id } }
@@ -801,16 +837,23 @@ struct SongResult: Identifiable {
 
     private func download(_ jobs: [Download], fromInput: Bool = true) {
         guard !jobs.isEmpty else { return }
-        // The whole list goes into the playlist, with the songs of it that were here before.
-        let destination = destination
+        // The whole list goes into a playlist made for it, with the songs of it that were here before. Another one only gets what is ticked.
+        let destination = destination, whole: Bool = switch destination {
+        case nil: false
+        case .new: true
+        case .playlist(let id): id == ownList
+        }
         let listed = fromInput && isBatch && destination != nil
-            ? results.indices.compactMap { index in results[index].picked?.link.flatMap { selected.contains(index) || collection.download(of: $0) != nil ? $0 : nil } } : []
+            ? results.indices.filter { selected.contains($0) || whole && here.contains($0) }.compactMap { index in results[index].picked?.link.map { (line: index, link: $0) } } : []
         run("准备下载…") { engine in
             guard jobs.count <= self.settings.maxBatchSize else { throw Failure("一次最多 \(self.settings.maxBatchSize) 首，请分批添加") }
             var saved = [Entry](), failed = [Entry]()
             // Stopping keeps what was finished.
             defer {
-                if !listed.isEmpty { self.fileAway(listed.compactMap { self.collection.item(for: self.collection.download(of: $0))?.id }, in: destination) }
+                if self.finished > 0 {
+                    self.fileAway(listed.compactMap { song in self.collection.item(for: self.collection.download(of: song.link)).map { (song.line, $0.id) } }, in: destination)
+                }
+                if !fromInput, let problem = failed.first { self.fetchProblem = problem.text + (failed.count > 1 ? " · 共 \(failed.count) 首失败" : "") }
                 if self.results.isEmpty { self.entries = failed + saved }
             }
             self.total = jobs.count
@@ -887,7 +930,7 @@ struct SongResult: Identifiable {
         } catch { collectionError = error.localizedDescription }
     }
 
-    private func song(_ id: UUID?) -> Favorite? { collection.items.first { $0.id == id } }
+    private func song(_ id: UUID?) -> Favorite? { collection.song(id) }
 
     /// Two songs of the catalog can't share a recording, or its file would belong to both.
     private func checkFree(_ link: URL?, for id: UUID) throws {
@@ -915,13 +958,15 @@ struct SongResult: Identifiable {
             guard let index = selected.first, let song = results[index].picked else { return }
             keep(song, for: results[index], title: results[index].query)
         } else if isBatch {
-            keep(selected.sorted().map { index in
+            let lines = selected.sorted()
+            keep(lines.map { index in
                 let result = results[index]
                 return result.picked.map { favorite($0, for: result, title: result.query) }
                     ?? Favorite(title: result.query, sources: result.origin.map { [$0] } ?? [])
-            })
+            }, lines: lines)
         } else if !playlist.isEmpty {
-            keep(selected.sorted().filter(playlist.indices.contains).map { Favorite.cue(playlist[$0], from: origin) })
+            let lines = selected.sorted().filter(playlist.indices.contains)
+            keep(lines.map { Favorite.cue(playlist[$0], from: origin) }, lines: lines)
         } else if hasVideo && !input.contains("\n") && (!options.position.isEmpty || !options.evidence.isEmpty) {
             // What is known about the moment is saved with it.
             var clues = SongClues(input)
@@ -936,14 +981,13 @@ struct SongResult: Identifiable {
         }
     }
 
-    private func keep(_ songs: [Favorite]) {
+    /// `lines` says where the songs stand in the list on screen.
+    private func keep(_ songs: [Favorite], lines: [Int] = []) {
         do {
             try collection.add(songs)
             entries = []
             status = "已记进「\(collection.file.name)」\(songs.count) 首，还没下载"
-            if isBatch || !playlist.isEmpty {
-                fileAway(songs.compactMap { song in collection.items.first { $0.includes(song) }?.id }, in: destination)
-            }
+            fileAway(zip(lines, songs).compactMap { line, song in collection.items.first { $0.includes(song) }.map { (line, $0.id) } }, in: destination)
         } catch { collectionError = error.localizedDescription }
     }
 
@@ -955,15 +999,23 @@ struct SongResult: Identifiable {
         return name.isEmpty ? "歌单 " + Date().formatted(.iso8601.month().day()) : String(name.prefix(60))
     }
 
-    private func fileAway(_ songs: [UUID], in place: Destination?) {
+    private func fileAway(_ songs: [(line: Int, id: UUID)], in place: Destination?) {
         guard let place, !songs.isEmpty else { return }
         do {
             switch place {
-            case .playlist(let id): try collection.put(songs, in: id)
+            case .playlist(let id):
+                // What was in the playlist before says nothing about the order of this list.
+                let before = Set(collection.playlists.first { $0.id == id }?.songs ?? [])
+                for song in songs where !before.contains(song.id) { filed[song.line] = song.id }
+                try collection.put(songs.map(\.id), in: id, along: filed.sorted { $0.key < $1.key }.map(\.value))
             case .new(let name):
-                let list = try collection.makePlaylist(name, songs: songs)
+                let list = try collection.makePlaylist(name, songs: songs.map(\.id))
+                for song in songs { filed[song.line] = song.id }
                 // The next songs of this list go to the same place.
-                if destination == place { destination = .playlist(list) }
+                if destination == place {
+                    destination = .playlist(list)
+                    ownList = list
+                }
             }
         } catch { collectionError = error.localizedDescription }
     }

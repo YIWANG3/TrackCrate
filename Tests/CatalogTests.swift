@@ -554,6 +554,86 @@ private func checkPlaylists() async throws {
     library.scope = .missing
     precondition(library.visible.map(\.title) == ["wish"])
 
+    // Nothing is done to selected songs that the filter hides.
+    library.scope = .playlist(road)
+    library.selection = [id("a"), id("b"), wish]
+    library.filter = "b"
+    precondition(library.chosen == [id("b")])
+    library.filter = ""
+    precondition(library.chosen == [wish, id("b"), id("a")])
+    library.selection = []
+
+    // Another copy of the app has the same catalog open. Each one keeps what the other did.
+    let peer = TrackCollection(at: place, folder: folder)
+    let theirs = try peer.makePlaylist("Theirs"), mine = try library.makePlaylist("Mine")
+    precondition(library.playlists.map(\.name) == ["Road", "Theirs", "Mine"] && reload() == library.playlists)
+    try peer.put([id("c")], in: road)
+    try library.rename(road, to: "Street")
+    try library.put([id("a")], in: theirs)
+    precondition(library.playlists.map(\.name) == ["Street", "Theirs", "Mine"] && library.playlists[0].songs == [wish, id("b"), id("a"), id("c")])
+    try peer.removePlaylist(theirs)
+    try library.rename(road, to: "Road")
+    precondition(library.playlists.map(\.id) == [road, mine] && reload() == library.playlists)
+    try library.take([id("c")], from: road)
+    try library.removePlaylist(mine)
+    precondition(reload() == library.playlists && library.playlists.map(\.songs) == [[wish, id("b"), id("a")]])
+
+    // A list has each song of the catalog once. One that comes later finds its place.
+    let twice = try library.makePlaylist("Twice", songs: [id("a"), UUID(), id("a"), id("c")])
+    try library.put([UUID(), id("c")], in: twice)
+    precondition(library.playlists.last?.songs == [id("a"), id("c")] && reload() == library.playlists)
+    try library.put([id("b")], in: twice, along: [id("a"), id("b"), id("c")])
+    try library.put([wish], in: twice, along: [wish, id("a")])
+    precondition(library.playlists.last?.songs == [wish, id("a"), id("b"), id("c")] && reload() == library.playlists)
+    try library.removePlaylist(twice)
+
+    // Collections that AfterFrame made keep their files, and aren't playlists.
+    let foreign = [UUID().uuidString, "af_1"], base = Database.self
+    for key in foreign {
+        try base.init(CatalogFile(url: place).database).run("INSERT INTO collections (collection_id, name, kind) VALUES (?, 'Foreign', 'manual')", [key])
+        try base.init(CatalogFile(url: place).database).run("INSERT INTO collection_items (collection_id, asset_id) SELECT ?, asset_id FROM assets", [key])
+    }
+    let held = try rows("SELECT * FROM collection_items WHERE collection_id IN ('\(foreign[0])', 'af_1')").count
+    try library.rename(road, to: "Way")
+    try library.rename(road, to: "Road")
+    await library.sync()
+    let still = try rows("SELECT * FROM collection_items WHERE collection_id IN ('\(foreign[0])', 'af_1')").count
+    precondition(held > 0 && still == held && library.playlists.map(\.name) == ["Road"])
+    for key in foreign { for table in ["collection_items", "collections"] { try base.init(CatalogFile(url: place).database).run("DELETE FROM \(table) WHERE collection_id=?", [key]) } }
+
+    // A note is saved after a pause, and before another catalog is opened. A copy of the catalog has the same songs.
+    func note(_ title: String, in url: URL? = nil) -> String? { (try? CatalogFile(url: url ?? place).read())?.items.first { $0.title == title }?.note }
+    let copy = place.deletingLastPathComponent().appendingPathComponent("notes copy.tccatalog")
+    try fm.copyItem(at: place, to: copy)
+    library.write("half", for: id("a"))
+    library.write("for the end", for: id("a"))
+    library.write(name: "Typed", for: road)
+    precondition(note("a") == "")
+    try library.open(copy)
+    precondition(note("a") == "for the end" && note("a", in: copy) == "" && library.items.allSatisfy(\.note.isEmpty))
+    precondition(library.playlists.map(\.name) == ["Road"] && reload().map(\.name) == ["Typed"])
+    try library.open(place)
+    library.write(name: "Road", for: road)
+    library.write(name: nil, for: road)
+    try library.saveName()
+    precondition(reload().map(\.name) == ["Typed"], "Given up")
+    library.write(name: "Road", for: road)
+    try library.saveDrafts()
+    library.write("one", for: id("a"))
+    library.write("two", for: id("b"))
+    precondition(note("a") == "one" && note("b") == "")
+    try await Task.sleep(for: .seconds(1))
+    precondition(note("b") == "two")
+    library.write("typed and taken back", for: id("b"))
+    library.write("two", for: id("b"))
+    try library.saveNote()
+    precondition(note("b") == "two")
+    library.write("quit", for: id("b"))
+    try library.saveNote()
+    precondition(note("b") == "quit")
+    for title in ["a", "b"] { library.write("", for: id(title)) }
+    try library.saveNote()
+
     // Names, removal, and what happens to a song's place when it goes.
     let second = try library.makePlaylist(), third = try library.makePlaylist()
     precondition(library.playlists.map(\.name) == ["Road", "新歌单", "新歌单 2"])
@@ -585,6 +665,16 @@ private func checkPlaylists() async throws {
     try fm.removeItem(at: folder.appendingPathComponent("c.mp3"))
     await library.sync()
     precondition(library.scanProblem == nil && library.playlists[1].songs.count == 2 && reload() == library.playlists)
+    try same(mirrored(third), ["late"])
+    // Another file of the song is there. That is the one it plays.
+    let spare = folder.appendingPathComponent("spare.mp3")
+    try Data("spare".utf8).write(to: spare)
+    await library.sync([.init(file: spare.canonical, item: id("c"))])
+    var both = library.items.first { $0.title == "c" }!
+    both.files = [folder.appendingPathComponent("c.mp3").canonical, spare.canonical]
+    try library.edit(both)
+    precondition(library.audio(both) == spare.canonical)
+    try same(mirrored(third), ["late", "spare"])
     var other = library.items.first { $0.id == late }!
     other.files = []
     try library.edit(other)
@@ -606,5 +696,19 @@ private func checkPlaylists() async throws {
     precondition(old.scanProblem == nil && tables.isEmpty)
     try old.makePlaylist("First", songs: [noted.id])
     precondition(reload().map(\.name) == ["First"] && reload()[0].songs == [noted.id])
+
+    // Two scans are under way when another catalog is opened. What goes wrong with them isn't said about that one.
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+    defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+    await library.sync()
+    precondition(library.scanProblem != nil)
+    let next = place.deletingLastPathComponent().appendingPathComponent("next.tccatalog")
+    _ = try CatalogFile.create(at: next, folder: place.deletingLastPathComponent().appendingPathComponent("next"))
+    let first = Task { await library.sync() }, last = Task { await library.sync() }
+    while !library.syncing { await Task.yield() }
+    try library.open(next)
+    await first.value
+    await last.value
+    precondition(library.scanProblem == nil && library.file.url.lastPathComponent == "next.tccatalog")
     print("PASS: playlists keep their order, survive scans and removed songs, reach AfterFrame and older catalogs")
 }

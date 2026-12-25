@@ -269,6 +269,8 @@ final class WindowManager: ObservableObject {
     }
 
     func showMainWindow() {
+        // From here on the user opens and closes it.
+        restoreInbox = false
         if mainPanel == nil {
             setupMainWindow()
             return
@@ -373,6 +375,7 @@ final class WindowManager: ObservableObject {
             NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
                 .sink { [weak self] _ in
                     guard let self else { return }
+                    try? library.saveDrafts()
                     if self.restoreInbox { self.showMainWindow() }
                     self.restoreInbox = false
                 }
@@ -513,6 +516,8 @@ final class WindowManager: ObservableObject {
             panel.orderFrontRegardless()
             applyAppearance(settings.appearance)
         case .notch:
+            // The panel folds away, and with it what stops the sound.
+            downloader.player.stopPreview()
             notchGeometry = NotchGeometry.current()
             panel.minSize = .zero
             panel.styleMask.remove(.resizable)

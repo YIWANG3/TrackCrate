@@ -66,7 +66,8 @@ struct LocalTrack: Equatable, Sendable {
             at: folder, includingPropertiesForKeys: Array(FileStamp.keys),
             options: [.skipsHiddenFiles, .skipsPackageDescendants],
             errorHandler: { url, error in
-                if url.path == folder.path { readError = error }
+                // It may be reported with another spelling, such as /private/tmp for /tmp.
+                if url.path == folder.path || url.diskPath == folder.diskPath { readError = error }
                 return true
             }
         ) else { throw CocoaError(.fileReadUnknown) }

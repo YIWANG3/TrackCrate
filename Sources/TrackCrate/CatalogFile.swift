@@ -329,30 +329,45 @@ struct CatalogFile: Equatable, Sendable {
         let songs = Dictionary(grouping: try db.rows("SELECT collection_id, track_id FROM tc_playlist_tracks ORDER BY position, rowid")) {
             $0["collection_id"] as? String ?? ""
         }
-        return try db.rows("SELECT collection_id, name FROM collections WHERE kind='manual' ORDER BY sort_order, rowid").compactMap { row in
+        // One that holds files but no songs was made by AfterFrame, and stays as it is.
+        return try db.rows("""
+            SELECT collection_id, name FROM collections c WHERE kind='manual' AND (
+                EXISTS (SELECT 1 FROM tc_playlist_tracks p WHERE p.collection_id=c.collection_id)
+                OR NOT EXISTS (SELECT 1 FROM collection_items i WHERE i.collection_id=c.collection_id))
+            ORDER BY sort_order, rowid
+            """).compactMap { row in
             guard let key = row["collection_id"] as? String, let id = UUID(uuidString: key) else { return nil }
             return Playlist(id: id, name: row["name"] as? String ?? "",
                             songs: (songs[key] ?? []).compactMap { ($0["track_id"] as? String).flatMap(UUID.init) })
         }
     }
 
-    func save(_ playlists: [Playlist]) throws {
+    /// Write what changed between two versions of the playlists. Another copy of the app may have changed others,
+    /// so what the catalog holds afterwards is returned.
+    func save(old: [Playlist], new: [Playlist]) throws -> [Playlist] {
         try use(writing: true) { db in try db.transaction {
             try db.run(Self.playlistTable)
-            let before = Dictionary(uniqueKeysWithValues: try self.playlists(db).map { ($0.id, $0) })
-            for id in before.keys where !playlists.contains(where: { $0.id == id }) {
-                try db.run("DELETE FROM collections WHERE collection_id=?", [id.uuidString])
+            let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) }), kept = Set(new.map(\.id))
+            let saved = Dictionary(uniqueKeysWithValues: try playlists(db).map { ($0.id, $0) })
+            for list in old where !kept.contains(list.id) {
+                try db.run("DELETE FROM collections WHERE collection_id=?", [list.id.uuidString])
             }
-            for (place, list) in playlists.enumerated() {
+            for list in new where before[list.id] != list {
                 let key = list.id.uuidString
                 try db.run("""
-                    INSERT INTO collections (collection_id, name, kind, sort_order) VALUES (?, ?, 'manual', ?)
-                    ON CONFLICT(collection_id) DO UPDATE SET name=excluded.name, sort_order=excluded.sort_order, updated_at=CURRENT_TIMESTAMP
-                    WHERE name<>excluded.name OR sort_order<>excluded.sort_order
-                    """, [key, list.name, place])
-                guard before[list.id]?.songs != list.songs else { continue }
+                    INSERT INTO collections (collection_id, name, kind, sort_order)
+                    VALUES (?, ?, 'manual', (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collections))
+                    ON CONFLICT(collection_id) DO NOTHING
+                    """, [key, list.name])
+                if before[list.id]?.name != list.name {
+                    try db.run("UPDATE collections SET name=?, updated_at=CURRENT_TIMESTAMP WHERE collection_id=? AND name<>?", [list.name, key, list.name])
+                }
+                let known = Set((before[list.id]?.songs ?? []) + list.songs)
+                let songs = list.songs + (saved[list.id]?.songs ?? []).filter { !known.contains($0) }
+                guard saved[list.id]?.songs != songs else { continue }
                 try db.run("DELETE FROM tc_playlist_tracks WHERE collection_id=?", [key])
-                for (position, song) in list.songs.enumerated() {
+                try db.run("DELETE FROM collection_items WHERE collection_id=?", [key])
+                for (position, song) in songs.enumerated() {
                     // A song may have been removed by another copy of the app.
                     try db.run("""
                         INSERT OR IGNORE INTO tc_playlist_tracks (collection_id, track_id, position)
@@ -361,35 +376,49 @@ struct CatalogFile: Equatable, Sendable {
                 }
             }
             try fillCollections(db)
+            return try playlists(db)
         } }
     }
 
-    /// AfterFrame's collections hold files. They get the file each song of a playlist plays.
+    /// AfterFrame's collections hold files. They get the file each song of a playlist plays: its first one that is there.
     private func fillCollections(_ db: Database) throws {
         guard try hasPlaylists(db) else { return }
         let wanted = """
             SELECT p.collection_id, f.asset_id FROM tc_playlist_tracks p
-            JOIN tc_track_files t ON t.rowid = (SELECT MIN(rowid) FROM tc_track_files WHERE track_id=p.track_id)
+            JOIN tc_track_files t ON t.rowid = (
+                SELECT MIN(own.rowid) FROM tc_track_files own JOIN asset_files USING (path) JOIN assets USING (asset_id)
+                WHERE own.track_id=p.track_id AND exists_on_disk=1)
             JOIN asset_files f ON f.path=t.path
             """
-        try db.run("DELETE FROM collection_items WHERE (collection_id, asset_id) NOT IN (\(wanted))")
+        try db.run("""
+            DELETE FROM collection_items WHERE collection_id IN (SELECT collection_id FROM tc_playlist_tracks)
+                AND (collection_id, asset_id) NOT IN (\(wanted))
+            """)
         try db.run("INSERT OR IGNORE INTO collection_items (collection_id, asset_id) \(wanted)")
     }
 
     /// Write what changed between two versions of the list and leave every other row alone.
     func save(old: [Favorite], new: [Favorite]) throws {
-        try use(writing: true) { db in try db.transaction { try write(old: old, new: new, db) } }
+        try use(writing: true) { db in
+            try db.transaction { if try write(old: old, new: new, db) { try fillCollections(db) } }
+        }
     }
 
-    private func write(old: [Favorite], new: [Favorite], _ db: Database) throws {
+    /// Whether songs or their files changed, not only what is written about them.
+    @discardableResult
+    private func write(old: [Favorite], new: [Favorite], _ db: Database) throws -> Bool {
         let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
         let kept = Set(new.map(\.id))
-        var removed = [String](), unlinked = [String]()
+        var removed = [String](), unlinked = [String](), moved = old.contains { !kept.contains($0.id) }
         func paths(_ key: String) throws -> [String] {
             try db.rows("SELECT path FROM tc_track_files WHERE track_id=?", [key]).compactMap { $0["path"] as? String }
         }
         for item in old where !kept.contains(item.id) {
             removed += try paths(item.id.uuidString)
+            if try hasPlaylists(db) {
+                // What is left in them is filled in again below.
+                try db.run("DELETE FROM collection_items WHERE collection_id IN (SELECT collection_id FROM tc_playlist_tracks WHERE track_id=?)", [item.id.uuidString])
+            }
             try db.run("DELETE FROM tc_tracks WHERE track_id=?", [item.id.uuidString])
         }
         var order = try db.rows("SELECT MAX(sort_order) AS top FROM tc_tracks").first?["top"] as? Int ?? 0
@@ -405,6 +434,7 @@ struct CatalogFile: Equatable, Sendable {
                 """, [key, item.title, item.artist, item.album, item.note, item.recording?.absoluteString, sources, order,
                       item.created.timeIntervalSince1970])
             guard before[item.id]?.files != item.files else { continue }
+            moved = true
             unlinked += try paths(key)
             try db.run("DELETE FROM tc_track_files WHERE track_id=?", [key])
             for path in (item.files ?? []).map(\.diskPath) {
@@ -421,7 +451,7 @@ struct CatalogFile: Equatable, Sendable {
             }
             try drop(path, db)
         }
-        try fillCollections(db)
+        return moved
     }
 
     private func drop(_ path: String, _ db: Database) throws {
@@ -487,6 +517,7 @@ struct CatalogFile: Equatable, Sendable {
                 .sorted { $0.stamp.modified < $1.stamp.modified }
             Self.adopt(unknown, claimed, present: local, into: &items)
             try write(old: old, new: items, db)
+            try fillCollections(db)
             return Contents(folder: start.folder, items: items, local: local, playlists: try playlists(db))
         } }
     }

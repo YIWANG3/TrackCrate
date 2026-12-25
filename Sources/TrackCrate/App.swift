@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowManager?.downloader.collection.load()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        try? windowManager?.downloader.collection.saveDrafts()
+    }
+
     /// A catalog opened from the Finder.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let manager = windowManager, let url = urls.first(where: { $0.pathExtension == CatalogFile.pathExtension }) else { return }

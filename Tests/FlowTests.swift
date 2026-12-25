@@ -15,7 +15,7 @@ func checkFlow(settings: AppSettings) throws {
         try? fm.removeItem(at: temp)
     }
     let searches = temp.appendingPathComponent("searches"), requests = temp.appendingPathComponent("requests")
-    let prompt = temp.appendingPathComponent("prompt")
+    let prompt = temp.appendingPathComponent("prompt"), fixed = temp.appendingPathComponent("fixed")
     let answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.opus")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
@@ -30,13 +30,17 @@ func checkFlow(settings: AppSettings) throws {
     out=; for last; do [ "$out" = next ] && out="$last"; [ "$last" = -o ] && out=next; done
     case " $* " in *" -o "*|*--skip-download*) ;; *" -J "*watch*) echo '{"formats":[{"url":"https://h/dub","protocol":"m3u8_native","ext":"mp4","vcodec":"none"},{"url":"https://h/audio","protocol":"m3u8_native","ext":"mp4","vcodec":"none"},{"url":"https://h/opus","protocol":"https","ext":"webm","vcodec":"none","acodec":"opus"},{"url":"https://h/file","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a"},{"url":"https://h/both","protocol":"https","ext":"mp4","vcodec":"avc1","acodec":"mp4a"},{"url":"https://h/silent","protocol":"https","ext":"mp4","vcodec":"avc1","acodec":"none"}]}'; exit;; esac
     case "$last" in
+    *playlist?list=PLorder*) echo '{"title":"Order","entries":[{"id":"vid0091___0","title":"One"},{"id":"vid0092___9","title":"Two"},{"id":"vid0093___0","title":"Three"}]}';;
+    *playlist?list=PLfails*) echo '{"title":"Fails","entries":[{"id":"vid0091___0","title":"One"},{"id":"vid0094___9","title":"Two"}]}';;
+    *playlist?list=PLsingle*) echo '{"title":"Lone","entries":[{"id":"vid0096___0","title":"One"}]}';;
     *playlist?list=*) echo '{"title":"Road Trip","entries":[{"id":"vid0061___0","title":"One","channel":"C","duration":200},{"id":"vid0061___0","title":"Again"},{"id":"vid0062___0","title":"[Private video]"},{"id":"vid0063___0","title":"Two","duration":210},{"id":"vid0064___9","title":"Three"},{"id":"bad"}]}';;
     ytsearch*:*Slow*) sleep 20;;
     ytsearch*:*Broken*) echo '{"entries":[]}';;
     ytsearch*:*) echo "$last" >> '\(searches.path)'
        k=$(printf '%s' "$last" | sed 's/.*Song\\([0-9]*\\).*/\\1/'); printf '{"entries":['
        for i in 0 1 2 3 4 5 6 7 8 9; do [ $i = 0 ] || printf ,; printf '{"id":"vid%04d___%d","title":"Song%s take %d","channel":"C","duration":%d}' "$k" $i "$k" $i $((205 + (i == 1) * 1500)); done; printf ']}';;
-    *9) echo 'blocked' >&2; exit 1;;
+    *9) [ -f '\(fixed.path)' ] || { echo 'blocked' >&2; exit 1; }
+       cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Video %s","channel":"C"}' "${last##*v=}" "${last##*v=}";;
     *WAIT*) sleep 20;;
     *DOTS*) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"...Ready/For It? ","channel":"C"}' "${last##*v=}";;
     *) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Video %s","channel":"C"}' "${last##*v=}" "${last##*v=}";;
@@ -501,6 +505,60 @@ func checkFlow(settings: AppSettings) throws {
     precondition(lines(searches) == soFar && missing.filter { item in library.items.first { $0.id == item.id }.flatMap(library.audio) == nil }.map(\.title) == ["N3"])
     precondition(model.tune(library.items.first { $0.title == "N3" }!) == nil && model.tune(library.items.first { $0.title == "N1" }!)?.picture == URL(string: "https://i.ytimg.com/vi/vid0081___0/mqdefault.jpg"))
     precondition(model.tune(Song(id: "vid0081___0", title: "N1", channel: "")).isPreview == false && model.tune(Song(id: "vid0081___1", title: "N1", channel: "")).isPreview)
+
+    // A song that fails at first gets its place in the list when it is tried again.
+    settings.autoClearInput = false
+    submit("https://www.youtube.com/playlist?list=PLorder12345")
+    model.submit()
+    finish("a list with a failure")
+    let ordered = library.playlists.last!.id
+    func titles(_ id: UUID) -> [String] { library.playlists.first { $0.id == id }.map(names) ?? [] }
+    precondition(titles(ordered) == ["Video vid0091___0", "Video vid0093___0"] && model.selected == [1])
+    try Data().write(to: fixed)
+    model.submit()
+    finish("the one that failed")
+    try fm.removeItem(at: fixed)
+    precondition(titles(ordered) == ["Video vid0091___0", "Video vid0092___9", "Video vid0093___0"], "\(titles(ordered))")
+    // A playlist the user had before only gets what is ticked, at its end.
+    let calm = try library.makePlaylist("Calm", songs: [already])
+    submit("https://www.youtube.com/playlist?list=PLorder12345")
+    precondition(model.selected.isEmpty)
+    model.destination = .playlist(calm)
+    model.selected = [2]
+    model.submit()
+    finish("one song into an older playlist")
+    precondition(titles(calm) == ["Mine", "Video vid0093___0"], "\(titles(calm))")
+    model.destination = .playlist(calm)
+    try library.removePlaylist(calm)
+    precondition(model.destination == nil, "A playlist that is gone isn't a place any more")
+    // Without a new song there is no new playlist.
+    let lists = library.playlists.count
+    submit("https://www.youtube.com/playlist?list=PLfails12345")
+    precondition(model.selected == [1])
+    model.submit()
+    finish("nothing but a failure")
+    precondition(library.playlists.count == lists && model.failures.count == 1)
+    // A playlist with a single song is one too.
+    submit("https://www.youtube.com/playlist?list=PLsingle1234")
+    precondition(model.isBatch && model.results.count == 1 && model.action == "下载 1 首" && model.destination == .new("Lone"))
+    model.submit()
+    finish("a playlist with one song")
+    precondition(library.playlists.last?.name == "Lone" && library.playlists.last?.songs.count == 1)
+    // The library window says why its download failed, whatever the panel shows.
+    try library.add([Favorite(title: "N4", recording: URL(string: youtube + "vid0097___9"))])
+    precondition(!model.results.isEmpty)
+    model.fetch(library.items[0])
+    finish("a noted song that fails")
+    precondition(model.fetchProblem.hasPrefix("N4") && !model.results.isEmpty, model.fetchProblem)
+    // Songs that are removed while they are played, or before their turn.
+    let turn = ["N1", "N2"].map { title in library.items.first { $0.title == title }! }
+    model.play(turn[0], in: turn)
+    precondition(model.player.tune?.song == turn[0].id && model.player.hasNext)
+    try library.remove(turn[1].id)
+    precondition(model.player.tune != nil && !model.player.hasNext)
+    try library.remove(turn[0].id)
+    precondition(model.player.tune == nil)
+    print("PASS: a list keeps its order over a retry, older playlists only get what is ticked, and removed songs stop")
     print("PASS: YouTube playlists, saving a list into a new or existing playlist, several noted songs at once")
 }
 

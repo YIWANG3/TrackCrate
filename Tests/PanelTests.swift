@@ -323,6 +323,29 @@ struct PanelTests {
         precondition(asked == ["VIDEO"])
         player.stopPreview()
         precondition(player.tune == nil)
+        // Moved before it is open, and its first address is refused. It starts from there at the next one.
+        let moved = Tune(source: video("MOVED"), title: "M", seconds: 12)
+        player.toggle(moved)
+        player.seek(to: 5)
+        precondition(player.clock.time == 5)
+        wait("streaming from the middle") { player.state(of: moved.source) == .playing && player.clock.time > 5.3 }
+        precondition(player.clock.time < 8 && player.error == nil)
+        player.stop()
+
+        // Two songs with the same file. Songs that are removed aren't played any more.
+        let songs = (0..<3).map { Tune(source: $0 < 2 ? a.source : c.source, title: "\($0)", song: UUID()) }
+        player.play(songs[0], in: songs)
+        player.next()
+        precondition(player.tune == songs[1])
+        player.next()
+        precondition(player.tune == songs[2] && !player.hasNext)
+        player.play(songs[0], in: songs)
+        player.drop { $0 == songs[1] }
+        precondition(player.tune == songs[0] && player.hasNext)
+        player.next()
+        precondition(player.tune == songs[2])
+        player.drop { $0 == songs[2] }
+        precondition(player.tune == nil)
 
         // Choosing another one while the first is still being looked up.
         player.toggle(Tune(source: video("SLOW"), title: "S"))

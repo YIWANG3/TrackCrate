@@ -76,8 +76,8 @@ struct CoverButton: View {
         .disabled(!enabled)
         .pointerStyle(enabled ? .link : .default)
         .onHover { hover = $0 }
-        .help(enabled ? (state == .playing ? "暂停" : label) : "")
-        .accessibilityLabel((state == .playing ? "暂停 " : label + " "))
+        .help(enabled ? (state.isOn ? "暂停" : label) : "")
+        .accessibilityLabel(state.isOn ? "暂停" : label)
     }
 }
 
@@ -115,7 +115,8 @@ struct PlayerBar: View {
                 } else {
                     names(tune).frame(maxWidth: 190, alignment: .leading)
                 }
-                Scrubber(clock: player.clock) { player.seek(to: $0) }
+                // A drag doesn't go on in the next song.
+                Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune)
             }
             CloseButton(help: "停止播放") { player.stop() }
         }

@@ -3,7 +3,7 @@ import Combine
 import MediaPlayer
 
 /// Something to listen to.
-struct Tune: Equatable {
+struct Tune: Hashable {
     /// A file of the catalog, or a version on one of the sites that isn't downloaded.
     enum Source: Hashable { case file(URL), video(Video) }
     let source: Source
@@ -11,13 +11,19 @@ struct Tune: Equatable {
     var artist = ""
     var seconds: Double?
     var picture: URL?
+    /// The song of the catalog. Two songs can have the same file.
+    var song: UUID?
 
     var isPreview: Bool { if case .video = source { true } else { false } }
 }
 
 /// The one player of the app. The panel and the library window show and control the same sound.
 @MainActor final class Player: ObservableObject {
-    enum State { case idle, loading, playing, paused }
+    enum State {
+        case idle, loading, playing, paused
+        /// A click pauses it.
+        var isOn: Bool { self == .loading || self == .playing }
+    }
     /// On its own, so that only the progress bar is drawn again several times a second.
     @MainActor final class Clock: ObservableObject {
         @Published fileprivate(set) var time = 0.0
@@ -54,7 +60,7 @@ struct Tune: Equatable {
         ticker = engine.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 // The last report of what played before can come late.
-                guard let self, self.tune != nil, !self.seeking, time.isNumeric, self.engine.currentItem?.status == .readyToPlay else { return }
+                guard let self, self.tune != nil, !self.seeking, self.wanted == nil, time.isNumeric, self.engine.currentItem?.status == .readyToPlay else { return }
                 self.clock.time = max(0, time.seconds)
             }
         }
@@ -101,21 +107,40 @@ struct Tune: Equatable {
     }
 
     private func neighbor(_ step: Int) -> Tune? {
-        guard let place = queue.firstIndex(where: { $0.source == tune?.source }), queue.indices.contains(place + step) else { return nil }
+        guard let place = queue.firstIndex(where: { $0.source == tune?.source && $0.song == tune?.song }), queue.indices.contains(place + step) else { return nil }
         return queue[place + step]
     }
 
+    /// Songs that were removed from the catalog aren't played any more.
+    func drop(_ gone: (Tune) -> Bool) {
+        guard let tune else { return }
+        if gone(tune) { return stop() }
+        let left = queue.filter { !gone($0) }
+        guard left.count != queue.count else { return }
+        queue = left
+        objectWillChange.send()
+        announce()
+    }
+
     private var seeking = false
+    private var seeks = 0
+    /// The sound can be played, and moved to any time.
+    private var opened = false
+    /// Where the user wants to be in a sound that isn't open yet. It may still have to be opened from another address.
+    private var wanted: Double?
 
     func seek(to time: Double) {
-        guard engine.currentItem != nil else { return }
+        guard tune != nil else { return }
         let time = min(max(0, time), max(0, clock.length - 0.2))
         clock.time = time
+        guard opened else { return wanted = time }
         seeking = true
-        engine.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+        seeks += 1
+        let latest = seeks
+        engine.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 // A newer seek interrupts this one.
-                if done { self?.seeking = false }
+                if self?.seeks == latest { self?.seeking = false }
                 self?.announce()
             }
         }
@@ -143,6 +168,8 @@ struct Tune: Equatable {
         temporary = nil
         loading = false
         seeking = false
+        opened = false
+        wanted = nil
         clock.time = 0
         clock.length = 0
     }
@@ -196,6 +223,8 @@ struct Tune: Equatable {
         let headers = request.allHTTPHeaderFields ?? [:]
         let item = AVPlayerItem(asset: AVURLAsset(url: request.url!, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]))
         watching = []
+        opened = false
+        seeking = false
         opening = Task {
             try? await Task.sleep(for: .seconds(patience))
             if !Task.isCancelled, engine.currentItem === item, item.status != .readyToPlay { lose(tune) }
@@ -208,6 +237,13 @@ struct Tune: Equatable {
             if status == .readyToPlay, !tune.isPreview || tune.seconds == nil, item.duration.isNumeric {
                 self.clock.length = item.duration.seconds
                 self.announce()
+            }
+            if status == .readyToPlay, !self.opened {
+                self.opened = true
+                if let wanted = self.wanted {
+                    self.wanted = nil
+                    self.seek(to: wanted)
+                }
             }
         }.store(in: &watching)
         engine.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] status in
@@ -230,7 +266,7 @@ struct Tune: Equatable {
 
     private func lose(_ tune: Tune) {
         if case .video(let video) = tune.source {
-            if clock.time < 1, let known = addresses[video], known.list.count > 1 {
+            if !opened || clock.time < 1, let known = addresses[video], known.list.count > 1 {
                 addresses[video] = (Array(known.list.dropFirst()), known.found)
                 loading = true
                 opening?.cancel()
@@ -248,7 +284,7 @@ struct Tune: Equatable {
         let keys = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ action: @escaping (Player) -> Void) {
             command.addTarget { [weak self] _ in
-                MainActor.assumeIsolated {
+                Self.onMain {
                     guard let self, self.tune != nil else { return .noActionableNowPlayingItem }
                     action(self)
                     return .success
@@ -262,9 +298,15 @@ struct Tune: Equatable {
         on(keys.previousTrackCommand) { $0.previous() }
         keys.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            MainActor.assumeIsolated { self?.seek(to: event.positionTime) }
+            Self.onMain { self?.seek(to: event.positionTime) }
             return .success
         }
+    }
+
+    /// The system doesn't say on which thread it reports a key.
+    private nonisolated static func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
     }
 
     private func announce() {

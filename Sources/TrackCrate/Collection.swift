@@ -219,8 +219,8 @@ final class TrackCollection: ObservableObject {
     @Published private(set) var file: CatalogFile
     @Published private(set) var folder: URL
     @Published private(set) var recents: [CatalogFile] = []
-    @Published private(set) var items: [Favorite] = [] { didSet { forgetDerived() } }
-    @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { forgetDerived() } }
+    @Published private(set) var items: [Favorite] = [] { didSet { forgetSongs(changedSince: oldValue) } }
+    @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { if local != oldValue { forgetDerived() } } }
     @Published private(set) var playlists: [Playlist] = []
     /// The catalog itself can't be read, so nothing may be written to it.
     @Published private(set) var problem: String?
@@ -239,7 +239,14 @@ final class TrackCollection: ObservableObject {
     private var downloads: [String: URL]?
     private var recordings: Set<String>?
     private var missing: Int?
+    private var places: [UUID: Int]?
+    private var pictures: [UUID: URL?] = [:]
     private var revision = 0
+    /// A note that isn't saved yet.
+    private var draft: (song: UUID, text: String)?
+    private var writing: Task<Void, Never>?
+    /// The name being typed for a playlist.
+    private var naming: (list: UUID, name: String)?
     private var work: Task<Void, Never>?
 
     /// The user's catalog. The first song creates it, so nothing asks for access to the desktop earlier.
@@ -287,9 +294,37 @@ final class TrackCollection: ObservableObject {
 
     private func forgetDerived() {
         index = [:]
+        pictures = [:]
         downloads = nil
         recordings = nil
         missing = nil
+        places = nil
+    }
+
+    /// After a change to one song, what is known about thousands of others still holds.
+    private func forgetSongs(changedSince old: [Favorite]) {
+        recordings = nil
+        missing = nil
+        places = nil
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in items where before[item.id] != item {
+            index[item.id] = nil
+            pictures[item.id] = nil
+        }
+    }
+
+    func song(_ id: UUID?) -> Favorite? {
+        guard let id else { return nil }
+        let known = places ?? Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        places = known
+        return known[id].map { items[$0] }
+    }
+
+    /// How many songs have no file.
+    var missingCount: Int {
+        let known = missing ?? items.count { audio($0) == nil }
+        missing = known
+        return known
     }
 
     private func remember() {
@@ -314,8 +349,7 @@ final class TrackCollection: ObservableObject {
     /// "42 首 · 6 首未下载". Only the open catalog is read, the others show their last count.
     func summary(_ catalog: CatalogFile) -> String {
         guard catalog == file else { return sizes[catalog.url.path].map { "\($0) 首" } ?? catalog.url.deletingLastPathComponent().tildePath }
-        let missing = missing ?? items.count { audio($0) == nil }
-        self.missing = missing
+        let missing = missingCount
         return "\(items.count) 首" + (missing > 0 ? " · \(missing) 首未下载" : "")
     }
 
@@ -331,6 +365,7 @@ final class TrackCollection: ObservableObject {
 
     /// Switch only once the other catalog could be read.
     func open(_ url: URL) throws {
+        try saveDrafts()
         let next = CatalogFile(url: url.canonical)
         let contents = try next.read()
         work?.cancel()
@@ -378,9 +413,9 @@ final class TrackCollection: ObservableObject {
             guard !Task.isCancelled else { return }
             // An empty folder is no reason to create a catalog.
             if problem != nil || isNew && claims.isEmpty && !fm.fileExists(atPath: folder.path) { return }
+            let file = file
             do {
                 try prepare()
-                let file = file
                 var seen = revision
                 syncing = true
                 var contents = try await Task.detached { try file.sync(claims: claims) }.value
@@ -393,7 +428,8 @@ final class TrackCollection: ObservableObject {
                 show(contents)
                 scanProblem = nil
             } catch {
-                guard !Task.isCancelled else { return }
+                // It may be about a catalog that isn't open any more.
+                guard !Task.isCancelled, file == self.file else { return }
                 scanProblem = (error as? CocoaError)?.code == .fileReadNoPermission
                     ? "没有读取权限，请在系统设置里允许访问，或换一个音乐文件夹" : error.localizedDescription
             }
@@ -432,6 +468,13 @@ final class TrackCollection: ObservableObject {
 
     /// The picture that stands for a song: that of its video on YouTube, or the one saved with its file.
     func picture(_ item: Favorite) -> URL? {
+        if let known = pictures[item.id] { return known }
+        let found = findPicture(item)
+        pictures[item.id] = .some(found)
+        return found
+    }
+
+    private func findPicture(_ item: Favorite) -> URL? {
         let file = audio(item)
         if let picture = item.recording.flatMap(Video.init)?.picture ?? file.flatMap({ local[$0]?.link }).flatMap(Video.init)?.picture { return picture }
         if let saved = file?.deletingLastPathComponent().appendingPathComponent(Engine.picture), fm.fileExists(atPath: saved.path) { return saved }
@@ -509,17 +552,19 @@ final class TrackCollection: ObservableObject {
         case .all: return found
         case .missing: return found.filter { audio($0) == nil }
         case .playlist(let id):
-            let songs = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
-            return playlists.first { $0.id == id }?.songs.compactMap { songs[$0] } ?? []
+            let shown = Set(found.map(\.id))
+            return playlists.first { $0.id == id }?.songs.compactMap { shown.contains($0) ? song($0) : nil } ?? []
         }
     }
+
+    /// The selected songs that are listed. The others can't be seen, so nothing is done to them.
+    var chosen: [UUID] { selection.isEmpty ? [] : visible.map(\.id).filter(selection.contains) }
 
     private func save(_ updated: [Playlist]) throws {
         if let problem { throw Failure(problem) }
         guard updated != playlists else { return }
         try prepare()
-        try file.save(updated)
-        playlists = updated
+        playlists = try file.save(old: playlists, new: updated)
         revision += 1
     }
 
@@ -534,7 +579,7 @@ final class TrackCollection: ObservableObject {
     func makePlaylist(_ name: String = "", songs: [UUID] = []) throws -> UUID {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines), base = name.isEmpty ? "新歌单" : String(name.prefix(80))
         let taken = Set(playlists.map(\.name))
-        let list = Playlist(name: ([base] + (2...999).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base, songs: songs)
+        let list = Playlist(name: ([base] + (2...999).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base, songs: fresh(songs))
         try save(playlists + [list])
         return list.id
     }
@@ -550,8 +595,27 @@ final class TrackCollection: ObservableObject {
         if scope == .playlist(id) { scope = .all }
     }
 
-    func put(_ songs: [UUID], in id: UUID) throws {
-        try change(id) { list in list.songs += songs.reduce(into: []) { if !list.songs.contains($1) && !$0.contains($1) { $0.append($1) } } }
+    /// Each song of the catalog once, without those that are in the list already.
+    private func fresh(_ songs: [UUID], for list: [UUID] = []) -> [UUID] {
+        var seen = Set(list)
+        return songs.filter { song($0) != nil && seen.insert($0).inserted }
+    }
+
+    /// `order` is the list the songs come from. One that comes later goes behind the one it follows there.
+    func put(_ songs: [UUID], in id: UUID, along order: [UUID] = []) throws {
+        try change(id) { list in
+            for song in fresh(songs, for: list.songs) {
+                guard let place = order.firstIndex(of: song) else {
+                    list.songs.append(song)
+                    continue
+                }
+                if let last = order[..<place].last(where: list.songs.contains), let index = list.songs.firstIndex(of: last) {
+                    list.songs.insert(song, at: index + 1)
+                } else if let next = order[place...].dropFirst().first(where: list.songs.contains), let index = list.songs.firstIndex(of: next) {
+                    list.songs.insert(song, at: index)
+                } else { list.songs.append(song) }
+            }
+        }
     }
 
     func take(_ songs: Set<UUID>, from id: UUID) throws { try change(id) { $0.songs.removeAll(where: songs.contains) } }
@@ -621,6 +685,43 @@ final class TrackCollection: ObservableObject {
         take(\.sources)
         take(\.files)
         try commit(updated)
+    }
+
+    /// Keep what is being written about a song, and save it after a pause.
+    func write(_ note: String, for id: UUID, failed: @escaping (String) -> Void = { _ in }) {
+        if let draft, draft.song != id { do { try saveNote() } catch { failed(error.localizedDescription) } }
+        draft = (id, note)
+        writing?.cancel()
+        writing = Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            guard !Task.isCancelled else { return }
+            do { try saveNote() } catch { failed(error.localizedDescription) }
+        }
+    }
+
+    /// Called before anything that ends the writing: another catalog, a closed window, or the end of the app.
+    func saveDrafts() throws {
+        let name = Result { try saveName() }
+        try saveNote()
+        try name.get()
+    }
+
+    func write(name: String?, for list: UUID) { naming = name.map { (list, $0) } }
+
+    func saveName() throws {
+        guard let naming else { return }
+        self.naming = nil
+        if playlists.contains(where: { $0.id == naming.list }) { try rename(naming.list, to: naming.name) }
+    }
+
+    func saveNote() throws {
+        writing?.cancel()
+        guard let draft else { return }
+        self.draft = nil
+        guard let song = items.first(where: { $0.id == draft.song }), song.note != draft.text else { return }
+        var updated = song
+        updated.note = draft.text
+        try edit(updated, from: song)
     }
 
     func remove(_ id: UUID) throws { try remove([id]) }
