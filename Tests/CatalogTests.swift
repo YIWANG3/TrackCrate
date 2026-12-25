@@ -137,8 +137,19 @@ func checkCatalogs() async throws {
     precondition(again.file == app.file && again.items.isEmpty)
     again.load()
     precondition(again.items.count == 5 && again.summary(again.catalogs[1]) == "1 首")
-    again.forget(again.catalogs[1].url)
+    again.forget(again.catalogs[1])
     precondition(again.catalogs.count == 1)
+    // The first launch knows its catalog before there is one.
+    defaults.removePersistentDomain(forName: name)
+    defaults.set(temp.appendingPathComponent("first/BGM").path, forKey: "archivePath")
+    let fresh = TrackCollection(defaults: defaults)
+    fresh.load()
+    let original = fresh.file
+    precondition(!original.exists && fresh.catalogs == [original])
+    try fresh.add([wish])
+    try fresh.create(at: temp.appendingPathComponent("second"))
+    try fresh.open(URL(fileURLWithPath: original.url.path))
+    precondition(fresh.file == original && fresh.catalogs.map(\.name) == [original.name, "second"], "A catalog is listed twice")
     print("PASS: new, open, switch, forget and restore catalogs")
 
     // Never write to something that isn't understood.

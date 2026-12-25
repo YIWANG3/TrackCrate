@@ -85,6 +85,9 @@ struct CatalogFile: Equatable, Sendable {
     private static let formatVersion = 1
     let url: URL
 
+    /// A URL made from a path looks different before and after its folder exists. This one stays the same.
+    init(url: URL) { self.url = URL(fileURLWithPath: url.path, isDirectory: true) }
+
     var name: String { url.deletingPathExtension().lastPathComponent }
     var database: URL { url.appendingPathComponent("catalog.sqlite3") }
     var exists: Bool { fm.fileExists(atPath: database.path) }

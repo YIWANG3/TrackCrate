@@ -36,14 +36,14 @@ enum CatalogPanels {
 
     static func open(_ url: URL, in library: TrackCollection) {
         do { try library.open(url) } catch {
-            let listed = library.catalogs.contains { $0.url == url }
+            let catalog = CatalogFile(url: url.canonical), listed = library.catalogs.contains(catalog)
             let alert = NSAlert()
             alert.messageText = "无法打开曲库"
             alert.informativeText = error.localizedDescription
             alert.addButton(withTitle: "好")
             if listed { alert.addButton(withTitle: "从列表移除") }
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertSecondButtonReturn { library.forget(url) }
+            if alert.runModal() == .alertSecondButtonReturn { library.forget(catalog) }
         }
     }
 

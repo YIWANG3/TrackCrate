@@ -208,7 +208,7 @@ final class TrackCollection: ObservableObject {
     private let defaults: UserDefaults?
     @Published private(set) var file: CatalogFile
     @Published private(set) var folder: URL
-    @Published private(set) var recents: [URL] = []
+    @Published private(set) var recents: [CatalogFile] = []
     @Published private(set) var items: [Favorite] = [] { didSet { index = [:] } }
     @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { index = [:] } }
     /// The catalog itself can't be read, so nothing may be written to it.
@@ -231,7 +231,7 @@ final class TrackCollection: ObservableObject {
         let saved = (defaults.string(forKey: "archivePath") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = saved.isEmpty ? music : URL(fileURLWithPath: (saved as NSString).expandingTildeInPath, isDirectory: true)
         self.folder = folder
-        recents = (defaults.stringArray(forKey: "catalogs") ?? []).map { URL(fileURLWithPath: $0) }
+        recents = (defaults.stringArray(forKey: "catalogs") ?? []).map { CatalogFile(url: URL(fileURLWithPath: $0)) }
         let last = defaults.string(forKey: "catalog").map { URL(fileURLWithPath: $0) }
         file = CatalogFile(url: last ?? folder.deletingLastPathComponent().appendingPathComponent("我的曲库.tccatalog"))
         sizes = defaults.dictionary(forKey: "catalogSizes") as? [String: Int] ?? [:]
@@ -245,9 +245,10 @@ final class TrackCollection: ObservableObject {
         load()
     }
 
-    private var isNew: Bool { !file.exists && !recents.contains(file.url) }
+    private var isNew: Bool { !file.exists && !recents.contains(file) }
 
     func load() {
+        file = CatalogFile(url: file.url.canonical)
         do {
             if !isNew { show(try file.read()) }
             problem = nil
@@ -263,13 +264,13 @@ final class TrackCollection: ObservableObject {
     }
 
     private func remember() {
-        recents = [file.url] + recents.filter { $0 != file.url }
+        recents = [file] + recents.filter { $0 != file }
         defaults?.set(file.url.path, forKey: "catalog")
-        defaults?.set(recents.map(\.path), forKey: "catalogs")
+        defaults?.set(recents.map(\.url.path), forKey: "catalogs")
     }
 
     private func count() {
-        guard recents.contains(file.url), sizes[file.url.path] != items.count else { return }
+        guard recents.contains(file), sizes[file.url.path] != items.count else { return }
         sizes[file.url.path] = items.count
         defaults?.set(sizes, forKey: "catalogSizes")
     }
@@ -278,7 +279,7 @@ final class TrackCollection: ObservableObject {
 
     /// Every catalog the user has opened, the current one included.
     var catalogs: [CatalogFile] {
-        (recents.contains(file.url) ? recents : [file.url] + recents).map(CatalogFile.init)
+        recents.contains(file) ? recents : [file] + recents
     }
 
     /// "42 首 · 6 首未下载". Only the open catalog is read, the others show their last count.
@@ -316,10 +317,10 @@ final class TrackCollection: ObservableObject {
         show(contents)
     }
 
-    func forget(_ url: URL) {
-        recents.removeAll { $0 == url }
-        sizes[url.path] = nil
-        defaults?.set(recents.map(\.path), forKey: "catalogs")
+    func forget(_ catalog: CatalogFile) {
+        recents.removeAll { $0 == catalog }
+        sizes[catalog.url.path] = nil
+        defaults?.set(recents.map(\.url.path), forKey: "catalogs")
         defaults?.set(sizes, forKey: "catalogSizes")
     }
 
