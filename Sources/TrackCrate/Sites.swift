@@ -78,7 +78,7 @@ struct Video: Hashable, Sendable {
 
 /// The links that the apps of these sites make for sharing. They only lead to the video's address.
 enum ShortLink {
-    static let address = #"(?i)https?://[^\s<>\x22，。！？）」】]+"#
+    static let address = #"(?i)https?://[^\s<>\x22，。、；：！？…（）【】「」『』《》“”‘’]+"#
 
     static func isShort(_ url: URL) -> Bool {
         let host = url.host?.lowercased() ?? ""
@@ -96,8 +96,16 @@ enum ShortLink {
         return found
     }
 
-    /// The first short link in a note, with the site it belongs to.
+    /// The first short link in a note.
     static func first(in text: String) -> URL? { links(in: text).first { isShort($0.url) }?.url }
+
+    /// The videos of a note with nothing but links in it, one on each line. Short links are among them.
+    static func only(_ text: String) -> [URL]? {
+        let lines = bare(text).components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let urls = lines.compactMap { line in links(in: line).first { $0.range == line.startIndex..<line.endIndex }?.url }.filter { isShort($0) || Video($0) != nil }
+        return urls.isEmpty || urls.count != lines.count ? nil : urls
+    }
+
     static func site(of url: URL) -> Site {
         let host = url.host?.lowercased() ?? ""
         return host == "b23.tv" ? .bilibili : host == "v.douyin.com" ? .douyin : .tiktok
@@ -116,25 +124,39 @@ enum ShortLink {
     static func resolve(_ url: URL) async throws -> URL {
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue(browser, forHTTPHeaderField: "User-Agent")
-        let trail = Trail()
-        let reply = try? await URLSession.shared.data(for: request, delegate: trail)
+        let trail = Trail(site(of: url)), session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let reply = try? await session.data(for: request, delegate: trail)
         try Task.checkCancellation()
-        if let found = trail.found ?? reply?.1.url.flatMap(Video.init)?.link { return found }
-        throw Failure(reply == nil ? "打不开这个短链接，请检查网络" : "这个短链接没有指向 \(site(of: url).name) 视频")
+        if let found = trail.found { return found }
+        throw Failure(reply == nil ? "打不开这个短链接，请检查网络" : "这个短链接没有指向\(site(of: url) == .douyin ? "" : " ")\(site(of: url).name)\(site(of: url) == .douyin ? "" : " ")视频")
     }
 
-    /// Stops at the first address that names a video.
+    /// The video an address on the way leads to. A part of a longer one on Bilibili keeps its number.
+    static func place(_ url: URL, on site: Site) -> URL? {
+        if let video = Video(url) { return video.site == site ? video.link : nil }
+        guard site == .bilibili, url.path.hasPrefix("/video/"), let link = Discovery.from(url.absoluteString)?.link,
+              link.host == "www.bilibili.com", Bili.id(link.absoluteString) != nil else { return nil }
+        return link
+    }
+
+    static func stays(_ url: URL, on site: Site) -> Bool {
+        let host = url.host?.lowercased() ?? "", homes = [site.domain] + (site == .douyin ? ["iesdouyin.com"] : site == .bilibili ? ["b23.tv"] : [])
+        return url.scheme == "https" && homes.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// Stops at the first address that names a video, and at the first one outside the site.
     private final class Trail: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let site: Site
+        init(_ site: Site) { self.site = site }
         private let lock = NSLock()
         private var place: URL?
         var found: URL? { lock.withLock { place } }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            guard let url = request.url, url.scheme == "https" else { return completionHandler(nil) }
-            // A part of a longer video keeps its number.
-            let part = Bili.id(url.absoluteString) != nil ? Discovery.from(url.absoluteString)?.link : nil
-            guard let video = part ?? Video(url)?.link else { return completionHandler(request) }
+            guard let url = request.url, ShortLink.stays(url, on: site) else { return completionHandler(nil) }
+            guard let video = ShortLink.place(url, on: site) else { return completionHandler(request) }
             lock.withLock { place = video }
             completionHandler(nil)
         }
@@ -235,7 +257,9 @@ extension Engine {
                 return nil
             }
         }
-        let songs = douyin + (try tiktoks(found.filter { $0.site == .tiktok }))
+        var songs = douyin
+        // None of them may open here. That says nothing about the others.
+        do { songs += try tiktoks(found.filter { $0.site == .tiktok }) } catch { try cancellation.check() }
         return songs.filter { config.longest == nil || ($0.duration ?? 0) <= config.longest! }
     }
 

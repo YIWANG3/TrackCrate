@@ -22,7 +22,7 @@ struct OptionsView: View {
                 row("来源") {
                     ForEach(Site.allCases, id: \.self) { site in
                         let reachable = site.isOpen || !lib.backend.isEmpty
-                        Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.options.toggle(site) }
+                        Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
                             .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "要先安装并登录 Codex 或 Claude Code")
                     }

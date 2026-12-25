@@ -612,7 +612,7 @@ struct Inbox: View {
                     }
                 }
             }
-            if !lib.working && lib.results.count == 1 && !lib.results[0].recommended && !lib.backend.isEmpty {
+            if !lib.working && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
                 GhostButton("请 \(labels[lib.backend] ?? lib.backend) 推荐", symbol: "sparkles") { lib.recommend() }
                     .fixedSize()
                     .help("把这些候选交给 Agent 比较，发送前会先让你确认")
@@ -718,7 +718,7 @@ struct Inbox: View {
                 ProgressView().controlSize(.small)
                 Text("\(lib.agentName) 正在搜\(names)，要十几秒")
                 Spacer(minLength: 0)
-                GhostButton("停止") { lib.stopWebSearch() }
+                GhostButton("停止") { lib.giveUpWebSearch() }
             case .found(let count):
                 Text(count == 0 ? "\(names)没有搜到这首歌" : "\(names)又找到 \(count) 个版本，排在后面")
                 Spacer(minLength: 0)

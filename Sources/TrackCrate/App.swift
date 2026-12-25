@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var windowManager: WindowManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        try? fm.removeItem(at: Engine.samples)
         windowManager?.setupMainWindow()
         windowManager?.downloader.collection.load()
     }

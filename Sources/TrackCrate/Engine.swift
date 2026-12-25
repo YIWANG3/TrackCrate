@@ -243,9 +243,8 @@ struct Engine {
     /// The videos of a note that consists of nothing but links. A single one to Bilibili isn't among them:
     /// those videos often hold several songs, so its list is read first.
     static func links(_ note:String) -> [Video]? {
-        let lines = ShortLink.bare(note).components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
-        let videos = lines.compactMap{line in URL(string:line).flatMap(Video.init)}
-        return videos.isEmpty || videos.count != lines.count || videos.count == 1 && videos[0].site == .bilibili ? nil : videos
+        let links = ShortLink.only(note) ?? [], videos = links.compactMap(Video.init)
+        return videos.isEmpty || videos.count != links.count || videos.count == 1 && videos[0].site == .bilibili ? nil : videos
     }
     /// The playlist a YouTube link leads to. One to a video inside a playlist is about that video.
     static func playlistID(_ note:String) -> String? {
@@ -276,7 +275,9 @@ struct Engine {
         let formats = try parse(run("yt-dlp",yt+["-J","--",video.link.absoluteString],timeout:40))["formats"] as? [Object] ?? []
         if video.site == .bilibili {
             // The smallest starts soonest. Its server wants to know which page plays it.
-            let files = formats.filter{$0["vcodec"] as? String == "none" && $0["ext"] as? String == "m4a"}
+            var files = formats.filter{$0["vcodec"] as? String == "none" && $0["ext"] as? String == "m4a"}
+            // Some old videos have no sound of their own.
+            if files.isEmpty {files = formats.filter{$0["ext"] as? String == "mp4" && $0["acodec"] as? String != "none"}}
             let list = files.compactMap{($0["url"] as? String).flatMap(URL.init(string:))}.filter{$0.scheme == "https"}
             guard !list.isEmpty else {throw Failure("这个版本暂时不能试听")}
             return list.map{Self.request($0,from:video)}
@@ -299,12 +300,17 @@ struct Engine {
         request.setValue(browser,forHTTPHeaderField:"User-Agent")
         return request
     }
+    /// Emptied when the app starts. The player remembers a sound for three hours.
+    static let samples = fm.temporaryDirectory.appendingPathComponent("trackcrate-preview")
     /// TikTok only hands out its short clips together with the cookies of the same visit, so the whole sound is fetched to listen to it.
     private func sample(_ video:Video) throws -> URL {
-        let folder = fm.temporaryDirectory.appendingPathComponent("trackcrate-preview")
+        let folder = Self.samples
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        for old in (try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) ?? [] where (FileStamp(old)?.modified ?? 0) < Date().timeIntervalSince1970 - 4*3600 {
+            try? fm.removeItem(at:old)
+        }
         let name = UUID().uuidString
-        _ = try run("yt-dlp",yt+["--no-progress","-f","worstaudio[ext=m4a]/worstaudio/worst","-o",name+".%(ext)s","--",video.link.absoluteString],timeout:40,in:folder)
+        _ = try run("yt-dlp",yt+["--no-progress","--no-mtime","-f","worstaudio[ext=m4a]/worstaudio/worst","-o",name+".%(ext)s","--",video.link.absoluteString],timeout:40,in:folder)
         guard let file = try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent == name}) else {
             throw Failure("这个版本暂时不能试听")
         }
@@ -531,15 +537,20 @@ struct Engine {
     browse 为 true，或 query 只有歌手、风格、场景，或只有歌名未写歌手时，certain 必须为 false，并推荐最多三首不同歌曲或不同歌手的版本。
     仅返回 {"songs":[{"id":"S1","picks":["候选ID"],"certain":true}]}
     """
+    /// The file of a video that was downloaded before.
+    func archived(_ video:Video, discovery:Object? = nil) throws -> URL? {
+        guard fm.fileExists(atPath:root.path) else {return nil}
+        if let file = try TrackMetadata.existingFile(in:root.appendingPathComponent(video.id),discovery:discovery) {return file}
+        for dir in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) where dir.lastPathComponent.hasSuffix("["+video.id+"]") {
+            if let file = try TrackMetadata.existingFile(in:dir,discovery:discovery) {return file}
+        }
+        return nil
+    }
     /// `file` is where a video on Douyin is, which only its player says.
     func archive(_ video:Video, query:String, file remote:URL? = nil, discovery: Object? = nil) throws -> URL {
         let key = video.id, link = video.link.absoluteString
         try fm.createDirectory(at:root,withIntermediateDirectories:true)
-        let target = root.appendingPathComponent(key)
-        if let file = try TrackMetadata.existingFile(in: target, discovery: discovery) { return file }
-        for dir in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) where dir.lastPathComponent.hasSuffix("["+key+"]") {
-            if let file = try TrackMetadata.existingFile(in: dir, discovery: discovery) { return file }
-        }
+        if let file = try archived(video,discovery:discovery) {return file}
         let stage = root.appendingPathComponent(".work-"+UUID().uuidString)
         try fm.createDirectory(at:stage,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:stage)}
@@ -559,7 +570,7 @@ struct Engine {
             if video.site == .douyin {
                 guard let remote else {throw Failure("没有找到这条抖音视频的文件")}
                 data = ["id":key,"title":try douyinTitle(key)]
-                _ = try run("curl",["-fsS","--proto","=https","--max-time","300","-A",browser,"-e","https://www.douyin.com/","-o","source.mp4",remote.absoluteString],timeout:320,in:stage)
+                _ = try run("curl",["-fsSL","--proto","=https","--max-redirs","3","--max-time","300","-A",browser,"-e","https://www.douyin.com/","-o","source.mp4",remote.absoluteString],timeout:320,in:stage)
             } else {
                 // yt-dlp fills in % and $ in an output path, so it gets the name only.
                 // Bilibili's servers refuse to send a whole file at once.

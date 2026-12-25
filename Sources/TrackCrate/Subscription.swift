@@ -109,6 +109,7 @@ extension Engine {
         let (provider, path, env) = try agentContext()
         let json = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let content = String(decoding: json, as: UTF8.self)
+        try cancellation.check()
         if let review = config.review, !review(provider.name, content) { throw Failure("已取消发送") }
         try cancellation.check()
         _ = try check(provider, path, env)

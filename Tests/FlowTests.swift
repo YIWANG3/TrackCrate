@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// Search, choose and download with fake command line tools. They log every call, so the counts are real.
 @MainActor
@@ -516,6 +517,7 @@ func checkSites(settings: AppSettings) throws {
         try? fm.removeItem(at: temp)
     }
     let calls = temp.appendingPathComponent("calls"), refuses = temp.appendingPathComponent("refuses")
+    let blocked = temp.appendingPathComponent("blocked"), slow = temp.appendingPathComponent("slow")
     let prompt = temp.appendingPathComponent("prompt"), answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.m4a")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
@@ -528,8 +530,10 @@ func checkSites(settings: AppSettings) throws {
     let one = "7369787872284511493", two = "7154382037573438747", gone = "7000000000000000001", clip = "7540627736889691431"
     try script("yt-dlp", """
     for last; do :; done
+    case " $* " in *" -o "*) [ -f '\(slow.path)' ] && sleep 1.5;; esac
     case " $* " in
-    *" --print "*) printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
+    *" --print "*) [ -f '\(blocked.path)' ] && { echo 'ERROR: blocked' >&2; exit 1; }
+       printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
     *ytsearch*) case "$last" in *NoTube*) echo '{"entries":[]}';; *) echo '{"entries":[{"id":"vid0001___0","title":"Song1 A","channel":"C","duration":200},{"id":"vid0001___1","title":"Song1 B","channel":"C","duration":201},{"id":"vid0001___2","title":"Song1 C","channel":"C","duration":202}]}';; esac;;
     *bilibili.com*" -J "*|*" -J "*bilibili.com*) case " $* " in *" -o "*) cp '\(sound.path)' source.m4a; echo '{"id":"BV1gb4y127eg","title":"Song1 on Bili","uploader":"U"}';;
         *) echo '{"formats":[{"url":"https://h/low.m4s","ext":"m4a","vcodec":"none"},{"url":"https://h/high.m4s","ext":"m4a","vcodec":"none"},{"url":"https://h/v","ext":"mp4","vcodec":"avc1"}]}';; esac;;
@@ -551,7 +555,7 @@ func checkSites(settings: AppSettings) throws {
     """)
     try script("codex", """
     if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
-    cat > '\(prompt.path)'; cat '\(answer.path)'
+    cat > '\(prompt.path)'; [ -f '\(slow.path)' ] && sleep 0.4; cat '\(answer.path)'
     """)
     try Data("""
     {"videos":[{"url":"https://www.douyin.com/video/\(clip)","title":"made up","author":""},{"url":"https://www.douyin.com/video/\(gone)"},{"url":"https://www.tiktok.com/@t/video/\(one)?x=1"},
@@ -560,18 +564,20 @@ func checkSites(settings: AppSettings) throws {
     func called(_ text: String) -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "\n").count { $0.contains(text) } }
 
     let library = TrackCollection(at: temp.appendingPathComponent("sites.tccatalog"), folder: folder)
-    var questions = [Bool](), allowed = true
+    var questions = [Bool](), allowed = true, opened = 0
+    var list = TrackList(source: "视频标题", rows: [])
     let model = Downloader(settings: settings, collection: library, player: Player(silent: true), review: { always in
         { _, _ in
             questions.append(always != nil)
             return allowed
         }
-    }, readVideo: { _ in throw Failure("offline") }, douyinFile: { id in
+    }, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
+        opened += 1
         guard id == clip else { throw Failure("offline") }
         return URL(string: "https://f.zjcdn.com/v?mime_type=video_mp4")!
     }, followLink: { url in
         switch url.absoluteString {
-        case "https://v.douyin.com/abc/": URL(string: "https://www.douyin.com/video/\(clip)")!
+        case "https://v.douyin.com/abc/", "https://v.douyin.com/abc/?from=%E5%88%86%E4%BA%AB": URL(string: "https://www.douyin.com/video/\(clip)")!
         case "https://vm.tiktok.com/xyz/": URL(string: "https://www.tiktok.com/@/video/\(one)")!
         default: throw Failure("打不开这个短链接")
         }
@@ -651,11 +657,39 @@ func checkSites(settings: AppSettings) throws {
     model.searchWeb()
     wait("allowed for good") { model.webSearch?.state == .found(2) }
     precondition(questions.count == 2)
+    // None of TikTok's videos opens here. What was found on Douyin stays.
+    try Data().write(to: blocked)
+    submit("Song1")
+    wait("TikTok is blocked") { model.webSearch?.state != .searching }
+    precondition(model.webSearch?.state == .found(1) && model.results[0].songs.last?.id == clip && model.status == "6 个版本", model.status)
+    try fm.removeItem(at: blocked)
+    // The search goes on beside a download and leaves the status line to it.
+    try Data().write(to: slow)
+    var said = [String]()
+    submit("Song1")
+    let watch = model.$status.sink { said.append($0) }
+    model.download(model.results[0].songs[1])
+    wait("both") { !model.working && model.webSearch?.state == .found(2) }
+    watch.cancel()
+    precondition(!said.contains { $0.contains("核对") } && said.contains { $0.hasPrefix("正在下载") } && model.results[0].songs.count == 7, "\(said)")
+    // Another list ends it.
+    submit("Song1")
+    list = TrackList(source: "画面", rows: ["Song1 - A", "Song1 - B"])
+    model.readPlaylist()
+    precondition(model.webSearch == nil)
+    wait("not a list") { !model.working }
+    // Giving it up leaves nothing to show when there is nothing else.
+    model.options.sites = [.douyin]
+    submit("Song1")
+    precondition(model.status == "由 Codex 上网找" && model.results[0].songs.isEmpty, model.status)
+    model.giveUpWebSearch()
+    precondition(model.webSearch == nil && model.results.isEmpty && model.status == "已停止")
+    try fm.removeItem(at: slow)
     // Only these two, and a search that is given up.
     model.options.sites = [.douyin, .tiktok]
     submit("Song1")
     wait("web only") { model.webSearch?.state == .found(2) }
-    precondition(model.results[0].songs.map(\.id) == [clip, one])
+    precondition(model.results[0].songs.map(\.id) == [clip, one] && model.status == "2 个版本", model.status)
     submit("Song1 - A\nSong1 - B")
     precondition(model.results.isEmpty && model.entries.first?.text.contains("至少勾上一个") == true)
     submit("Song1")
@@ -664,6 +698,20 @@ func checkSites(settings: AppSettings) throws {
     model.backend = ""
     submit("Song1")
     precondition(model.entries.first?.text.contains("请先安装并登录") == true)
+    // Without an agent one of the sites that work without it stays.
+    model.options.sites = Set(Site.allCases)
+    model.toggle(.youtube)
+    model.toggle(.bilibili)
+    precondition(model.options.sites.contains(.bilibili) && !model.options.sites.contains(.youtube))
+    // Nobody is asked about a search that was stopped.
+    var config = EngineConfig()
+    config.review = { _, _ in
+        questions.append(true)
+        return true
+    }
+    let stopped = Engine(tools: model.tools, backend: "codex", root: folder, config: config, report: { _ in }), asked = questions.count
+    stopped.cancellation.cancel()
+    precondition((try? stopped.searchWeb("Song1", sites: [.tiktok])) == nil && questions.count == asked)
     print("PASS: the agent finds Douyin and TikTok on the web, asks first, and made-up links are dropped")
 
     // Versions of every site can be downloaded and are known by their link afterwards.
@@ -682,18 +730,39 @@ func checkSites(settings: AppSettings) throws {
     precondition(tiktok.title == "Song1 on TikTok #x" && tiktok.artist.isEmpty && douyin.title == "Song1 live #十年", "\(tiktok) \(douyin)")
     precondition(library.picture(douyin)?.lastPathComponent == "cover.jpg" && library.audio(douyin)?.pathExtension == "m4a" && !library.needsDownload(douyin))
     let engine = Engine(tools: model.tools, backend: "", root: folder, report: { _ in })
+    // Sounds that were fetched to listen to don't pile up.
+    try fm.createDirectory(at: Engine.samples, withIntermediateDirectories: true)
+    let old = Engine.samples.appendingPathComponent("old-test.m4a")
+    try Data("x".utf8).write(to: old)
+    try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-5 * 3600)], ofItemAtPath: old.path)
+    _ = try? engine.streams(found[1].video)
+    precondition(!fm.fileExists(atPath: old.path))
     let streams = try engine.streams(bili.video)
     precondition(streams.map(\.url) == ["https://h/low.m4s", "https://h/high.m4s"].map(URL.init(string:)) && streams[0].value(forHTTPHeaderField: "Referer") == bili.link?.absoluteString)
 
     // Links: of each site, short ones, and the text the apps put around them.
     try library.remove(douyin.id)
     try library.remove(tiktok.id)
-    for (note, id) in [("https://www.tiktok.com/@t/video/\(one)?lang=en", one), ("7.92 复制打开抖音，看看【某人的作品】十年 https://v.douyin.com/abc/ 05/12", clip), ("https://vm.tiktok.com/xyz/", one)] {
+    let looked = opened
+    for (note, id) in [("https://v.douyin.com/abc/?from=分享", clip), ("https://www.tiktok.com/@t/video/\(one)?lang=en", one), ("7.92 复制打开抖音，看看【某人的作品】十年 https://v.douyin.com/abc/ 05/12", clip), ("https://vm.tiktok.com/xyz/", one)] {
         model.note = note
         precondition(model.action == "下载" && !model.asksAgent && !model.choosesSites, note)
         submit(note)
         precondition(model.entries.first?.failed == false && library.download(of: Site.allCases.compactMap { Video($0, id)?.link }.first { library.download(of: $0) != nil }) != nil, "\(model.entries)")
     }
+    precondition(opened == looked, "A file that is here already is used, without asking Douyin")
+    model.note = "https://v.douyin.com/abc/\nhttps://www.tiktok.com/@t/video/\(one)\nhttps://vm.tiktok.com/xyz/"
+    precondition(model.action == "下载" && !model.asksAgent && !model.choosesSites)
+    submit(model.note)
+    precondition(model.entries.count == 3 && model.entries.allSatisfy { !$0.failed }, "\(model.entries)")
+    for note in ["这首是什么 https://v.douyin.com/abc/", "https://v.douyin.com/abc/ 这首是什么", "https://www.tiktok.com/@t/video/\(one) 这首是什么"] {
+        model.note = note
+        precondition(model.asksAgent && model.action == "请 Codex 找歌", note)
+    }
+    model.note = "3:42 https://b23.tv/abc"
+    precondition(model.action == "按线索找歌" && model.hasVideo)
+    model.note = "https://b23.tv/abc"
+    precondition(model.action == "搜索")
     // Whose link it is doesn't depend on the ticked sites, those are for searches.
     model.options.sites = [.youtube]
     try library.remove(library.items.first { $0.recording == found[1].link }!.id)
@@ -705,15 +774,31 @@ func checkSites(settings: AppSettings) throws {
     }
     model.note = "https://www.youtube.com/playlist?list=PL1234567890"
     precondition(!model.choosesSites)
-    // A video on Bilibili whose songs nobody can name is still offered itself.
+    // A video on Bilibili about one song is a version of it, also when nothing else is found.
     model.backend = ""
+    model.options.sites = [.youtube]
+    list = TrackList(source: "视频标题", rows: ["NoTube — Iris"], videoTitle: "《NoTube》- Iris", video: bili)
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 1 && model.results[0].songs == [bili] && model.status == "1 个版本 · 第一个是链接里的视频", model.status)
+    list = TrackList(source: "视频标题", rows: ["Song1 — Iris"], video: bili)
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results[0].songs.map(\.id) == ["BV1gb4y127eg", "vid0001___0", "vid0001___1", "vid0001___2"])
+    // Nobody can name its songs, and the tools for downloading aren't there. It can still be noted.
+    list = TrackList(source: "视频标题", rows: [], video: bili)
     model.tools.dirs = [bin.path]
-    let list = Engine(tools: model.tools, backend: "", root: folder, report: { _ in })
+    precondition(!model.tools.missing.isEmpty)
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 1 && model.results[0].songs == [bili] && model.status.hasPrefix("没有读出歌名"), model.status)
+    list.video = nil
+    list.problem = "读不出来"
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.isEmpty && model.entries.first?.text == "读不出来")
+    let reader = Engine(tools: model.tools, backend: "", root: folder, report: { _ in })
     var read: TrackList?
-    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: list, view: ["title": "Some video", "duration": 200, "owner": ["name": "U"]]) }
+    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: reader, view: ["title": "Some video", "duration": 200, "owner": ["name": "U"]]) }
     wait("a video without names") { read != nil }
     precondition(read?.rows == [] && read?.video?.title == "Some video" && read?.video?.link == bili.link && read?.problem?.isEmpty == false)
-    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: list, view: ["title": "《Song1》- Iris", "duration": 200, "pages": [Object(), Object()]]) }
+    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: reader, view: ["title": "《Song1》- Iris", "duration": 200, "pages": [Object(), Object()]]) }
     wait("a video of one song") { read?.rows == ["Song1 — Iris"] }
     precondition(read?.video == nil, "Several parts are not one recording")
     model.tools.dirs = [bin.path] + real.dirs
@@ -743,6 +828,17 @@ func checkLinks() {
     precondition(DouyinPage.allows(URL(string: "https://open.douyin.com/x")) && !DouyinPage.allows(URL(string: "bitbrowser://cc/")) && !DouyinPage.allows(nil))
     precondition(DouyinPage.isFile(URL(string: "https://v5.zjcdn.com/a/?mime_type=video_mp4")!) && !DouyinPage.isFile(URL(string: "https://zjcdn.com.evil.com/?mime_type=video_mp4")!)
                  && !DouyinPage.isFile(URL(string: "https://lf-douyin-pc-web.douyinstatic.com/obj/uuu_265.mp4")!))
+    precondition(Video(.douyin, id + "\n") == nil && Video(.tiktok, id + "/..") == nil && video("https://www.douyin.com/jingxuan?modal_id=\(id)%0A") == nil)
+    precondition(ShortLink.first(in: "https://v.douyin.com/abc/（很好听）")?.absoluteString == "https://v.douyin.com/abc/")
+    // Only the site itself says where a short link leads.
+    func place(_ text: String, _ site: Site) -> String? { ShortLink.place(URL(string: text)!, on: site)?.absoluteString }
+    precondition(place("https://www.bilibili.com/video/BV1gb4y127eg?p=3&spm=1", .bilibili) == "https://www.bilibili.com/video/BV1gb4y127eg/?p=3")
+    precondition(place("https://www.iesdouyin.com/share/video/\(id)/", .douyin) == "https://www.douyin.com/video/" + id && place("https://www.douyin.com/video/" + id, .tiktok) == nil)
+    for text in ["https://passport.bilibili.com/login?gourl=https://www.bilibili.com/video/BV1gb4y127eg/", "https://evil.example/?r=bilibili.com/video/BV1gb4y127eg", "https://evil.example/video/BV1gb4y127eg"] { precondition(place(text, .bilibili) == nil, text) }
+    precondition(ShortLink.stays(URL(string: "https://www.iesdouyin.com/a")!, on: .douyin) && !ShortLink.stays(URL(string: "https://evil.example/")!, on: .douyin)
+                 && !ShortLink.stays(URL(string: "http://www.douyin.com/")!, on: .douyin) && !ShortLink.stays(URL(string: "https://nottiktok.com/")!, on: .tiktok))
+    precondition(DouyinPage.isHome(URL(string: "https://open.douyin.com/player")) && !DouyinPage.isHome(URL(string: "https://evil.example/")) && !DouyinPage.isHome(URL(string: "snssdk1128://x")))
+    precondition(!DouyinPage.isFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)) && DouyinPage.isFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
     precondition(Engine.seconds("59:21") == 3561 && Engine.seconds("1:00:01") == 3601 && Engine.seconds("") == nil && Engine.seconds("a:1") == nil)
     print("PASS: links of four sites are told apart, other addresses are refused")
 }

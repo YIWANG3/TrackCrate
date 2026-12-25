@@ -46,9 +46,9 @@ struct SearchOptions: Equatable {
         self = SearchOptions(version: version, short: short, sites: sites)
     }
 
-    /// Leave out a site or take it back. One always stays.
-    mutating func toggle(_ site: Site) {
-        if !sites.contains(site) { sites.insert(site) } else if sites.count > 1 { sites.remove(site) }
+    /// Leave out a site or take it back. One that can be searched always stays.
+    mutating func toggle(_ site: Site, usable: Set<Site> = Set(Site.allCases)) {
+        if !sites.contains(site) { sites.insert(site) } else if !sites.intersection(usable).subtracting([site]).isEmpty { sites.remove(site) }
     }
 
     /// The words to search for. The sites have no filter for versions.

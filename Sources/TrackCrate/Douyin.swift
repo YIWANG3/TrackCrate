@@ -21,6 +21,18 @@ import WebKit
             && url.absoluteString.contains("mime_type=video")
     }
 
+    /// The page itself stays on Douyin. What it loads comes from elsewhere.
+    static func isHome(_ url: URL?) -> Bool {
+        let host = url?.host?.lowercased() ?? ""
+        return allows(url) && (url?.absoluteString == "about:blank" || ["douyin.com", "iesdouyin.com"].contains { host == $0 || host.hasSuffix("." + $0) })
+    }
+
+    /// A page that is replaced by the next one, or a link to another app that was refused, is no failure.
+    static func isFailure(_ error: Error) -> Bool {
+        let error = error as NSError
+        return !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) && !(error.domain == "WebKitErrorDomain" && error.code == 102)
+    }
+
     private let web: WKWebView
     /// The player waits until it can be seen, so the page needs a window. This one is transparent and behind everything.
     private let window: NSWindow
@@ -29,7 +41,8 @@ import WebKit
     private override init() {
         let setup = WKWebViewConfiguration()
         setup.websiteDataStore = .nonPersistent()
-        setup.mediaTypesRequiringUserActionForPlayback = []
+        // Nothing with sound may start on its own. The script lets the muted video start.
+        setup.mediaTypesRequiringUserActionForPlayback = .audio
         let mute = "for (const name of ['loadstart', 'play', 'volumechange']) addEventListener(name, e => { if (e.target.muted === false) e.target.muted = true }, true)"
         setup.userContentController.addUserScript(WKUserScript(source: mute, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let frame = NSRect(x: 0, y: 0, width: 480, height: 640)
@@ -69,11 +82,11 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(Self.allows(action.request.url) ? .allow : .cancel)
+        decisionHandler((action.targetFrame?.isMainFrame ?? true ? Self.isHome(action.request.url) : Self.allows(action.request.url)) ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        problem = "打不开抖音的播放器，请检查网络"
+        if Self.isFailure(error) { problem = "打不开抖音的播放器，请检查网络" }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { problem = "抖音的播放器停止了，请再试一次" }

@@ -124,7 +124,8 @@ struct Favorite: Identifiable, Equatable, Sendable {
     var recording: URL?
     var sources: [Discovery] = []
     var files: [URL]?
-    var created = Date()
+    /// As exact as the catalog keeps it, so that a song read back is the same one.
+    var created = Date(timeIntervalSince1970: Date().timeIntervalSince1970)
 
     var primaryURL: URL? { recording ?? sources.first?.destination }
 
