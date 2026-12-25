@@ -42,6 +42,7 @@ func checkFlow(settings: AppSettings) throws {
     *9) [ -f '\(fixed.path)' ] || { echo 'blocked' >&2; exit 1; }
        cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Video %s","channel":"C"}' "${last##*v=}" "${last##*v=}";;
     *WAIT*) sleep 20;;
+    *NAMES*) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Iris - Meadow (Live)","channel":"IrisVEVO"}' "${last##*v=}";;
     *DOTS*) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"...Ready/For It? ","channel":"C"}' "${last##*v=}";;
     *) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"Video %s","channel":"C"}' "${last##*v=}" "${last##*v=}";;
     esac
@@ -118,6 +119,20 @@ func checkFlow(settings: AppSettings) throws {
     finish("download for a noted song")
     let filled = library.items.first { $0.id == apple }!
     precondition(library.items.count == 4 && library.audio(filled) != nil && filled.title == "Song7" && filled.recording?.host == "music.apple.com")
+    // The file has the names of the catalog, or else those of the site.
+    func names(_ item: Favorite) throws -> [String?] {
+        let engine = Engine(tools: Tools(), backend: "", root: temp, report: { _ in })
+        let info = try engine.parse(engine.run("ffprobe", ["-v", "error", "-show_entries", "stream_tags", "-of", "json", library.audio(item)!.path]))
+        let tags = (info["streams"] as? [Object])?.first?["tags"] as? Object
+        return [tags?["title"] as? String, (tags?["artist"] ?? tags?["ARTIST"]) as? String]
+    }
+    let written = try names(filled)
+    precondition(written == ["Song7", "Iris"], "\(written)")
+    submit("https://youtu.be/vidNAMES__1")
+    let split = library.items.first { $0.recording?.absoluteString.hasSuffix("vidNAMES__1") == true }!, splitNames = try names(split)
+    precondition(split.title == "Meadow (Live)" && split.artist == "Iris" && splitNames == ["Meadow (Live)", "Iris"], "\(split) \(splitNames)")
+    precondition(library.audio(split)!.lastPathComponent == "Iris - Meadow (Live) [vidNAMES__1].opus")
+    try library.remove(split.id)
     _ = try library.add([.bookmark(Discovery.from("https://youtu.be/ABC12345678?t=30")!)])
     model.fetch(library.items[0])
     finish("unnamed moment")

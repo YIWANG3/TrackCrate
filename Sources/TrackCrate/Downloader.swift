@@ -898,8 +898,11 @@ struct SongResult: Identifiable {
                     if let item = job.item { try self.checkFree(job.video.link, for: item) }
                     let known = job.video.site == .douyin ? try await Self.inBackground { try engine.archived(job.video) } : nil
                     let remote = job.video.site == .douyin && known == nil ? try await self.douyinFile(job.key) : nil
+                    // The file gets the names the song has in the catalog.
+                    let song = self.song(job.item) ?? self.collection.items.first { $0.hasRecording(job.video.link) }
+                    let title = song.map { $0.isUntitled ? "" : $0.title } ?? "", artist = song?.artist ?? ""
                     let file = try await Self.inBackground {
-                        try engine.archive(job.video, query: job.query, file: remote, discovery: job.discovery)
+                        try engine.archive(job.video, query: job.query, file: remote, discovery: job.discovery, title: title, artist: artist)
                     }
                     await self.collection.sync([CatalogFile.Claim(file: file.canonical, item: job.item, origin: job.origin)])
                     if job.replacing, let song = self.song(job.item) { try self.replaceVersion(of: song, with: job.video.link, file: file.canonical) }

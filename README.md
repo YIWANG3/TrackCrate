@@ -58,6 +58,7 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude C
 一个曲库是一个 `.tccatalog` 文件，记录歌曲信息。音频放在它的音乐文件夹里。第一次使用时，曲库建在 `~/Desktop/Music/我的曲库.tccatalog`，音乐文件夹是 `~/Desktop/Music/BGM`，里面已有的歌会自动加进来。新建曲库时，音乐文件夹建在曲库旁边，名字相同。可以在 **设置 → 通用** 里换成别的文件夹。
 
 - 每次展开列表都会检查文件夹。放进去的歌会加进曲库，改名或移动过的歌保留原来的备注。
+- 下载时把歌名和艺人写进音频文件，和曲库里显示的一致，别的播放器和 AfterFrame 也能看到。之后在曲库里改名不会改动文件，以前下载的文件也不会补写。
 - 每首下载的歌旁边有一个 `track.json`，保存来源平台、ID、链接、频道、编码、时长，以及它在哪个歌单的第几分钟出现过。
 - 曲库用 SQLite 存储，表结构与 AfterFrame 的图库一致，供 AfterFrame 直接读取。AfterFrame 那边还需要加上读取入口。详见[格式说明](docs/tccatalog-format.zh-CN.md)。
 

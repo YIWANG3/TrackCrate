@@ -52,6 +52,18 @@ enum TrackMetadata {
         return result
     }
 
+    /// Artist and song when only the title and the channel tell: "Iris - Meadow" on Iris or IrisVEVO, or "Meadow" on "Iris - Topic".
+    static func names(in title: String, on channel: String) -> (artist: String, track: String)? {
+        func plain(_ text: String) -> String { String(LocalTrack.normalize(text).filter { $0.isLetter || $0.isNumber }) }
+        let topic = " - Topic", isTopic = channel.hasSuffix(topic)
+        let artist = isTopic ? String(channel.dropLast(topic.count)) : channel.replacing(/\s*VEVO$/, with: "")
+        guard !plain(artist).isEmpty else { return nil }
+        if let parts = title.firstMatch(of: /^\s*(\S.*?)\s+[-–—]\s+(\S.*?)\s*$/), plain(String(parts.1)) == plain(artist) {
+            return (String(parts.1), String(parts.2))
+        }
+        return isTopic && !title.isEmpty ? (artist, title) : nil
+    }
+
     // Keep distinct playlist appearances when the same recording is found again.
     static func existingFile(in dir: URL, discovery: Object?) throws -> URL? {
         let sidecar = dir.appendingPathComponent("track.json")
@@ -547,8 +559,9 @@ struct Engine {
         }
         return nil
     }
-    /// `file` is where a video on Douyin is, which only its player says.
-    func archive(_ video:Video, query:String, file remote:URL? = nil, discovery: Object? = nil) throws -> URL {
+    /// `file` is where a video on Douyin is, which only its player says. `title` and `artist` are what the song is called
+    /// in the catalog already, empty when that isn't known.
+    func archive(_ video:Video, query:String, file remote:URL? = nil, discovery: Object? = nil, title known:String = "", artist:String = "") throws -> URL {
         let key = video.id, link = video.link.absoluteString
         try fm.createDirectory(at:root,withIntermediateDirectories:true)
         if let file = try archived(video,discovery:discovery) {return file}
@@ -604,6 +617,11 @@ struct Engine {
                 if let field = tagKeys[name.lowercased()], meta[field] == nil { meta[field] = value }
             }
         }
+        if meta["track"] == nil && meta["artist"] == nil && meta["artists"] == nil, let title = meta["title"] as? String,
+           let names = TrackMetadata.names(in:title,on:(meta["channel"] ?? meta["uploader"]) as? String ?? "") {
+            meta["artist"] = names.artist
+            meta["track"] = names.track
+        }
         meta["schema_version"] = 2
         meta["platform"] = video.site == .bilibili ? "Bilibili" : video.site == .douyin ? "Douyin" : video.site.name
         meta["archived_at"] = ISO8601DateFormatter().string(from: Date())
@@ -619,7 +637,12 @@ struct Engine {
         if title.isEmpty {title = key}
         let name = title+" ["+key+"]."+ext
         let audio = stage.appendingPathComponent(name)
-        _ = try run("ffmpeg",["-nostdin","-v","error","-n","-protocol_whitelist","file","-i",source.path,"-map","0:a:0","-c:a","copy",audio.path])
+        // Other players and AfterFrame read the names from the file. In Ogg they belong to the sound, where those of the source would win otherwise.
+        let place = ext == "opus" ? "-metadata:s:a:0" : "-metadata"
+        let names = ["title":[known,meta["track"],meta["title"]], "artist":[artist,meta["artist"],(meta["artists"] as? [String])?.joined(separator:", ")]]
+            .compactMapValues{$0.compactMap{($0 as? String).map(Self.oneLine)}.first{!$0.isEmpty}}
+        _ = try run("ffmpeg",["-nostdin","-v","error","-n","-protocol_whitelist","file","-i",source.path,"-map","0:a:0","-c:a","copy"]
+            + names.flatMap{[place,$0.key+"="+$0.value]} + [audio.path])
         _ = try run("ffmpeg",["-v","error","-nostdin","-xerror","-protocol_whitelist","file","-i",audio.path,"-f","null","-"],timeout:300)
         if source.deletingLastPathComponent().resolvingSymlinksInPath().path == stage.resolvingSymlinksInPath().path {try fm.removeItem(at:source)}
         meta["duration"] = format?["duration"]

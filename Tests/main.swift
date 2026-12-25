@@ -25,7 +25,31 @@ let first = try engine.archive(Video(.youtube,key)!,query:"Test")
 try fm.removeItem(at:fixture)
 let second = try engine.archive(Video(.youtube,key)!,query:"Test")
 precondition(first == second && fm.fileExists(atPath:second.path))
-print("PASS: audio extraction, validation and duplicate detection")
+/// The names in a file, as other players read them.
+func names(in file: URL) throws -> [String] {
+    let info = try engine.parse(engine.run("ffprobe", ["-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json", file.path]))
+    let tags = ([info["format"] as? Object] + (info["streams"] as? [Object] ?? [])).compactMap { $0?["tags"] as? Object }
+        .reduce(into: [String: String]()) { all, some in for (key, value) in some { all[key.lowercased()] = value as? String } }
+    return [tags["title"] ?? "", tags["artist"] ?? ""]
+}
+precondition(try! names(in: first) == ["Test", "Guest"])
+// The source has names of its own, in the place Ogg has for them.
+let named = "ABC1234567N", old = temp.appendingPathComponent("Old [" + named + "].opus")
+_ = try engine.run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.5", "-c:a", "libopus", "-metadata:s:a:0", "title=Old", "-metadata:s:a:0", "artist=Old", old.path])
+let renamed = try engine.archive(Video(.youtube, named)!, query: "Test", title: "夜=航\n $1", artist: "陈绮贞")
+precondition(renamed.pathExtension == "opus" && (try! names(in: renamed)) == ["夜=航 $1", "陈绮贞"], "\(try! names(in: renamed))")
+try fm.removeItem(at: old)
+try fm.removeItem(at: renamed.deletingLastPathComponent())
+for (title, channel, artist, track) in [("Ariana Grande - past life (lyric visualizer)", "Ariana Grande", "Ariana Grande", "past life (lyric visualizer)"),
+    ("Ariana Grande – past life", "ArianaGrandeVEVO", "Ariana Grande", "past life"), ("陳綺貞 - 旅行的意義", "陈绮贞", "陳綺貞", "旅行的意義"),
+    ("Meadow", "Iris - Topic", "Iris", "Meadow"), ("Iris - Meadow - Live", "Iris - Topic", "Iris", "Meadow - Live")] {
+    let found = TrackMetadata.names(in: title, on: channel)
+    precondition(found?.artist == artist && found?.track == track, "\(title): \(String(describing: found))")
+}
+for (title, channel) in [("Iris - Meadow", "Some Uploader"), ("Iris-Meadow", "Iris"), ("Iris", "Iris"), ("Meadow - Iris", "Iris"), ("Meadow", ""), (" - Meadow", ""), ("Meadow", "VEVO")] {
+    precondition(TrackMetadata.names(in: title, on: channel) == nil, title)
+}
+print("PASS: audio extraction, validation, names in the file and duplicate detection")
 
 // Names that a person typed plainly must not cost the job's only agent request.
 let readable: [(String,[String]?)] = [
