@@ -653,7 +653,7 @@ struct Inbox: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
-                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working,
+                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing,
                                      saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
@@ -985,6 +985,8 @@ private struct CandidateRow: View {
     let recommended: Bool
     let state: SongState
     let busy: Bool
+    /// Tools that a download needs and that aren't there.
+    let missing: [String]
     let saved: Bool
     let sound: Player.State
     let listen: () -> Void
@@ -1028,6 +1030,7 @@ private struct CandidateRow: View {
             } else {
                 GhostIconButton(symbol: saved ? "checkmark" : "plus", help: saved ? "已记进曲库" : "只记下，不下载", size: 14, action: keep)
                     .disabled(saved || busy)
+                let busy = busy || !missing.isEmpty
                 Button(action: choose) {
                     Group {
                         if state == .downloading {

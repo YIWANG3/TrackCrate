@@ -272,7 +272,7 @@ struct CollectionView: View {
         let room = max(160, width - 170), shares = width >= 560 ? (0.5, 0.24, 0.26) : (0.6, 0.4, 0)
         return Table(of: LibraryEntry.self, selection: $library.selection, sortOrder: sorting) {
             TableColumn("歌名", value: \.title) { row in
-                TitleCell(row: row, picture: library.picture(row.item), state: player.state(of: source(row.item)), byline: width < 440) { model.play(row.item, in: items) }
+                TitleCell(row: row, picture: library.picture(row.item), state: state(row.item), byline: width < 440) { model.play(row.item, in: items) }
             }
             .width(min: 110, ideal: room * shares.0)
             if width >= 440 {
@@ -402,7 +402,7 @@ struct CollectionView: View {
         if let first = tunes.first { player.play(first, in: tunes) }
     }
 
-    private func source(_ item: Favorite) -> Tune.Source? { library.audio(item).map(Tune.Source.file) }
+    private func state(_ item: Favorite) -> Player.State { player.state(of: library.audio(item).map(Tune.Source.file), song: item.id) }
 
     private func start(_ item: Favorite, in list: [Favorite]) {
         if library.audio(item) != nil { model.play(item, in: list) } else if canDownload { download(item) }
@@ -419,7 +419,7 @@ struct CollectionView: View {
         let chosen = list.filter { ids.contains($0.id) }
         if chosen.count == 1, let item = chosen.first {
             if library.audio(item) != nil {
-                Button(player.state(of: source(item)).isOn ? "暂停" : "播放") { model.play(item, in: list) }
+                Button(state(item).isOn ? "暂停" : "播放") { model.play(item, in: list) }
             }
             if library.needsDownload(item) { Button("下载") { download(item) }.disabled(!canDownload) }
             Divider()
@@ -488,7 +488,7 @@ struct CollectionView: View {
         if let item = current {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    CoverButton(picture: library.picture(item), width: 236, height: 133, radius: 14, state: player.state(of: source(item)),
+                    CoverButton(picture: library.picture(item), width: 236, height: 133, radius: 14, state: state(item),
                                 enabled: library.audio(item) != nil, label: "播放") { model.play(item, in: rows.map(\.item)) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(.system(size: 16, weight: .semibold)).lineLimit(4).textSelection(.enabled)
@@ -514,7 +514,7 @@ struct CollectionView: View {
                 let chosen = library.chosen
                 Text(chosen.isEmpty ? "选一首歌查看信息" : "已选 \(chosen.count) 首").foregroundStyle(.secondary)
                 if chosen.count > 1 {
-                    Menu("加入歌单") { playlistChoices(rows.map(\.id).filter(chosen.contains)) }
+                    Menu("加入歌单") { playlistChoices(rows.map(\.id).filter(Set(chosen).contains)) }
                         .menuStyle(.button).fixedSize()
                 }
             }
@@ -524,7 +524,7 @@ struct CollectionView: View {
     }
 
     private func mainButton(_ item: Favorite) -> some View {
-        let state = player.state(of: source(item)), fetching = model.activeItem == item.id, missing = library.needsDownload(item)
+        let state = state(item), fetching = model.activeItem == item.id, missing = library.needsDownload(item)
         return Button {
             if missing { download(item) } else { model.play(item, in: rows.map(\.item)) }
         } label: {
@@ -686,7 +686,10 @@ private struct RenameField: View {
         do {
             try library.saveName()
             done(nil)
-        } catch { done(error.localizedDescription) }
+        } catch {
+            library.write(name: nil, for: list.id)
+            done(error.localizedDescription)
+        }
     }
 }
 
@@ -829,7 +832,7 @@ private struct NoteField: View {
         self.item = item
         self.library = library
         self.fail = fail
-        _text = State(initialValue: item.note)
+        _text = State(initialValue: library.note(of: item))
     }
 
     var body: some View {

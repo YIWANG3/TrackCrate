@@ -70,14 +70,15 @@ struct Tune: Hashable {
         if !silent { listenToKeys() }
     }
 
-    func state(of source: Tune.Source?) -> State {
-        guard let source, tune?.source == source else { return .idle }
+    /// `song` tells songs of the catalog apart that have the same file.
+    func state(of source: Tune.Source?, song: UUID? = nil) -> State {
+        guard let source, let tune, tune.source == source, song == nil || tune.song == nil || tune.song == song else { return .idle }
         return !playing ? .paused : loading ? .loading : .playing
     }
 
     /// Start it, or pause and resume when it is on already.
     func toggle(_ tune: Tune, in queue: [Tune] = []) {
-        if self.tune?.source == tune.source {
+        if state(of: tune.source, song: tune.song) != .idle {
             self.queue = queue
             return toggle()
         }
@@ -111,14 +112,14 @@ struct Tune: Hashable {
         return queue[place + step]
     }
 
-    /// Songs that were removed from the catalog aren't played any more.
-    func drop(_ gone: (Tune) -> Bool) {
+    /// The catalog has changed. `current` is what a song is now, nil when it was removed and isn't played any more.
+    func update(_ current: (Tune) -> Tune?) {
         guard let tune else { return }
-        if gone(tune) { return stop() }
-        let left = queue.filter { !gone($0) }
-        guard left.count != queue.count else { return }
+        guard let now = current(tune) else { return stop() }
+        let left = queue.compactMap(current)
+        guard now != tune || left != queue else { return }
+        self.tune = now
         queue = left
-        objectWillChange.send()
         announce()
     }
 
@@ -284,11 +285,8 @@ struct Tune: Hashable {
         let keys = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ action: @escaping (Player) -> Void) {
             command.addTarget { [weak self] _ in
-                Self.onMain {
-                    guard let self, self.tune != nil else { return .noActionableNowPlayingItem }
-                    action(self)
-                    return .success
-                }
+                Self.onMain { if let self, self.tune != nil { action(self) } }
+                return .success
             }
         }
         on(keys.togglePlayPauseCommand) { $0.toggle() }
@@ -303,10 +301,9 @@ struct Tune: Hashable {
         }
     }
 
-    /// The system doesn't say on which thread it reports a key.
-    private nonisolated static func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
-        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
-        return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+    /// The system doesn't say on which thread it reports a key. It isn't kept waiting: what a key does tells it something in turn.
+    private nonisolated static func onMain(_ body: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated(body) } else { DispatchQueue.main.async { MainActor.assumeIsolated(body) } }
     }
 
     private func announce() {

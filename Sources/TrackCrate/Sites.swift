@@ -90,10 +90,24 @@ enum ShortLink {
         var found = [(range: Range<String.Index>, url: URL)]()
         var rest = text.startIndex..<text.endIndex
         while let range = text.range(of: address, options: .regularExpression, range: rest) {
-            if let url = URL(string: String(text[range])) { found.append((range, url)) }
+            let link = range.lowerBound..<end(of: text[range])
+            if let url = URL(string: String(text[link])) { found.append((link, url)) }
             rest = range.upperBound..<text.endIndex
         }
         return found
+    }
+
+    /// Where a link ends when text follows it without a space. The addresses of videos have nothing but ASCII in their path,
+    /// but the apps put words into the query.
+    private static func end(of link: Substring) -> String.Index {
+        var link = link
+        let host = link[(link.range(of: "://")?.upperBound ?? link.startIndex)...].prefix { !"/?#:".contains($0) && $0.isASCII }.lowercased()
+        if ["youtube.com", "youtu.be", "bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com", "tiktok.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            let path = link.prefix { !"?#".contains($0) }
+            if let text = path.firstIndex(where: { !$0.isASCII || "()".contains($0) }) { link = link[..<text] }
+        }
+        while let last = link.last, ".,;:!)".contains(last) { link = link.dropLast() }
+        return link.endIndex
     }
 
     /// The first short link in a note.
@@ -102,7 +116,12 @@ enum ShortLink {
     /// The videos of a note with nothing but links in it, one on each line. Short links are among them.
     static func only(_ text: String) -> [URL]? {
         let lines = bare(text).components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let urls = lines.compactMap { line in links(in: line).first { $0.range == line.startIndex..<line.endIndex }?.url }.filter { isShort($0) || Video($0) != nil }
+        let urls = lines.compactMap { line -> URL? in
+            guard let link = links(in: line).first else { return nil }
+            // Brackets or a comma around it say nothing.
+            let rest = line[..<link.range.lowerBound] + line[link.range.upperBound...]
+            return rest.allSatisfy { ".,;:!() ，。；、（）".contains($0) } ? link.url : nil
+        }.filter { isShort($0) || Video($0) != nil }
         return urls.isEmpty || urls.count != lines.count ? nil : urls
     }
 
@@ -136,7 +155,7 @@ enum ShortLink {
     static func place(_ url: URL, on site: Site) -> URL? {
         if let video = Video(url) { return video.site == site ? video.link : nil }
         guard site == .bilibili, url.path.hasPrefix("/video/"), let link = Discovery.from(url.absoluteString)?.link,
-              link.host == "www.bilibili.com", Bili.id(link.absoluteString) != nil else { return nil }
+              link.host == "www.bilibili.com", Bili.id("www.bilibili.com" + link.path) != nil else { return nil }
         return link
     }
 
@@ -258,8 +277,11 @@ extension Engine {
             }
         }
         var songs = douyin
-        // None of them may open here. That says nothing about the others.
-        do { songs += try tiktoks(found.filter { $0.site == .tiktok }) } catch { try cancellation.check() }
+        // None of them may open here. That says nothing about the others, but without others it is the reason.
+        do { songs += try tiktoks(found.filter { $0.site == .tiktok }) } catch {
+            try cancellation.check()
+            if songs.isEmpty { throw error }
+        }
         return songs.filter { config.longest == nil || ($0.duration ?? 0) <= config.longest! }
     }
 

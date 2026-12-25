@@ -350,8 +350,7 @@ struct Engine {
     /// The songs in the input, or songs that fit its description. Links are taken as they are before this, see `links`.
     /// `asking` is what the user chose, nil leaves it to the text. `clues` always need the agent.
     func interpret(_ note:String, asking:Bool? = nil, clues:Object = [:]) throws -> Reading {
-        let address = #"(?i)https?://[^\s，。！？）<>]+"#
-        let link = note.range(of:address,options:.regularExpression)
+        let addresses = ShortLink.links(in:note), link = addresses.first
         if asking != true && clues.isEmpty {
             let lines = note.components(separatedBy:.newlines).map{Bili.query($0)}.filter{!$0.isEmpty}
             if let queries = Self.plainQueries(note) ?? (asking == false && link == nil && !lines.isEmpty ? lines : nil) {
@@ -362,8 +361,10 @@ struct Engine {
         }
         var context = clues
         context["note"] = note
-        if let range = link, let url = URL(string:String(note[range])) {
-            context["note"] = note.replacingOccurrences(of:address,with:"[链接]",options:.regularExpression)
+        if let url = link?.url {
+            var text = note
+            for address in addresses.reversed() {text.replaceSubrange(address.range,with:"[链接]")}
+            context["note"] = text
             if url.host == "open.spotify.com" {
                 var parts = URLComponents(string:"https://open.spotify.com/oembed")!
                 parts.queryItems = [URLQueryItem(name:"url",value:"https://open.spotify.com"+url.path)]

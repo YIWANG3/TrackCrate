@@ -329,14 +329,9 @@ struct CatalogFile: Equatable, Sendable {
         let songs = Dictionary(grouping: try db.rows("SELECT collection_id, track_id FROM tc_playlist_tracks ORDER BY position, rowid")) {
             $0["collection_id"] as? String ?? ""
         }
-        // One that holds files but no songs was made by AfterFrame, and stays as it is.
-        return try db.rows("""
-            SELECT collection_id, name FROM collections c WHERE kind='manual' AND (
-                EXISTS (SELECT 1 FROM tc_playlist_tracks p WHERE p.collection_id=c.collection_id)
-                OR NOT EXISTS (SELECT 1 FROM collection_items i WHERE i.collection_id=c.collection_id))
-            ORDER BY sort_order, rowid
-            """).compactMap { row in
-            guard let key = row["collection_id"] as? String, let id = UUID(uuidString: key) else { return nil }
+        return try db.rows("SELECT collection_id, name FROM collections WHERE kind='manual' ORDER BY sort_order, rowid").compactMap { row in
+            // Only ours are named like this. AfterFrame's stay as they are.
+            guard let key = row["collection_id"] as? String, let id = UUID(uuidString: key), id.uuidString == key else { return nil }
             return Playlist(id: id, name: row["name"] as? String ?? "",
                             songs: (songs[key] ?? []).compactMap { ($0["track_id"] as? String).flatMap(UUID.init) })
         }
@@ -362,9 +357,9 @@ struct CatalogFile: Equatable, Sendable {
                 if before[list.id]?.name != list.name {
                     try db.run("UPDATE collections SET name=?, updated_at=CURRENT_TIMESTAMP WHERE collection_id=? AND name<>?", [list.name, key, list.name])
                 }
-                let known = Set((before[list.id]?.songs ?? []) + list.songs)
-                let songs = list.songs + (saved[list.id]?.songs ?? []).filter { !known.contains($0) }
-                guard saved[list.id]?.songs != songs else { continue }
+                let theirs = saved[list.id]?.songs
+                let songs = theirs.map { Playlist.merge(list.songs, $0, from: before[list.id]?.songs ?? []) } ?? list.songs
+                guard theirs != songs else { continue }
                 try db.run("DELETE FROM tc_playlist_tracks WHERE collection_id=?", [key])
                 try db.run("DELETE FROM collection_items WHERE collection_id=?", [key])
                 for (position, song) in songs.enumerated() {

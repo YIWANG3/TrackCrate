@@ -493,6 +493,8 @@ final class WindowManager: ObservableObject {
 
     func applyWindowMode(_ mode: WindowMode, reposition: Bool) {
         guard let panel = mainPanel else { return }
+        // It is shown below, or folds away. Closing the library changes nothing about that.
+        restoreInbox = false
         panel.isMovable = mode == .floating
         retractTask?.cancel()
         localTracksExpanded = false

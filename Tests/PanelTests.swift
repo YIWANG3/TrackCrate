@@ -147,6 +147,16 @@ struct PanelTests {
         precondition(window.performKeyEquivalent(with: closing))
         _ = settle("returned to inbox")
         precondition(!window.isVisible && panel.isVisible)
+        // The panel folds into the notch while the library is open. Closing the library doesn't unfold it.
+        manager.openCollection()
+        settings.windowMode = .notch
+        _ = settle("folded beside the library")
+        window.close()
+        _ = settle("library closed")
+        precondition(!manager.notchExpanded && !window.isVisible)
+        settings.windowMode = .floating
+        _ = settle("unfolded")
+        precondition(panel.isVisible)
 
         // Text stays readable at both ends of the shade setting, on the glass as it was measured over a dark desktop.
         func luminance(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -340,12 +350,22 @@ struct PanelTests {
         player.next()
         precondition(player.tune == songs[2] && !player.hasNext)
         player.play(songs[0], in: songs)
-        player.drop { $0 == songs[1] }
+        player.update { $0 == songs[1] ? nil : $0 }
         precondition(player.tune == songs[0] && player.hasNext)
         player.next()
         precondition(player.tune == songs[2])
-        player.drop { $0 == songs[2] }
+        player.update { $0 == songs[2] ? nil : $0 }
         precondition(player.tune == nil)
+        // A song became part of another one. It goes on as that one.
+        let merged = UUID()
+        player.play(songs[0], in: songs)
+        player.update { tune in
+            var tune = tune
+            if tune == songs[0] { tune.song = merged }
+            return tune
+        }
+        precondition(player.tune?.song == merged && player.playing && player.hasNext)
+        player.stop()
 
         // Choosing another one while the first is still being looked up.
         player.toggle(Tune(source: video("SLOW"), title: "S"))
