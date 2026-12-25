@@ -283,23 +283,6 @@ final class WindowManager: ObservableObject {
         panel.orderFrontRegardless()
     }
 
-    func openFinder() {
-        let library = downloader.collection
-        let note = downloader.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !note.isEmpty && !finder.busy {
-            finder.prepare(note)
-            if !downloader.playlist.isEmpty {
-                let selected = downloader.selected.sorted().filter(downloader.playlist.indices.contains)
-                let rows = selected.isEmpty ? downloader.playlist : selected.map { downloader.playlist[$0] }
-                finder.input.evidence = rows.joined(separator: "\n")
-                if finder.input.seconds == nil && !finder.input.cues.isEmpty { finder.input.intent = .playlist }
-            }
-        }
-        library.select(nil)
-        library.section = .finder
-        openCollection()
-    }
-
     /// Another catalog, unless a download is still going into the open one.
     func openCatalog(_ url: URL) {
         if downloader.working {
@@ -392,14 +375,14 @@ final class WindowManager: ObservableObject {
         if hovering {
             expandNotch()
         } else {
-            let shouldStayOpen = !downloader.choices.isEmpty
+            let shouldStayOpen = !downloader.results.isEmpty
                 || !downloader.playlist.isEmpty
                 || !downloader.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard !shouldStayOpen else { return }
             retractTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled, let self else { return }
-                let stillClean = self.downloader.choices.isEmpty
+                let stillClean = self.downloader.results.isEmpty
                     && self.downloader.playlist.isEmpty
                     && self.downloader.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 if stillClean {

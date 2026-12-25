@@ -142,6 +142,8 @@ struct SongList: View {
     let expanded: Bool
     let maxRows: Int
     let query: String
+    let busy: Bool
+    let download: (Favorite) -> Void
     let openFolder: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var player = LocalPlayer()
@@ -181,8 +183,10 @@ struct SongList: View {
                         ForEach(songs) { song in
                             let file = library.audio(song)
                             SongRow(song: song, file: file, length: file.flatMap { library.local[$0]?.duration },
-                                    active: file != nil && player.file == file, playing: player.playing) {
+                                    active: file != nil && player.file == file, playing: player.playing, busy: busy) {
                                 if let file { player.toggle(file) }
+                            } download: {
+                                download(song)
                             }
                         }
                     }
@@ -218,7 +222,9 @@ private struct SongRow: View {
     let length: String?
     let active: Bool
     let playing: Bool
+    let busy: Bool
     let toggle: () -> Void
+    let download: () -> Void
     @State private var hover = false
 
     var body: some View {
@@ -263,6 +269,9 @@ private struct SongRow: View {
                     .fixedSize()
             } else {
                 Text(song.missingLabel).foregroundStyle(.tertiary).fixedSize()
+                GhostButton("下载", action: download)
+                    .disabled(busy)
+                    .accessibilityLabel("下载 " + song.title)
             }
         }
         .font(.system(size: 11.5))

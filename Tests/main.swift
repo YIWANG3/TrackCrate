@@ -35,6 +35,8 @@ let readable: [(String,[String]?)] = [
     ("晴天、十年、海阔天空",nil), ("周杰伦的晴天和陈奕迅的十年",nil), ("昨天听到一首歌\n好像是周杰伦的",nil), ("歌名：晴天",nil),
     ("听听这首 https://youtu.be/ABC12345678",nil), ("看 BV12g4y137UA",nil), ("歌",nil), ("",nil)]
 for (text,expected) in readable { precondition(Engine.plainQueries(text) == expected,text) }
+precondition(Engine.links(" https://youtu.be/ABC12345678?t=3 \n\nhttps://www.youtube.com/watch?v=ABC12345679")! == ["ABC12345678","ABC12345679"])
+for text in ["", "晴天", "听 https://youtu.be/ABC12345678", "https://youtu.be/ABC12345678\n晴天", "https://example.com/ABC12345678"] { precondition(Engine.links(text) == nil,text) }
 let typed = try engine.interpret("Beyond 海阔天空")
 precondition(!typed.asked && typed.items.count == 1 && typed.items[0]["browse"] == nil)
 print("PASS: typed names and plain lists are read without an agent")
@@ -85,20 +87,21 @@ let sent = requests()
 precondition(sent.count == 1 && checked.problem == nil && checked.songs.map(\.query) == batch.map(\.query))
 precondition([1,2,4,5,6].allSatisfy{sent[0].contains("\"S\($0)\"")} && !sent[0].contains("Broken"))
 precondition(checked.songs.map(\.certain) == [true,true,false,false,false,false])
-precondition(checked.songs[0].songs.map(\.id) == ["vid0001___4","vid0001___0"] && checked.songs[1].songs.map(\.id) == ["vid0002___9"])
-precondition(checked.songs[2].failure == "未找到音源" && checked.songs[2].songs.isEmpty && checked.songs[3].songs.map(\.id) == ["vid0004___2"])
-precondition(checked.songs[4].songs.map(\.id) == ["vid0005___0","vid0005___1","vid0005___2"] && checked.songs[5].songs.count == 3)
+precondition(checked.songs[0].songs.map(\.id) == ["vid0001___4","vid0001___0","vid0001___1","vid0001___2","vid0001___3"] && checked.songs[1].songs[0].id == "vid0002___9")
+precondition(checked.songs[2].failure == "未找到音源" && checked.songs[2].songs.isEmpty && checked.songs[3].songs[0].id == "vid0004___2")
+precondition(checked.songs[4].songs.map(\.id) == (0..<5).map{"vid0005___\($0)"} && checked.songs[5].songs.count == 5)
 let long = try matching((1...30).map{("Song\($0)",false)},reply:#"{"songs":[]}"#)
-precondition(requests().count == 1 && long.songs.count == 30 && long.problem != nil && long.songs.allSatisfy{!$0.certain && $0.songs.count == 3})
+precondition(requests().count == 1 && long.songs.count == 30 && long.problem != nil && long.songs.allSatisfy{!$0.certain && $0.songs.count == 5})
 precondition(requests()[0].components(separatedBy:"\"channel\"").count - 1 == 150)
+precondition(checked.songs.map(\.checked) == [true,true,false,true,false,false])
 print("PASS: one request for the whole batch, strict per-song IDs, failed searches isolated")
 
 let limited = try matching(batch,reply:"")
-precondition(requests().count == 1 && limited.problem?.contains("额度") == true && limited.songs[0].songs.count == 3 && !limited.songs.contains{$0.certain})
+precondition(requests().count == 1 && limited.problem?.contains("额度") == true && limited.songs[0].songs.count == 5 && !limited.songs.contains{$0.certain})
 let declined = try matching(batch,reply:"{}",allow:false)
-precondition(requests().isEmpty && declined.problem == "已取消发送" && declined.songs[0].songs.count == 3)
+precondition(requests().isEmpty && declined.problem == "已取消发送" && declined.songs[0].songs.count == 5)
 let used = try matching(batch,reply:"{}",asking:false)
-precondition(requests().isEmpty && used.problem != nil && used.songs[0].songs.count == 3)
+precondition(requests().isEmpty && used.problem != nil && used.songs[0].songs.count == 5)
 let stopped = Engine(tools:fakeTools,backend:"codex",root:temp,report:{_ in})
 stopped.cancellation.cancel()
 do { _ = try stopped.match(batch); preconditionFailure("A cancelled batch continued") } catch is CancellationError {}

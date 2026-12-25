@@ -75,13 +75,18 @@ struct PanelTests {
         manager.showMainWindow()
         precondition(settle("reopened compact", duration: 0.4) == empty && !manager.localTracksExpanded)
         precondition(model.note == "Local")
-        model.working = true
-        model.status = "选择音源"
-        model.candidateTitle = model.note
-        model.choices = (1...3).map { Song(id: "fixture-\($0)", title: "Local", channel: "Offline") }
+        model.status = "3 个版本"
+        let versions = (1...8).map { Song(id: "fixture-\($0)", title: "Local", channel: "Offline", duration: 200) }
+        model.results = [SongResult(query: "Local", songs: Array(versions.prefix(3)))]
         let choices = settle("choices")
-        model.choices = []
-        model.working = false
+        model.results = [SongResult(query: "Local", songs: versions)]
+        precondition(settle("many choices") == choices + 93)
+        model.results = (0..<20).map { SongResult(query: "Song \($0)", songs: Array(versions.prefix(3)), pick: versions[0].id) }
+        model.selected = Set(0..<20)
+        let batch = settle("batch")
+        precondition(batch > choices && batch < 520 && model.action == "下载 20 首")
+        model.clear()
+        precondition(settle("cleared results") == empty)
         model.note = "00:00 One\n03:00 Two\n05:00 Three"
         model.playlist = Array(repeating: "00:00 One", count: 20)
         model.status = "20 首"
@@ -125,13 +130,12 @@ struct PanelTests {
         model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=2"
         model.playlist = (0..<10).map { String(format: "%02d:12 Title %d", $0, $0) }
         model.selected = [0, 2, 4]
-        model.bookmarkInput()
-        model.bookmarkInput()
+        model.keepInput()
+        model.keepInput()
         precondition(model.collectionError.isEmpty && collection.items.count == 15)
         precondition(collection.items[1].primaryURL?.absoluteString.hasSuffix("?p=2&t=132") == true)
-        manager.openFinder()
-        _ = settle("smart search")
-        precondition(collection.section == .finder && manager.finder.input.batch.count == 3)
+        manager.openCollection()
+        _ = settle("catalog window")
         let window = NSApp.windows.first { $0.title == "TrackCrate · test" }!
         precondition(window.isVisible && !panel.isVisible)
         manager.reopen()
@@ -139,14 +143,15 @@ struct PanelTests {
         window.close()
         _ = settle("returned to inbox")
         precondition(panel.isVisible)
-        model.note = ""
-        model.choices = [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist")]
-        model.bookmarkChoice(model.choices[0])
-        precondition(model.choices.isEmpty && collection.items.count == 16)
+        model.note = "Fixture"
+        model.results = [SongResult(query: "Fixture", songs: [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist - Topic")])]
+        model.keep(model.results[0].songs[0])
+        precondition(collection.items.count == 16 && collection.items[0].artist == "Fixture Artist" && collection.audio(collection.items[0]) == nil)
         let reloaded = TrackCollection(at: place, folder: folder)
         precondition(reloaded.items.count == 16 && reloaded.items.first?.recording?.host == "www.youtube.com")
-        print("PASS: three selected cues, no duplicate, collection window, close and bookmark-only choice")
+        print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
+        if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }
         if model.tools.find("ffplay") != nil && model.tools.find("ffmpeg") != nil {
             try testLocalPlayer(folder: folder, tools: model.tools)
         }

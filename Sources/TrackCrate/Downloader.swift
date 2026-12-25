@@ -1,0 +1,426 @@
+import SwiftUI
+import AppKit
+
+let labels = ["codex": "Codex", "claude": "Claude Code"]
+
+struct Entry: Identifiable {
+    let id = UUID()
+    let text: String
+    let file: URL?
+    let failed: Bool
+}
+
+/// A song that was searched for, with the versions found for it.
+struct SongResult: Identifiable {
+    let id = UUID()
+    let query: String
+    /// Best first.
+    var songs: [Song]
+    /// The version a batch download takes, nil when none of them fits.
+    var pick: Song.ID?
+    /// The agent chose the first version.
+    var recommended = false
+    /// The agent is sure about artist, title and version.
+    var certain = false
+    var failure: String?
+    /// The query describes several songs instead of naming one.
+    var browse: Bool?
+    /// Where the user came across it, for the catalog and for track.json.
+    var origin: Discovery?
+    var discovery: Object?
+    /// The song in the catalog that this search is for.
+    var item: UUID?
+
+    var picked: Song? { songs.first { $0.id == pick } }
+}
+
+/// The panel's work: search first, let the user look, then download what they chose.
+@MainActor final class Downloader: ObservableObject {
+    let settings: AppSettings
+    let collection: TrackCollection
+    @Published var tools = Tools()
+    @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
+        didSet {
+            if backend != oldValue { check = ""; checkError = "" }
+            UserDefaults.standard.set(backend, forKey: "provider")
+        }
+    }
+    @Published var note = "" {
+        didSet { if oldValue != note && !working { clear() } }
+    }
+    /// The lines of a playlist that haven't been searched yet.
+    @Published var playlist: [String] = []
+    private var playlistInfo: TrackList?
+    /// One result lists its versions, several are a batch with one version each.
+    @Published var results: [SongResult] = []
+    /// The chosen lines of `playlist`, or songs of a batch.
+    @Published var selected = Set<Int>()
+    @Published var status = ""
+    @Published var working = false
+    @Published var stopping = false
+    @Published var entries: [Entry] = []
+    @Published var active: Song.ID?
+    @Published var failures: [Song.ID: String] = [:]
+    @Published var current = 0
+    @Published var total = 0
+    @Published var check = ""
+    @Published var testing = false
+    @Published var checkError = ""
+    @Published var collectionError = ""
+    /// Makes the question asked before an agent request, once per job.
+    private let review: () -> (String, String) -> Bool
+    private var job: Task<Void, Never>?
+    private var cancellation: JobCancellation?
+
+    private var input: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isPlaylist: Bool { Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
+    var isBatch: Bool { results.count > 1 }
+    var action: String {
+        if isBatch { return "下载 \(selected.count) 首" }
+        if !playlist.isEmpty { return "搜索 \(selected.count) 首" }
+        // A YouTube link already names one recording.
+        return Engine.links(note) != nil ? "下载" : "搜索"
+    }
+
+    init(settings: AppSettings, collection: TrackCollection? = nil,
+         review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm }) {
+        self.settings = settings
+        self.review = review
+        self.collection = collection ?? TrackCollection()
+        refresh()
+    }
+
+    func refresh() {
+        tools = Tools()
+        if backend.isEmpty && UserDefaults.standard.object(forKey: "provider") == nil {
+            backend = tools.backends.first ?? ""
+        } else if !tools.backends.contains(backend) { backend = "" }
+        check = ""
+        checkError = ""
+    }
+
+    func clear() {
+        playlist = []
+        results = []
+        selected = []
+        entries = []
+        failures = [:]
+        status = ""
+    }
+
+    func reveal() {
+        do {
+            try fm.createDirectory(at: collection.folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(collection.folder)
+        } catch { status = error.localizedDescription }
+    }
+
+    // MARK: Jobs
+
+    private func engine(asking: Bool = true) -> Engine {
+        var config = settings.engineConfig
+        if asking { config.review = review() }
+        return Engine(tools: tools, backend: backend, root: collection.folder, config: config) { message in
+            DispatchQueue.main.async {
+                if self.working && !self.stopping { self.status = message }
+            }
+        }
+    }
+
+    func test() {
+        guard !testing, !working, !backend.isEmpty else { return }
+        checkError = ""
+        let engine = engine(asking: false)
+        testing = true
+        check = "检查中…"
+        Task {
+            do {
+                let result = try await Task.detached { try engine.subscriptionStatus() }.value
+                if backend == engine.backend { check = result }
+            } catch {
+                if backend == engine.backend {
+                    check = "检查失败"
+                    checkError = error.localizedDescription
+                }
+            }
+            testing = false
+        }
+    }
+
+    private func run(_ message: String, _ body: @escaping (Engine) async throws -> Void) {
+        guard !working && !testing else { return }
+        let engine = engine()
+        entries = []
+        current = 0
+        total = 0
+        working = true
+        status = message
+        cancellation = engine.cancellation
+        job = Task {
+            do { try await body(engine) } catch {
+                if !stopping {
+                    // A list on screen has no room for a banner, so its status line says what went wrong.
+                    status = results.isEmpty && playlist.isEmpty ? "没有完成" : error.localizedDescription
+                    entries = [Entry(text: error.localizedDescription, file: nil, failed: true)]
+                }
+            }
+            if stopping { status = "已停止" }
+            job = nil
+            cancellation = nil
+            active = nil
+            stopping = false
+            working = false
+        }
+    }
+
+    func stop() {
+        guard working else { return }
+        cancellation?.cancel()
+        job?.cancel()
+        stopping = true
+        status = "正在停止…"
+    }
+
+    // MARK: Search
+
+    /// The panel's one button. What it does is what `action` says.
+    func submit() {
+        guard !input.isEmpty else { return }
+        if isBatch {
+            download(selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } })
+        } else if !playlist.isEmpty {
+            let requests = selected.sorted().map { request(for: playlist[$0]) }
+            run("正在搜索…") { try await self.search(requests, asking: true, with: $0) }
+        } else if let ids = Engine.links(note) {
+            download(ids.map { Download(key: $0, query: $0) })
+        } else if isPlaylist {
+            readPlaylist()
+        } else {
+            let text = input
+            run("正在搜索…") { engine in
+                let (items, asked) = try await Task.detached { try engine.interpret(text) }.value
+                let origin = Discovery.from(text)
+                let requests = items.map {
+                    SongResult(query: $0["query"] as? String ?? "", songs: [], browse: $0["browse"] as? Bool, origin: origin)
+                }
+                try await self.search(requests, asking: !asked, with: engine)
+            }
+        }
+    }
+
+    private func request(for row: String) -> SongResult {
+        SongResult(query: Bili.query(row), songs: [], browse: false, origin: Favorite.cue(row, from: Discovery.from(note)).sources.first,
+                   discovery: TrackMetadata.discovery(row: row, source: playlistInfo?.source ?? "歌单", video: Bili.id(input),
+                                                      title: playlistInfo?.videoTitle))
+    }
+
+    /// Text on screen is recognized roughly, so those lines wait for a look before they are searched.
+    func readPlaylist(frames: Bool = false) {
+        let text = input, limit = settings.maxBatchSize
+        run("正在读取歌单…") { engine in
+            let list: TrackList
+            let pasted = Bili.timedRows(text)
+            if frames, let bv = Bili.id(text) {
+                list = try await Task.detached { try engine.frameTracks(bv) }.value
+            } else if pasted.count >= 3 {
+                list = TrackList(source: "粘贴的歌单", rows: pasted)
+            } else if let bv = Bili.id(text) {
+                list = try await Bili.fetch(bv, engine: engine)
+            } else {
+                throw Failure("未识别到 BV 号")
+            }
+            try engine.cancellation.check()
+            self.results = []
+            self.playlistInfo = list
+            self.playlist = list.rows
+            self.selected = Set(list.rows.indices.prefix(limit))
+            guard !frames, list.rows.count <= limit, self.tools.missing.isEmpty else {
+                self.status = "\(list.source) · \(list.rows.count) 首" + (list.rows.count > limit ? "，一次最多选 \(limit) 首" : "")
+                return
+            }
+            try await self.search(list.rows.map(self.request), asking: true, with: engine)
+        }
+    }
+
+    private func search(_ requests: [SongResult], asking: Bool, with engine: Engine) async throws {
+        guard requests.count <= settings.maxBatchSize else { throw Failure("一次最多 \(settings.maxBatchSize) 首，请分批添加") }
+        let songs = requests.map { (query: $0.query, browse: $0.browse) }
+        // The user compares the versions of a single song. A batch needs a choice made for each one.
+        let reply: (songs: [SongMatch], problem: String?) = try await Task.detached {
+            songs.count == 1 ? (try engine.find(songs, limit: 8), nil) : try engine.match(songs, asking: asking)
+        }.value
+        try engine.cancellation.check()
+        if let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
+        failures = [:]
+        results = zip(requests, reply.songs).map { request, match in
+            var result = request
+            result.songs = match.songs
+            result.recommended = match.checked
+            result.certain = match.certain
+            result.failure = match.failure
+            // Without the agent YouTube's first result stands in. When the agent found none that fits, nothing does.
+            if match.checked || reply.problem != nil { result.pick = match.songs.first?.id }
+            return result
+        }
+        playlist = []
+        selected = Set(results.indices.filter { results[$0].picked.map { collection.download(of: $0.link) == nil } ?? false })
+        if !isBatch {
+            status = "\(results[0].songs.count) 个版本"
+        } else if let problem = reply.problem {
+            status = "未经 Agent 核对 · " + problem
+        } else {
+            let unsure = results.count { !$0.certain }
+            status = "已为 \(results.count) 首选好版本" + (unsure > 0 ? " · \(unsure) 首待确认" : "")
+        }
+    }
+
+    /// Ask the agent to compare the versions of the one song on screen.
+    func recommend() {
+        guard results.count == 1, let result = results.first, !backend.isEmpty else { return }
+        run("正在核对版本…") { engine in
+            let match = SongMatch(query: result.query, browse: result.browse, songs: result.songs)
+            let reply = try await Task.detached { try engine.check([match]) }.value
+            try engine.cancellation.check()
+            guard reply.problem == nil, reply.songs[0].checked else {
+                self.status = "没有推荐 · " + (reply.problem ?? "这些版本都不合适")
+                return
+            }
+            self.results[0].songs = reply.songs[0].songs
+            self.results[0].recommended = true
+            self.status = (labels[engine.backend] ?? "Agent") + " 推荐第一个版本"
+        }
+    }
+
+    // MARK: Download
+
+    private struct Download {
+        let key: String
+        let query: String
+        var bilibili = false
+        var origin: Discovery?
+        var discovery: Object?
+        var item: UUID?
+
+        init(key: String, query: String, bilibili: Bool = false, item: UUID? = nil) {
+            self.key = key
+            self.query = query
+            self.bilibili = bilibili
+            self.item = item
+        }
+
+        init(_ song: Song, for result: SongResult) {
+            self.init(key: song.id, query: result.query, item: result.item)
+            origin = result.origin
+            discovery = result.discovery
+        }
+    }
+
+    func download(_ song: Song) {
+        guard let result = results.first(where: { $0.songs.contains(song) }) else { return }
+        download([Download(song, for: result)])
+    }
+
+    /// The sound of a Bilibili video as it is, without looking for the song.
+    func downloadVideo() {
+        guard let bv = Bili.id(input) else { return }
+        download([Download(key: bv, query: "视频音轨 · " + bv, bilibili: true)])
+    }
+
+    /// Download a song that is only noted in the catalog. Without a link to its recording it is searched for first.
+    func fetch(_ item: Favorite) {
+        guard !working && !testing else { return }
+        let source = item.sources.first { $0.seconds == nil }?.link
+        if let id = (item.recording ?? source).flatMap(Engine.videoID) {
+            return download([Download(key: id, query: item.title, item: item.id)], fromInput: false)
+        }
+        if let bv = item.recording.flatMap({ Bili.id($0.absoluteString) }) {
+            return download([Download(key: bv, query: item.title, bilibili: true, item: item.id)], fromInput: false)
+        }
+        guard !item.isUntitled else {
+            collectionError = "这条只有链接。请先在曲库里写上歌名，再来搜索。"
+            return
+        }
+        let query = [item.artist, item.title].filter { !$0.isEmpty }.joined(separator: " ")
+        note = query
+        run("正在搜索…") {
+            try await self.search([SongResult(query: query, songs: [], browse: false, item: item.id)], asking: false, with: $0)
+        }
+    }
+
+    private func download(_ jobs: [Download], fromInput: Bool = true) {
+        guard !jobs.isEmpty else { return }
+        run("准备下载…") { engine in
+            guard jobs.count <= self.settings.maxBatchSize else { throw Failure("一次最多 \(self.settings.maxBatchSize) 首，请分批添加") }
+            var saved = [Entry](), failed = [Entry]()
+            self.total = jobs.count
+            for job in jobs {
+                try engine.cancellation.check()
+                self.current += 1
+                self.active = job.key
+                self.failures[job.key] = nil
+                self.status = "正在下载 · " + job.query
+                do {
+                    let file = try await Task.detached {
+                        try engine.archive(job.key, query: job.query, bilibili: job.bilibili, discovery: job.discovery)
+                    }.value
+                    await self.collection.sync([CatalogFile.Claim(file: file.canonical, item: job.item, origin: job.origin)])
+                    saved.append(Entry(text: file.lastPathComponent, file: file, failed: false))
+                    self.selected.subtract(self.results.indices.filter { self.results[$0].pick == job.key })
+                } catch {
+                    try engine.cancellation.check()
+                    self.failures[job.key] = error.localizedDescription
+                    failed.append(Entry(text: job.query + " · " + error.localizedDescription, file: nil, failed: true))
+                }
+            }
+            // The list stays when something is left to do in it: a retry, or more songs to choose from.
+            if fromInput && failed.isEmpty && self.settings.autoClearInput && self.results.first?.browse != true {
+                self.note = ""
+                self.clear()
+            }
+            if self.results.isEmpty { self.entries = failed + saved }
+            self.status = [saved.isEmpty ? "" : "已下载 \(saved.count) 首到「\(self.collection.file.name)」",
+                           failed.isEmpty ? "" : "\(failed.count) 首失败",
+                           (self.collection.problem ?? self.collection.scanProblem).map { "没能写进曲库：" + $0 } ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
+    // MARK: Save without downloading
+
+    private func favorite(_ song: Song, for result: SongResult, title: String) -> Favorite {
+        let artist = song.channel.hasSuffix(" - Topic") ? String(song.channel.dropLast(8)) : song.channel
+        return Favorite(title: title, artist: artist, recording: song.link, sources: result.origin.map { [$0] } ?? [])
+    }
+
+    func keep(_ song: Song) {
+        guard let result = results.first(where: { $0.songs.contains(song) }) else { return }
+        keep([favorite(song, for: result, title: song.title)])
+    }
+
+    /// A link, or the chosen songs of a playlist.
+    func keepInput() {
+        guard !working else { return }
+        let origin = Discovery.from(note)
+        if isBatch {
+            keep(selected.sorted().map { index in
+                let result = results[index]
+                return result.picked.map { favorite($0, for: result, title: result.query) }
+                    ?? Favorite(title: result.query, sources: result.origin.map { [$0] } ?? [])
+            })
+        } else if !playlist.isEmpty {
+            keep(selected.sorted().filter(playlist.indices.contains).map { Favorite.cue(playlist[$0], from: origin) })
+        } else {
+            let rows = Bili.timedRows(note)
+            keep(rows.count >= 3 ? rows.map { Favorite.cue($0, from: origin) }
+                 : note.components(separatedBy: .newlines).compactMap(Discovery.from).map(Favorite.bookmark))
+        }
+    }
+
+    private func keep(_ songs: [Favorite]) {
+        do {
+            try collection.add(songs)
+            entries = []
+            status = "已记进「\(collection.file.name)」\(songs.count) 首，还没下载"
+        } catch { collectionError = error.localizedDescription }
+    }
+}

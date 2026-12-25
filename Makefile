@@ -58,5 +58,5 @@ test: test-collection test-finder
 
 test-ui:
 	mkdir -p .build
-	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/PanelTests.swift -o .build/panel-tests
+	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/PanelTests.swift Tests/FlowTests.swift -o .build/panel-tests
 	.build/panel-tests

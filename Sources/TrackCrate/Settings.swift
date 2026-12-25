@@ -73,9 +73,6 @@ final class AppSettings: ObservableObject {
     @Published var cliTimeout: Double {
         didSet { defaults.set(cliTimeout, forKey: "cliTimeout") }
     }
-    @Published var alwaysConfirmMatch: Bool {
-        didSet { defaults.set(alwaysConfirmMatch, forKey: "alwaysConfirmMatch") }
-    }
     @Published var ocrInterval: Int {
         didSet { defaults.set(ocrInterval, forKey: "ocrInterval") }
     }
@@ -94,7 +91,6 @@ final class AppSettings: ObservableObject {
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
         let savedTimeout = defaults.double(forKey: "cliTimeout")
         self.cliTimeout = savedTimeout > 0 ? savedTimeout : 150
-        self.alwaysConfirmMatch = defaults.bool(forKey: "alwaysConfirmMatch")
         let savedInterval = defaults.integer(forKey: "ocrInterval")
         self.ocrInterval = savedInterval > 0 ? savedInterval : 6
         let savedMinutes = defaults.integer(forKey: "ocrMaxMinutes")
@@ -276,7 +272,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "单次批量上限", subtitle: "单次最多连续处理的曲目数") {
+                SettingRow(title: "单次批量上限", subtitle: "一次最多搜索和下载的歌曲数") {
                     Menu {
                         ForEach([10, 20, 30, 50, 100], id: \.self) { count in
                             Button("\(count) 首") { settings.maxBatchSize = count }
@@ -297,7 +293,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "完成后自动清空输入", subtitle: "全部成功且无跳过时清空输入框") {
+                SettingRow(title: "完成后自动清空输入", subtitle: "选中的歌全部下载成功后清空输入框") {
                     Toggle("", isOn: $settings.autoClearInput)
                         .labelsHidden()
                         .toggleStyle(.switch)
@@ -418,18 +414,6 @@ struct SettingsView: View {
 
     private var downloadTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("音源匹配")
-            SettingsCard {
-                SettingRow(title: "始终人工确认候选音源", subtitle: "开启后每首都会展示候选列表供试听选择") {
-                    Toggle("", isOn: $settings.alwaysConfirmMatch)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(trackAccent)
-                        .pointerStyle(.link)
-                }
-            }
-
             SettingsSectionLabel("B 站画面 OCR 识曲")
             SettingsCard {
                 SettingRow(title: "抽帧间隔", subtitle: "间隔越短越不易漏歌名卡片，耗时略增") {

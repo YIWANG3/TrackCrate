@@ -10,10 +10,13 @@ struct Failure: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
-struct Song: Identifiable {
+struct Song: Identifiable, Equatable {
     let id: String
     let title: String
     let channel: String
+    var duration: Double?
+
+    var link: URL? { URL(string: youtube + id) }
 }
 /// One song of a download job, with the candidates its own search returned.
 struct SongMatch {
@@ -21,6 +24,8 @@ struct SongMatch {
     /// nil until somebody has judged whether the query names one recording.
     let browse: Bool?
     var songs = [Song]()
+    /// The agent put the versions it picked first.
+    var checked = false
     var certain = false
     var failure: String?
 }
@@ -222,11 +227,14 @@ struct Engine {
         }
         return queries.isEmpty ? nil : queries
     }
-    /// `asked` tells the caller that reading the input already took the job's agent request.
-    func interpret(_ note:String) throws -> (items:[Object],asked:Bool) {
+    /// The videos of a note that consists of nothing but YouTube links.
+    static func links(_ note:String) -> [String]? {
         let lines = note.components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
-        let ids = lines.compactMap{URL(string:$0)?.scheme == "https" || URL(string:$0)?.scheme == "http" ? URL(string:$0).flatMap(Self.videoID) : nil}
-        if !ids.isEmpty && ids.count == lines.count { return (ids.map{["id":$0]},false) }
+        let ids = lines.compactMap{line in URL(string:line).flatMap{["http","https"].contains($0.scheme) ? videoID($0) : nil}}
+        return ids.isEmpty || ids.count != lines.count ? nil : ids
+    }
+    /// Links are taken as they are before this, see `links`. `asked` tells the caller that reading the input already took the job's agent request.
+    func interpret(_ note:String) throws -> (items:[Object],asked:Bool) {
         if let queries = Self.plainQueries(note) {return (queries.map{["query":$0]},false)}
         var context:Object = ["note":note]
         if let range = note.range(of:#"https?://[^\s，。！？）<>]+"#,options:.regularExpression),
@@ -259,56 +267,64 @@ struct Engine {
         }
         throw Failure("请补充歌名、歌手或歌单评论")
     }
-    private func search(_ query:String, limit:Int) throws -> (songs:[Song],rows:[Object]) {
+    private func search(_ query:String, limit:Int) throws -> [Song] {
         let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch10:"+query]))
         var songs = [Song]()
-        var rows = [Object]()
         for row in data["entries"] as? [Object] ?? [] where songs.count < limit {
             guard let id = row["id"] as? String, Self.valid(id),let title = row["title"] as? String,
                   row["live_status"] as? String != "is_live", !songs.contains(where:{$0.id == id}) else {continue}
             let channel = row["channel"] as? String ?? row["uploader"] as? String ?? ""
-            songs.append(Song(id:id,title:title,channel:channel))
-            rows.append(["id":id,"title":title,"channel":channel,"duration":row["duration"] ?? 0])
+            songs.append(Song(id:id,title:title,channel:channel,duration:(row["duration"] as? NSNumber)?.doubleValue))
         }
-        guard !rows.isEmpty else {throw Failure("未找到音源")}
-        return (songs,rows)
+        guard !songs.isEmpty else {throw Failure("未找到音源")}
+        return songs
     }
 
-    /// Search every song first, then check the whole batch in one agent request.
-    /// Without a usable reply each song keeps its first search results for a manual choice.
-    func match(_ requests:[(query:String,browse:Bool?)], asking:Bool = true) throws -> (songs:[SongMatch],problem:String?) {
-        // Long playlists send fewer candidates per song to keep the request reviewable.
-        let limit = max(5,min(10,120 / max(1,requests.count)))
+    /// Search YouTube for every song. A search that finds nothing only fails its own song.
+    func find(_ requests:[(query:String,browse:Bool?)], limit:Int) throws -> [SongMatch] {
         var matches = [SongMatch]()
-        var payload = [Object]()
         for (index,request) in requests.enumerated() {
             report("搜索 YouTube" + (requests.count > 1 ? " \(index+1) / \(requests.count)" : "") + " · " + request.query)
             var match = SongMatch(query:request.query,browse:request.browse)
             do {
-                let found = try search(request.query,limit:limit)
-                match.songs = found.songs
-                var row:Object = ["id":"S\(index+1)","query":request.query,"candidates":found.rows]
-                if let browse = request.browse {row["browse"] = browse}
-                payload.append(row)
+                match.songs = try search(request.query,limit:limit)
             } catch {
                 try cancellation.check()
                 match.failure = error.localizedDescription
             }
             matches.append(match)
         }
-        func finish(_ problem:String?) -> (songs:[SongMatch],problem:String?) {
-            for index in matches.indices {matches[index].songs = Array(matches[index].songs.prefix(3))}
-            return (matches,problem)
+        return matches
+    }
+
+    /// Search every song first, then check the whole batch in one agent request.
+    /// Without a usable reply each song keeps its first search results for a manual choice.
+    func match(_ requests:[(query:String,browse:Bool?)], asking:Bool = true) throws -> (songs:[SongMatch],problem:String?) {
+        // Long playlists send fewer candidates per song to keep the request reviewable.
+        let found = try find(requests,limit:max(5,min(10,120 / max(1,requests.count))))
+        var reply:(songs:[SongMatch],problem:String?) = asking ? try check(found) : (found,"本次 Agent 调用已用于解析曲名")
+        for index in reply.songs.indices {reply.songs[index].songs = Array(reply.songs[index].songs.prefix(5))}
+        return reply
+    }
+
+    /// One agent request for all songs. Those it can't judge come back unchanged.
+    func check(_ found:[SongMatch]) throws -> (songs:[SongMatch],problem:String?) {
+        var matches = found
+        var payload = [Object]()
+        for (index,match) in found.enumerated() where !match.songs.isEmpty {
+            var row:Object = ["id":"S\(index+1)","query":match.query,"candidates":match.songs.map{
+                ["id":$0.id,"title":$0.title,"channel":$0.channel,"duration":$0.duration ?? 0] as Object}]
+            if let browse = match.browse {row["browse"] = browse}
+            payload.append(row)
         }
-        guard !payload.isEmpty else {return finish(nil)}
-        guard asking else {return finish("本次 Agent 调用已用于解析曲名")}
-        report("核对歌手和版本" + (payload.count > 1 ? " · 共 \(payload.count) 首" : " · " + requests[0].query))
+        guard !payload.isEmpty else {return (found,nil)}
+        report("核对歌手和版本" + (payload.count > 1 ? " · 共 \(payload.count) 首" : " · " + found[0].query))
         let reply:Object
         do {
             reply = try ask(Self.matchInstruction,["songs":payload])
         } catch {
             try cancellation.check()
-            return finish(error.localizedDescription)
+            return (found,error.localizedDescription)
         }
         var seen = Set<String>()
         for row in reply["songs"] as? [Object] ?? [] {
@@ -318,10 +334,11 @@ struct Engine {
             var known = Dictionary(uniqueKeysWithValues:matches[index].songs.map{($0.id,$0)})
             let picks = (row["picks"] as? [String] ?? []).compactMap{known.removeValue(forKey:$0)}
             guard !picks.isEmpty else {continue}
-            matches[index].songs = picks
+            matches[index].songs = picks + matches[index].songs.filter{!picks.contains($0)}
+            matches[index].checked = true
             matches[index].certain = matches[index].browse != true && row["certain"] as? Bool == true
         }
-        return finish(seen.isEmpty ? "Agent 未返回可用结果" : nil)
+        return (matches,seen.isEmpty ? "Agent 未返回可用结果" : nil)
     }
 
     static let matchInstruction = """

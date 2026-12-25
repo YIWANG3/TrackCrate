@@ -340,6 +340,12 @@ struct CollectionView: View {
                     .controlSize(.large)
                 }
                 HStack {
+                    if library.audio(item) == nil {
+                        Button("下载", systemImage: "arrow.down.circle") {
+                            onInbox()
+                            model.fetch(item)
+                        }.disabled(model.working || model.testing || !model.tools.missing.isEmpty)
+                    }
                     Button {
                         finder.prepare("", item: item)
                         library.selection = nil
