@@ -14,7 +14,7 @@ func checkCatalogs() async throws {
         try Data(text.utf8).write(to: file)
         return file.canonical
     }
-    func rows(_ sql: String) throws -> [Object] { try Database(CatalogFile(url: place).database, .read).rows(sql) }
+    func rows(_ sql: String) throws -> [Object] { try Database(CatalogFile(url: place).database).rows(sql) }
 
     let library = TrackCollection(at: place, folder: folder)
     await library.sync()
@@ -162,7 +162,7 @@ func checkCatalogs() async throws {
     await protected.sync()
     let bytes = try Data(contentsOf: CatalogFile(url: damaged).database)
     precondition(bytes == broken)
-    let db = try Database(CatalogFile(url: place).database, .write)
+    let db = try Database(CatalogFile(url: place).database)
     try db.run("UPDATE tc_tracks SET recording_url='file:///etc/passwd', sources_json=? WHERE track_id=?",
                [#"[{"link":"file:///etc/passwd","caption":""}]"#, rain.uuidString])
     precondition(TrackCollection(at: place, folder: folder).items.first { $0.id == rain }.map { $0.recording == nil && $0.sources.isEmpty } == true)
@@ -187,7 +187,7 @@ func checkCatalogSafety() async throws {
         return file.canonical
     }
     func rows(_ sql: String, _ catalog: URL? = nil) throws -> [Object] {
-        try Database(CatalogFile(url: catalog ?? place).database, .read).rows(sql)
+        try Database(CatalogFile(url: catalog ?? place).database).rows(sql)
     }
     func assets(_ name: String) throws -> Int { try rows("SELECT 1 FROM assets WHERE canonical_path LIKE '%/\(name)'").count }
     let library = TrackCollection(at: place, folder: folder)
@@ -283,14 +283,14 @@ func checkCatalogSafety() async throws {
     // A newer catalog keeps every byte, whatever journal it uses.
     let newer = CatalogFile(url: disk.appendingPathComponent("songs.tccatalog"))
     do {
-        let db = try Database(newer.database, .write)
+        let db = try Database(newer.database)
         try db.run("UPDATE tc_info SET value='2' WHERE key='format_version'")
         _ = try db.rows("PRAGMA journal_mode=WAL")
     }
     // One of ours that was switched to WAL opens, and the next write switches it back.
     let switched = temp.appendingPathComponent("switched.tccatalog")
     _ = try CatalogFile.create(at: switched, folder: folder)
-    do { _ = try Database(CatalogFile(url: switched).database, .write).rows("PRAGMA journal_mode=WAL") }
+    do { _ = try Database(CatalogFile(url: switched).database).rows("PRAGMA journal_mode=WAL") }
     let other = TrackCollection(at: switched, folder: folder)
     precondition(other.problem == nil, other.problem ?? "")
     try other.add([version])
@@ -326,7 +326,188 @@ func checkCatalogSafety() async throws {
     try app.open(blank)
     try app.open(link.appendingPathComponent(start.url.lastPathComponent))
     precondition(app.file == start && app.catalogs.count == 2)
-    defaults.set([start.url.path, start.url.path, blank.path], forKey: "catalogs")
-    precondition(TrackCollection(defaults: defaults).catalogs.count == 2)
+    defaults.set([start.url.path, link.appendingPathComponent(start.url.lastPathComponent).path, blank.path], forKey: "catalogs")
+    let remembered = TrackCollection(defaults: defaults)
+    remembered.load()
+    precondition(remembered.catalogs.count == 2)
     print("PASS: read-only, newer, unfinished and linked catalogs")
+}
+
+/// What a second review and its check turned up: newer catalogs with unfinished writes, protected ones,
+/// other music folders, and saving while a scan writes.
+@MainActor
+func checkCatalogAccess() async throws {
+    let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).canonical
+    defer { try? fm.removeItem(at: temp) }
+    func write(_ path: String, _ text: String) throws -> URL {
+        let file = temp.appendingPathComponent(path)
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        return file.canonical
+    }
+    func library(_ name: String, _ folder: String) -> TrackCollection {
+        TrackCollection(at: temp.appendingPathComponent(name + ".tccatalog"), folder: temp.appendingPathComponent(folder, isDirectory: true))
+    }
+    func note(_ text: String, on file: URL, in library: TrackCollection) throws {
+        var song = library.items.first { $0.files?.contains(file) == true }!
+        song.note = text
+        try library.edit(song)
+    }
+    func protect(_ catalog: CatalogFile, _ on: Bool) throws {
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: catalog.url.path)
+        try fm.setAttributes([.posixPermissions: on ? 0o444 : 0o644], ofItemAtPath: catalog.database.path)
+        if on { try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: catalog.url.path) }
+    }
+    func state(_ catalog: CatalogFile) throws -> [String: Data] {
+        var parts = [String: Data]()
+        for part in try fm.contentsOfDirectory(atPath: catalog.url.path) { parts[part] = try Data(contentsOf: catalog.url.appendingPathComponent(part)) }
+        return parts
+    }
+
+    // A newer version was cut off while writing, or left its changes in a WAL. Neither is ours to settle.
+    _ = try write("m/a.mp3", "a")
+    let made = library("made", "m")
+    await made.sync()
+    let journal = CatalogFile(url: temp.appendingPathComponent("journal.tccatalog")), wal = CatalogFile(url: temp.appendingPathComponent("wal.tccatalog"))
+    let ours = CatalogFile(url: temp.appendingPathComponent("ours.tccatalog"))
+    try fm.copyItem(at: made.file.url, to: wal.url)
+    do {
+        let db = try Database(made.file.database)
+        try db.run("CREATE TABLE big (x)")
+        try db.transaction { for _ in 0..<500 { try db.run("INSERT INTO big VALUES (?)", [String(repeating: "x", count: 900)]) } }
+        func cutOff(_ copy: CatalogFile) throws {
+            for limit in ["cache_size", "cache_spill"] { _ = try db.rows("PRAGMA \(limit)=5") }
+            try db.run("BEGIN IMMEDIATE")
+            try db.run("UPDATE big SET x = x || 'y'")
+            try db.run("UPDATE tc_tracks SET note = 'half'")
+            try fm.copyItem(at: made.file.url, to: copy.url)
+            try db.run("ROLLBACK")
+            let head = try Data(contentsOf: URL(fileURLWithPath: copy.database.path + "-journal")).first
+            precondition(head != 0, "The journal must be one SQLite would roll back")
+        }
+        try cutOff(ours)
+        try db.run("UPDATE tc_info SET value='2' WHERE key='format_version'")
+        try cutOff(journal)
+        try db.run("UPDATE tc_info SET value='1' WHERE key='format_version'")
+        try db.run("DROP TABLE big")
+        let other = try Database(wal.database)
+        _ = try other.rows("PRAGMA journal_mode=WAL")
+        try other.run("UPDATE tc_info SET value='2' WHERE key='format_version'")
+        let live = try state(wal)
+        for (part, data) in live where part != "catalog.sqlite3-shm" { try data.write(to: temp.appendingPathComponent(part)) }
+        precondition(live["catalog.sqlite3-wal"]?.isEmpty == false)
+    }
+    // Closing the connection above settled the WAL. Put it back the way it was found.
+    for part in ["catalog.sqlite3", "catalog.sqlite3-wal"] {
+        try? fm.removeItem(at: wal.url.appendingPathComponent(part))
+        try fm.moveItem(at: temp.appendingPathComponent(part), to: wal.url.appendingPathComponent(part))
+    }
+    for newer in [journal, wal] {
+        let before = try state(newer)
+        precondition(before.count == 2)
+        for attempt in [{ _ = try newer.read() }, { try newer.save(old: [], new: [Favorite(title: "x")]) }, { _ = try newer.sync() }] as [() throws -> Void] {
+            do { try attempt(); preconditionFailure("A newer catalog was used") } catch { precondition(error.localizedDescription.contains("更新"), error.localizedDescription) }
+        }
+        let after = try state(newer)
+        precondition(after == before, "\(newer.name) was changed before it was refused")
+    }
+    // The same for one of ours is finished as usual.
+    let recovered = try ours.read(), left = try fm.contentsOfDirectory(atPath: ours.url.path)
+    precondition(recovered.items.map(\.note) == [""] && left == ["catalog.sqlite3"])
+
+    // A protected catalog is shown the way its folder is now, also from another place, and says so when something should be saved.
+    let first = try write("disk/BGM/one.mp3", "one")
+    let shelf = library("disk/shelf", "disk/BGM")
+    await shelf.sync()
+    try note("片头", on: first, in: shelf)
+    let title = shelf.items.map(\.id)
+    try fm.moveItem(at: temp.appendingPathComponent("disk"), to: temp.appendingPathComponent("elsewhere"))
+    let second = try write("elsewhere/BGM/two.mp3", "two"), there = temp.appendingPathComponent("elsewhere/BGM/one.mp3")
+    for journal in ["DELETE", "WAL"] {
+        let file = CatalogFile(url: temp.appendingPathComponent("elsewhere/shelf.tccatalog"))
+        do { _ = try Database(file.database).rows("PRAGMA journal_mode=\(journal)") }
+        try protect(file, true)
+        let before = try state(file), closed = TrackCollection(at: file.url, folder: temp)
+        precondition(closed.problem == nil && closed.items.map(\.id) == title, closed.problem ?? journal)
+        await closed.sync()
+        precondition(closed.scanProblem == nil && closed.items.count == 2, closed.scanProblem ?? journal)
+        precondition(closed.items.first { $0.note == "片头" }.flatMap(closed.audio) == there && closed.local[second] != nil)
+        do { try closed.add([Favorite(title: "x")]); preconditionFailure("A protected catalog was changed") } catch { precondition(error.localizedDescription.contains("只读")) }
+        await closed.sync([.init(file: second)])
+        precondition(closed.scanProblem?.contains("只读") == true, "A download that can't be noted must not go unnoticed")
+        let after = try state(file)
+        precondition(after == before)
+        try protect(file, false)
+    }
+    print("PASS: unfinished newer catalogs stay untouched, protected ones show their folder")
+
+    // Another music folder can have another song of the same name. The same file is recognized, whatever its date.
+    let intro = try write("A/intro.mp3", "one song"), other = try write("B/intro.mp3", "another one"), alike = try write("B/alike.mp3", "SAME SIZE")
+    let same = try write("A/same.mp3", "same"), copy = try write("B/same.mp3", "same"), near = try write("A/alike.mp3", "same size")
+    let gone = try write("A/gone.mp3", "gone"), back = try write("B/gone.mp3", "gone")
+    try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: copy.path)
+    try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: back.path)
+    let songs = library("songs", "A")
+    await songs.sync()
+    for file in [intro, same, near] { try note(file.lastPathComponent, on: file, in: songs) }
+    try songs.remove(songs.items.first { $0.files == [gone] }!.id)
+    try songs.file.setFolder(temp.appendingPathComponent("B"))
+    songs.load()
+    await songs.sync()
+    func files(_ note: String) -> [URL]? { songs.items.first { $0.note == note }?.files }
+    precondition(files("intro.mp3") == [intro] && files("alike.mp3") == [near] && files("same.mp3") == [copy], "A note moved to another song")
+    precondition(songs.items.count == 5 && songs.local[other] != nil && songs.local[alike] != nil && songs.local[back] == nil)
+    // Going into a subfolder or out of it leaves the files that are still there alone.
+    let outer = try write("N/a.mp3", "outer"), inner = try write("N/sub/a.mp3", "inner"), deep = try write("N/sub/sub/a.mp3", "inner")
+    let nested = library("nested", "N")
+    await nested.sync()
+    for (file, text) in [(outer, "outer"), (inner, "inner"), (deep, "deep")] { try note(text, on: file, in: nested) }
+    for folder in ["N/sub", "N"] {
+        try nested.file.setFolder(temp.appendingPathComponent(folder))
+        nested.load()
+        await nested.sync()
+        precondition(nested.items.count == 3 && nested.items.allSatisfy { $0.files == [["outer": outer, "inner": inner, "deep": deep][$0.note]!] })
+    }
+    // A song that already had the file at the new place keeps that one only.
+    let here = try write("P/x.mp3", "x"), new = try write("Q/x.mp3", "x")
+    let both = library("both", "P")
+    await both.sync()
+    var linked = both.items[0]
+    linked.files = [here, new]
+    try both.edit(linked)
+    await both.sync()
+    try fm.removeItem(at: here)
+    try both.file.setFolder(temp.appendingPathComponent("Q"))
+    both.load()
+    await both.sync()
+    let rows = try Database(both.file.database).rows("SELECT canonical_path, exists_on_disk FROM assets")
+    precondition(both.items.map(\.files) == [[new]] && rows.count == 1 && rows[0]["exists_on_disk"] as? Int == 1)
+    // A song removed during its download leaves another one with the same recording alone.
+    let link = URL(string: youtube + "ABC12345678"), away = URL(fileURLWithPath: "/Volumes/\(UUID().uuidString)/away.mp3")
+    let claims = library("claims", "C")
+    try claims.add([Favorite(title: "Away", recording: link, files: [away])])
+    let arrived = try write("C/n/n.mp3", "n")
+    _ = try write("C/n/track.json", #"{"audio":"n.mp3","title":"n","url":"https://www.youtube.com/watch?v=ABC12345678"}"#)
+    await claims.sync([.init(file: arrived, item: UUID())])
+    precondition(claims.items.count == 1 && claims.items[0].files == [away, arrived])
+    print("PASS: another music folder, nested folders and doubly linked files keep every note with its song")
+
+    // Saving while a scan writes. The scan has to be large enough to overlap.
+    for index in 0..<700 { _ = try write("big/s\(index)/s\(index).opus", "x\(index)") }
+    let big = library("big", "big")
+    try big.add([Favorite(title: "first")])
+    var done = false, saved = Set<UUID>()
+    let scan = Task { await big.sync(); done = true }
+    while !done || saved.count < 20 {
+        let song = Favorite(title: "Song \(saved.count)")
+        try big.add([song])
+        saved.insert(song.id)
+        try await Task.sleep(for: .milliseconds(saved.count < 200 ? 4 : 50))
+    }
+    await scan.value
+    let reread = try big.file.read()
+    precondition(big.scanProblem == nil && big.items.count == 701 + saved.count && reread.items == big.items)
+    let sound = try Database(big.file.database).rows("PRAGMA integrity_check")
+    precondition(sound.first?["integrity_check"] as? String == "ok" && saved.isSubset(of: big.items.map(\.id)))
+    print("PASS: songs saved during a scan")
 }

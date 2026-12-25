@@ -236,7 +236,6 @@ final class TrackCollection: ObservableObject {
         let folder = saved.isEmpty ? music : URL(fileURLWithPath: (saved as NSString).expandingTildeInPath, isDirectory: true)
         self.folder = folder
         recents = (defaults.stringArray(forKey: "catalogs") ?? []).map { CatalogFile(url: URL(fileURLWithPath: $0)) }
-            .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         let last = defaults.string(forKey: "catalog").map { URL(fileURLWithPath: $0) }
         file = CatalogFile(url: last ?? folder.deletingLastPathComponent().appendingPathComponent("我的曲库.tccatalog"))
         sizes = defaults.dictionary(forKey: "catalogSizes") as? [String: Int] ?? [:]
@@ -254,6 +253,8 @@ final class TrackCollection: ObservableObject {
 
     func load() {
         file = CatalogFile(url: file.url.canonical)
+        // An earlier build could remember one twice, or by a path through a link.
+        recents = recents.map { CatalogFile(url: $0.url.canonical) }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         do {
             if !isNew { show(try file.read()) }
             problem = nil

@@ -19,15 +19,19 @@ struct FileStamp: Codable, Equatable, Sendable {
         self.size = size
     }
 
-    /// 2026-12-24T09:30:00.250000+00:00, or without the fraction on a full second, the way AfterFrame writes a file's time.
-    var text: String {
-        let total = Int((modified * 1_000_000).rounded(.toNearestOrEven))
-        let micros = (total % 1_000_000 + 1_000_000) % 1_000_000, seconds = (total - micros) / 1_000_000
+    private static let format: DateFormatter = {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = TimeZone(identifier: "UTC")
         format.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return format.string(from: Date(timeIntervalSince1970: Double(seconds)))
+        return format
+    }()
+
+    /// 2026-12-24T09:30:00.250000+00:00, or without the fraction on a full second, the way AfterFrame writes a file's time.
+    var text: String {
+        let total = Int((modified * 1_000_000).rounded(.toNearestOrEven))
+        let micros = (total % 1_000_000 + 1_000_000) % 1_000_000, seconds = (total - micros) / 1_000_000
+        return Self.format.string(from: Date(timeIntervalSince1970: Double(seconds)))
             + (micros == 0 ? "" : String(format: ".%06ld", micros)) + "+00:00"
     }
 }

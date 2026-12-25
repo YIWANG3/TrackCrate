@@ -62,6 +62,8 @@ struct SongResult: Identifiable {
     @Published var active: Song.ID?
     @Published var failures: [Song.ID: String] = [:]
     @Published var current = 0
+    /// Songs this job has saved so far.
+    private var finished = 0
     @Published var total = 0
     @Published var check = ""
     @Published var testing = false
@@ -147,10 +149,23 @@ struct SongResult: Identifiable {
         }
     }
 
+    /// Works off the main thread. What it reports is shown before this returns, so that a late report
+    /// can't replace the status of the next step.
+    static func inBackground<T>(_ work: @escaping () throws -> T) async throws -> T {
+        let result = await Task.detached { Result { try work() } }.value
+        await reported()
+        return try result.get()
+    }
+
+    private static func reported() async {
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+    }
+
     private func run(_ message: String, _ body: @escaping (Engine) async throws -> Void) {
         guard !working && !testing else { return }
         let engine = engine()
         entries = []
+        finished = 0
         current = 0
         total = 0
         working = true
@@ -164,7 +179,7 @@ struct SongResult: Identifiable {
                     entries = [Entry(text: error.localizedDescription, file: nil, failed: true)]
                 }
             }
-            if stopping { status = ["已停止", saved(entries.count { !$0.failed })].filter { !$0.isEmpty }.joined(separator: " · ") }
+            if stopping { status = ["已停止", saved(finished)].filter { !$0.isEmpty }.joined(separator: " · ") }
             job = nil
             cancellation = nil
             active = nil
@@ -198,7 +213,7 @@ struct SongResult: Identifiable {
         } else {
             let text = input
             run("正在搜索…") { engine in
-                let (items, asked) = try await Task.detached { try engine.interpret(text) }.value
+                let (items, asked) = try await Self.inBackground { try engine.interpret(text) }
                 let origin = Discovery.from(text)
                 let requests = items.map {
                     SongResult(query: $0["query"] as? String ?? "", songs: [], browse: $0["browse"] as? Bool, origin: origin)
@@ -221,11 +236,12 @@ struct SongResult: Identifiable {
             let list: TrackList
             let pasted = Bili.timedRows(text)
             if frames, let bv = Bili.id(text) {
-                list = try await Task.detached { try engine.frameTracks(bv) }.value
+                list = try await Self.inBackground { try engine.frameTracks(bv) }
             } else if pasted.count >= 3 {
                 list = TrackList(source: "粘贴的歌单", rows: pasted)
             } else if let bv = Bili.id(text) {
                 list = try await Bili.fetch(bv, engine: engine)
+                await Self.reported()
             } else {
                 throw Failure("未识别到 BV 号")
             }
@@ -248,9 +264,9 @@ struct SongResult: Identifiable {
         guard requests.count <= settings.maxBatchSize else { throw Failure("一次最多 \(settings.maxBatchSize) 首，请分批添加") }
         let songs = requests.map { (query: $0.query, browse: $0.browse) }
         // The user compares the versions of a single song. A batch needs a choice made for each one.
-        let reply: (songs: [SongMatch], problem: String?) = try await Task.detached {
+        let reply: (songs: [SongMatch], problem: String?) = try await Self.inBackground {
             songs.count == 1 ? (try engine.find(songs, limit: 8), nil) : try engine.match(songs, asking: spent == nil)
-        }.value
+        }
         try engine.cancellation.check()
         if let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
         failures = [:]
@@ -293,7 +309,7 @@ struct SongResult: Identifiable {
         guard results.count == 1, let result = results.first, !backend.isEmpty else { return }
         run("正在核对版本…") { engine in
             let match = SongMatch(query: result.query, browse: result.browse, songs: result.songs)
-            let reply = try await Task.detached { try engine.check([match]) }.value
+            let reply = try await Self.inBackground { try engine.check([match]) }
             try engine.cancellation.check()
             guard reply.problem == nil, reply.songs[0].checked else {
                 self.status = "没有推荐 · " + (reply.problem ?? "这些版本都不合适")
@@ -378,11 +394,12 @@ struct SongResult: Identifiable {
                 self.failures[job.key] = nil
                 self.status = "正在下载 · " + job.query
                 do {
-                    let file = try await Task.detached {
+                    let file = try await Self.inBackground {
                         try engine.archive(job.key, query: job.query, bilibili: job.bilibili, discovery: job.discovery)
-                    }.value
+                    }
                     await self.collection.sync([CatalogFile.Claim(file: file.canonical, item: job.item, origin: job.origin)])
                     saved.append(Entry(text: file.lastPathComponent, file: file, failed: false))
+                    self.finished += 1
                     self.selected.subtract(self.results.indices.filter { self.results[$0].pick == job.key })
                 } catch {
                     try engine.cancellation.check()

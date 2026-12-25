@@ -362,10 +362,14 @@ struct Engine {
         let stage = root.appendingPathComponent(".work-"+UUID().uuidString)
         try fm.createDirectory(at:stage,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:stage)}
+        func isFile(_ url:URL) -> Bool {
+            var folder:ObjCBool = false
+            return fm.fileExists(atPath:url.path,isDirectory:&folder) && !folder.boolValue
+        }
         let files = (try? fm.contentsOfDirectory(at:root.deletingLastPathComponent(),includingPropertiesForKeys:nil)) ?? []
         let source:URL
         var meta = Object()
-        if let local = files.first(where:{$0.deletingPathExtension().lastPathComponent.hasSuffix("["+key+"]") && ["webm","opus","mp4","m4a"].contains($0.pathExtension)}) {
+        if let local = files.first(where:{$0.deletingPathExtension().lastPathComponent.hasSuffix("["+key+"]") && ["webm","opus","mp4","m4a"].contains($0.pathExtension) && isFile($0)}) {
             source = local
             meta["title"] = String(local.deletingPathExtension().lastPathComponent.dropLast(key.count + 2)).trimmingCharacters(in:.whitespaces)
         } else {

@@ -5,25 +5,12 @@ import SQLite3
 /// the package on disk is complete between them and another app can copy it at any time.
 final class Database {
     private var handle: OpaquePointer?
+    private var statements = [String: OpaquePointer]()
 
-    /// `inspect` leaves the file alone in any case, `read` unless a write was cut off.
-    enum Access { case inspect, read, write, create }
-
-    init(_ file: URL, _ access: Access) throws {
-        // Another program may have switched the catalog to WAL. SQLite can't read that without writing,
-        // except for a file it is told not to change.
-        let header = try? FileHandle(forReadingFrom: file).read(upToCount: 20)
-        let wal = header?.count == 20 && header?.last == 2
-        var name = file.path, flags = SQLITE_OPEN_READONLY
-        switch access {
-        case .inspect where wal:
-            name = file.absoluteString + "?immutable=1"
-            flags |= SQLITE_OPEN_URI
-        case .inspect, .read: if wal || fm.fileExists(atPath: file.path + "-journal") { flags = SQLITE_OPEN_READWRITE }
-        case .write: flags = SQLITE_OPEN_READWRITE
-        case .create: flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-        }
-        guard sqlite3_open_v2(name, &handle, flags, nil) == SQLITE_OK else {
+    /// Not SQLITE_OPEN_READONLY for reading: next to such a connection, a write elsewhere in the app fails.
+    init(_ file: URL, create: Bool = false) throws {
+        let flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0)
+        guard sqlite3_open_v2(file.path, &handle, flags, nil) == SQLITE_OK else {
             let failure = problem
             sqlite3_close(handle)
             handle = nil
@@ -33,25 +20,39 @@ final class Database {
         // The SQLite of macOS would leave its WAL files behind.
         var keep: Int32 = 0
         sqlite3_file_control(handle, "main", SQLITE_FCNTL_PERSIST_WAL, &keep)
-        guard access == .write || access == .create else { return }
+    }
+
+    deinit {
+        statements.values.forEach { sqlite3_finalize($0) }
+        sqlite3_close(handle)
+    }
+
+    func prepareToWrite() throws {
         // A rollback journal, never WAL: readers treat a leftover -wal file as a busy catalog.
         _ = try rows("PRAGMA journal_mode=DELETE")
         try run("PRAGMA foreign_keys=ON")
     }
 
-    deinit { sqlite3_close(handle) }
+    static let readOnly = Failure("这个曲库是只读的，改动没有保存")
 
     private var problem: Failure {
-        if sqlite3_errcode(handle) == SQLITE_READONLY { return Failure("这个曲库是只读的，改动没有保存") }
+        if sqlite3_errcode(handle) == SQLITE_READONLY { return Self.readOnly }
         return Failure("曲库 · " + (handle.map { String(cString: sqlite3_errmsg($0)) } ?? "无法打开"))
     }
 
     func run(_ sql: String, _ values: [Any?] = []) throws { _ = try rows(sql, values) }
 
     func rows(_ sql: String, _ values: [Any?] = []) throws -> [Object] {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { throw problem }
-        defer { sqlite3_finalize(statement) }
+        // A scan runs the same few statements for every file.
+        var statement = statements[sql]
+        if statement == nil {
+            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { throw problem }
+            statements[sql] = statement
+        }
+        defer {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+        }
         let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (index, value) in values.enumerated() {
             let slot = Int32(index + 1)
@@ -74,7 +75,7 @@ final class Database {
                 switch sqlite3_column_type(statement, column) {
                 case SQLITE_INTEGER: row[name] = Int(sqlite3_column_int64(statement, column))
                 case SQLITE_FLOAT: row[name] = sqlite3_column_double(statement, column)
-                case SQLITE_TEXT: row[name] = String(cString: sqlite3_column_text(statement, column))
+                case SQLITE_TEXT: row[name] = sqlite3_column_text(statement, column).map { String(cString: $0) }
                 default: break
                 }
             }
@@ -104,13 +105,16 @@ struct CatalogFile: Equatable, Sendable {
     static let pathExtension = "tccatalog"
     private static let formatVersion = 1
     let url: URL
+    /// The folder of a throwaway copy of the database, see `onCopy`.
+    private var copy: URL?
 
     /// A URL made from a path looks different before and after its folder exists. This one stays the same.
     init(url: URL) { self.url = URL(fileURLWithPath: url.path, isDirectory: true) }
 
     var name: String { url.deletingPathExtension().lastPathComponent }
-    var database: URL { url.appendingPathComponent("catalog.sqlite3") }
+    var database: URL { (copy ?? url).appendingPathComponent("catalog.sqlite3") }
     var exists: Bool { fm.fileExists(atPath: database.path) }
+    private var writable: Bool { fm.isWritableFile(atPath: database.path) && fm.isWritableFile(atPath: (copy ?? url).path) }
 
     struct Contents: Sendable {
         var folder: URL
@@ -134,7 +138,7 @@ struct CatalogFile: Equatable, Sendable {
         try fm.createDirectory(at: draft.url, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: draft.url) }
         do {
-            let db = try Database(draft.database, .create)
+            let db = try Database(draft.database, create: true)
             try db.transaction {
                 for statement in schema { try db.run(statement) }
                 try db.run("INSERT INTO catalog_info (catalog_id, catalog_path, schema_version) VALUES (1, '', 17)")
@@ -150,13 +154,47 @@ struct CatalogFile: Equatable, Sendable {
         return file
     }
 
+    /// One connection at a time within the app. Copying the files closes them, and with that this
+    /// process would lose the locks another connection holds.
+    private static let turn = NSRecursiveLock()
+
     /// The version is checked before anything could change, so a newer catalog stays as it is.
-    private func open(_ access: Database.Access = .read) throws -> Database {
-        guard exists else { throw Failure("找不到曲库「\(name)」，它可能在未连接的磁盘上，或已被移动") }
-        let db = try Database(database, .inspect)
-        guard let number = try info("format_version", db).flatMap(Int.init), number > 0 else { throw Failure("这不是 TrackCrate 曲库") }
-        guard number <= Self.formatVersion else { throw Failure("这个曲库由更新版本的 TrackCrate 创建，请先更新应用") }
-        return try Database(database, access)
+    private func use<T>(writing: Bool = false, _ body: (Database) throws -> T) throws -> T {
+        try Self.turn.withLock {
+            guard exists else { throw Failure("找不到曲库「\(name)」，它可能在未连接的磁盘上，或已被移动") }
+            if copy == nil {
+                guard writable else {
+                    if writing { throw Database.readOnly }
+                    return try onCopy { try $0.use(body) }
+                }
+                // Opening it would finish a write that was cut off, or one another program left in its WAL.
+                if ["-journal", "-wal"].contains(where: { fm.fileExists(atPath: database.path + $0) }) {
+                    try onCopy { try $0.use { _ in } }
+                }
+            }
+            let db = try Database(database)
+            guard let number = try info("format_version", db).flatMap(Int.init), number > 0 else { throw Failure("这不是 TrackCrate 曲库") }
+            guard number <= Self.formatVersion else { throw Failure("这个曲库由更新版本的 TrackCrate 创建，请先更新应用") }
+            if writing { try db.prepareToWrite() }
+            return try body(db)
+        }
+    }
+
+    /// Work on a copy of the database, for a catalog that can't be written or mustn't be touched yet.
+    private func onCopy<T>(_ body: (CatalogFile) throws -> T) throws -> T {
+        var other = self
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        other.copy = folder
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        try Self.turn.withLock {
+            // Written anew instead of copied, so the copy isn't protected as well.
+            for part in ["", "-journal", "-wal"] where part.isEmpty || fm.fileExists(atPath: database.path + part) {
+                try Data(contentsOf: URL(fileURLWithPath: database.path + part))
+                    .write(to: URL(fileURLWithPath: other.database.path + part))
+            }
+        }
+        return try body(other)
     }
 
     private func info(_ key: String, _ db: Database) throws -> String? {
@@ -181,48 +219,81 @@ struct CatalogFile: Equatable, Sendable {
     }
 
     func setFolder(_ folder: URL) throws {
-        let db = try open(.write)
-        try set("music_folder", stored(folder), db)
+        try use(writing: true) { try set("music_folder", stored(folder), $0) }
     }
 
     /// Songs are listed by absolute path. When the music folder is somewhere else than last time, moved or
     /// copied together with the package, everything known about a file goes with it.
     private func relocate() throws {
-        let db = try open(.write), root = try folder(db).diskPath, last = try info("music_root", db)
-        guard last != root, fm.fileExists(atPath: root) else { return }
-        try db.transaction {
-            let songs = [("tc_track_files", "path"), ("deleted_files", "path")]
-            let assets = [("assets", "canonical_path"), ("asset_files", "path"), ("image_lookup_registry", "image_path")]
-            func paths(_ table: String, _ column: String) throws -> [String] {
-                try db.rows("SELECT DISTINCT \(column) AS path FROM \(table)").compactMap { $0["path"] as? String }
+        try use(writing: true) { db in
+            let root = try folder(db).diskPath, last = try info("music_root", db)
+            guard last != root, fm.fileExists(atPath: root) else { return }
+            try db.transaction {
+                if let last { try carry(from: last, to: root, db) }
+                try set("music_root", root, db)
             }
-            let taken = Set(try paths("asset_files", "path"))
-            for path in Set(try (songs + assets).flatMap(paths)) {
-                guard let last, path.hasPrefix(last + "/") else { continue }
-                let moved = root + path.dropFirst(last.count)
-                guard fm.fileExists(atPath: moved) else { continue }
-                for (table, column) in taken.contains(moved) ? songs : songs + assets {
-                    try db.run("UPDATE OR IGNORE \(table) SET \(column)=? WHERE \(column)=?", [moved, path])
-                }
-            }
-            try set("music_root", root, db)
+        }
+    }
+
+    private func carry(from last: String, to root: String, _ db: Database) throws {
+        /// Where a file would be now, nil for one that is still in its place.
+        func moved(_ path: String?) -> (from: String, to: URL, stamp: FileStamp)? {
+            guard let path, path.hasPrefix(last + "/"), !path.hasPrefix(root + "/") || !fm.fileExists(atPath: path) else { return nil }
+            let file = URL(fileURLWithPath: root + path.dropFirst(last.count))
+            return FileStamp(file).map { (path, file, $0) }
+        }
+        for row in try db.rows("SELECT canonical_path, fingerprint, file_size, modified_time FROM assets WHERE asset_type='audio'") {
+            // Another folder can have another song of the same name.
+            guard let (path, file, stamp) = moved(row["canonical_path"] as? String), stamp.size == row["file_size"] as? Int,
+                  stamp.text == row["modified_time"] as? String
+                    || (try? LocalTrack.fingerprint(file)) == row["fingerprint"] as? String else { continue }
+            let known = !(try db.rows("SELECT 1 FROM asset_files WHERE path=?", [file.path]).isEmpty)
+            // The catalog has both files, and both are there.
+            if known && fm.fileExists(atPath: path) { continue }
+            try db.run("UPDATE OR IGNORE tc_track_files SET path=? WHERE path=?", [file.path, path])
+            try db.run("DELETE FROM tc_track_files WHERE path=?", [path])
+            if known { try drop(path, db) } else { try rename(path, to: file.path, db) }
+        }
+        for row in try db.rows("SELECT path, file_size FROM deleted_files") {
+            guard let (path, file, stamp) = moved(row["path"] as? String), stamp.size == row["file_size"] as? Int,
+                  try db.rows("SELECT 1 FROM tc_track_files WHERE path=?", [file.path]).isEmpty else { continue }
+            // Some disks keep a rounded time.
+            try db.run("UPDATE OR REPLACE deleted_files SET path=?, mtime=? WHERE path=?", [file.path, stamp.modified, path])
+        }
+    }
+
+    private func rename(_ path: String, to other: String, _ db: Database) throws {
+        for (table, column) in [("assets", "canonical_path"), ("asset_files", "path"), ("image_lookup_registry", "image_path")] {
+            try db.run("UPDATE \(table) SET \(column)=? WHERE \(column)=?", [other, path])
         }
     }
 
     // MARK: Songs
 
     func read() throws -> Contents {
-        let db = try open()
-        return Contents(folder: try folder(db), items: try items(db), local: try local(db))
+        // Understanding the rows takes longer than getting them, and a save would wait for it.
+        let (folder, songs, assets) = try use { db in
+            (try folder(db), try songs(db),
+             try db.rows("SELECT canonical_path, metadata_json FROM assets WHERE asset_type='audio' AND exists_on_disk=1"))
+        }
+        let tracks = assets.compactMap { row in
+            (row["canonical_path"] as? String).flatMap { LocalTrack(path: $0, metadata: row["metadata_json"] as? String ?? "") }
+        }
+        return Contents(folder: folder, items: items(songs), local: Dictionary(tracks.map { ($0.file, $0) }, uniquingKeysWith: { $1 }))
     }
 
-    private func items(_ db: Database) throws -> [Favorite] {
+    private func songs(_ db: Database) throws -> (rows: [Object], files: [Object]) {
+        (try db.rows("SELECT * FROM tc_tracks ORDER BY sort_order DESC"),
+         try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid"))
+    }
+
+    private func items(_ songs: (rows: [Object], files: [Object])) -> [Favorite] {
         var files = [String: [URL]]()
-        for row in try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid") {
+        for row in songs.files {
             guard let id = row["track_id"] as? String, let path = row["path"] as? String else { continue }
             files[id, default: []].append(URL(fileURLWithPath: path).canonical)
         }
-        return try db.rows("SELECT * FROM tc_tracks ORDER BY sort_order DESC").compactMap { row in
+        return songs.rows.compactMap { row in
             guard let key = row["track_id"] as? String, let id = UUID(uuidString: key) else { return nil }
             func text(_ name: String) -> String { row[name] as? String ?? "" }
             // Links end up in the browser, so a catalog from elsewhere can't bring in other schemes.
@@ -234,20 +305,9 @@ struct CatalogFile: Equatable, Sendable {
         }
     }
 
-    private func local(_ db: Database) throws -> [URL: LocalTrack] {
-        var result = [URL: LocalTrack]()
-        for row in try db.rows("SELECT canonical_path, metadata_json FROM assets WHERE asset_type='audio' AND exists_on_disk=1") {
-            guard let path = row["canonical_path"] as? String,
-                  let track = LocalTrack(path: path, metadata: row["metadata_json"] as? String ?? "") else { continue }
-            result[track.file] = track
-        }
-        return result
-    }
-
     /// Write what changed between two versions of the list and leave every other row alone.
     func save(old: [Favorite], new: [Favorite]) throws {
-        let db = try open(.write)
-        try db.transaction { try write(old: old, new: new, db) }
+        try use(writing: true) { db in try db.transaction { try write(old: old, new: new, db) } }
     }
 
     private func write(old: [Favorite], new: [Favorite], _ db: Database) throws {
@@ -307,18 +367,19 @@ struct CatalogFile: Equatable, Sendable {
     /// Bring the catalog up to date with its music folder. Reading tags takes a while and happens
     /// before the write lock, so saving a song meanwhile doesn't wait for it.
     func sync(claims: [Claim] = []) throws -> Contents {
+        // Nothing can be saved there, but the songs are shown the way the folder is now.
+        if copy == nil, claims.isEmpty, exists, !writable { return try onCopy { try $0.sync() } }
         try relocate()
         let start = try read()
         let linked = start.items.flatMap { $0.files ?? [] }
         var found = try LocalTrack.scan(start.folder, also: linked + claims.map(\.file), known: start.local)
-        var fresh = [(LocalTrack, String)]()
+        var fresh = [Asset]()
         for track in found.values.filter({ start.local[$0.file] != $0 }).sorted(by: { $0.stamp.modified < $1.stamp.modified }) {
             // One file that can't be read doesn't keep the others out.
-            if let print = try? LocalTrack.fingerprint(track.file) { fresh.append((track, print)) } else { found[track.file] = nil }
+            if let asset = try? Asset(track) { fresh.append(asset) } else { found[track.file] = nil }
         }
-        let db = try open(.write)
-        return try db.transaction {
-            let old = try items(db)
+        return try use(writing: true) { db in try db.transaction {
+            let old = items(try songs(db))
             var items = old
             var local = found
             for claim in claims { try db.run("DELETE FROM deleted_files WHERE path=?", [claim.file.diskPath]) }
@@ -337,14 +398,15 @@ struct CatalogFile: Equatable, Sendable {
                 if let print = row["fingerprint"] as? String { gone[print, default: []].append(path) }
                 if row["exists_on_disk"] as? Int != 0 { try db.run("UPDATE assets SET exists_on_disk=0 WHERE asset_id=?", [id]) }
             }
-            for (track, print) in fresh where local[track.file] != nil {
+            for asset in fresh where local[asset.track.file] != nil {
+                let track = asset.track, print = asset.fingerprint
                 if let paths = gone[print] {
                     // Of several files with the same content, the one that kept its name.
                     let path = paths.first { ($0 as NSString).lastPathComponent == track.file.lastPathComponent } ?? paths[0]
                     gone[print] = paths.count > 1 ? paths.filter { $0 != path } : nil
                     try move(from: path, to: track.file, in: &items, db)
                 }
-                try index(track, print, db)
+                try index(asset, db)
             }
             // Files whose song is unknown, oldest first, so the newest ends up on top.
             let owned = Set(items.flatMap { $0.files ?? [] })
@@ -354,7 +416,7 @@ struct CatalogFile: Equatable, Sendable {
             Self.adopt(unknown, claimed, present: local, into: &items)
             try write(old: old, new: items, db)
             return Contents(folder: start.folder, items: items, local: local)
-        }
+        } }
     }
 
     /// Give each file to the song it belongs to: the one it was downloaded for, one already saved
@@ -381,7 +443,7 @@ struct CatalogFile: Equatable, Sendable {
                 ?? track.link.flatMap { links[Discovery.recordingKey($0)] } ?? saved
             if let place {
                 // Downloaded again because its file was gone.
-                if claim?.item != nil { items[place].files?.removeAll { present[$0] == nil } }
+                if claim?.item == items[place].id { items[place].files?.removeAll { present[$0] == nil } }
                 items[place].receive(track, from: claim?.origin)
                 note(place)
             } else {
@@ -402,13 +464,24 @@ struct CatalogFile: Equatable, Sendable {
             guard let at = items[index].files?.firstIndex(of: previous) else { continue }
             items[index].files?[at] = file
         }
-        try db.run("UPDATE assets SET canonical_path=? WHERE canonical_path=?", [file.diskPath, path])
-        try db.run("UPDATE asset_files SET path=? WHERE path=?", [file.diskPath, path])
-        try db.run("UPDATE image_lookup_registry SET image_path=? WHERE image_path=?", [file.diskPath, path])
+        try rename(path, to: file.diskPath, db)
     }
 
-    private func index(_ track: LocalTrack, _ fingerprint: String, _ db: Database) throws {
-        let path = track.file.diskPath
+    /// What is written about a file, worked out before the write starts.
+    private struct Asset {
+        let track: LocalTrack, fingerprint: String, path: String, time: String, metadata: String
+
+        init(_ track: LocalTrack) throws {
+            self.track = track
+            fingerprint = try LocalTrack.fingerprint(track.file)
+            path = track.file.diskPath
+            time = track.stamp.text
+            metadata = try track.metadata()
+        }
+    }
+
+    private func index(_ asset: Asset, _ db: Database) throws {
+        let track = asset.track, path = asset.path, fingerprint = asset.fingerprint
         let known = try db.rows("SELECT asset_id FROM asset_files WHERE path=?", [path]).first?["asset_id"] as? String
         let id = known ?? "audio_" + String(LocalTrack.sha1("\(fingerprint):\(path)").prefix(24))
         let stem = track.file.deletingPathExtension().lastPathComponent
@@ -424,7 +497,7 @@ struct CatalogFile: Equatable, Sendable {
                 fingerprint=excluded.fingerprint, file_size=excluded.file_size, modified_time=excluded.modified_time,
                 metadata_json=excluded.metadata_json, exists_on_disk=1, updated_at=CURRENT_TIMESTAMP
             """, [id, path, stem, plain, plain, "." + track.file.pathExtension.lowercased(), fingerprint,
-                  track.stamp.size, track.stamp.text, try track.metadata()])
+                  track.stamp.size, asset.time, asset.metadata])
         try db.run("INSERT OR IGNORE INTO asset_files (file_id, asset_id, path, role) VALUES (?, ?, ?, 'primary')",
                    ["file_" + String(LocalTrack.sha1("\(id):\(path)").prefix(24)), id, path])
         // AfterFrame lists assets through this table. Audio is never matched to a RAW file.

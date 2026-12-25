@@ -133,12 +133,15 @@ func checkFlow(settings: AppSettings) throws {
     submit(youtube + "DOTS1234567")
     let visible = library.download(of: URL(string: youtube + "DOTS1234567"))!
     precondition(visible.lastPathComponent == "Ready-For It? [DOTS1234567].opus", visible.lastPathComponent)
+    func stopAtSecond(_ step: String) {
+        model.submit()
+        let patience = Date().addingTimeInterval(10)
+        while model.current < 2 && Date() < patience { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        model.stop()
+        finish(step)
+    }
     model.note = youtube + "FAST1234567\n" + youtube + "WAIT1234567"
-    model.submit()
-    let patience = Date().addingTimeInterval(10)
-    while model.current < 2 && Date() < patience { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    model.stop()
-    finish("stopped links")
+    stopAtSecond("stopped links")
     precondition(model.status.hasPrefix("已停止 · 已下载 1 首") && model.entries.count == 1 && !model.entries[0].failed)
     print("PASS: noted songs and links download without a needless search")
 
@@ -170,6 +173,22 @@ func checkFlow(settings: AppSettings) throws {
     try Data(#"{"songs":[{"id":"S1","picks":[]},{"id":"S2","picks":["made-up"]}]}"#.utf8).write(to: answer)
     submit("1. Song21 Iris\n2. Song22 Iris")
     precondition(model.results.count == 2 && model.selected.isEmpty && model.status.hasPrefix("没有找到合适的版本"))
+    for (index, id) in ["FAST7654321", "WAIT7654321"].enumerated() {
+        model.results[index].songs = [Song(id: id, title: id, channel: "C")]
+        model.choose(model.results[index].songs[0], at: index)
+    }
+    stopAtSecond("stopped batch")
+    precondition(model.status.hasPrefix("已停止 · 已下载 1 首") && model.results.count == 2 && model.selected == [1], model.status)
+
+    // A report from the background never comes after the step that follows it.
+    var shown = 0, late = 0
+    pump {
+        for step in 1...3000 {
+            try? await Downloader.inBackground { DispatchQueue.main.async { shown = step } }
+            if shown != step { late += 1 }
+        }
+    }
+    precondition(late == 0, "\(late) late reports")
 
     // Too long for one go: the user picks the lines to search.
     settings.maxBatchSize = 10

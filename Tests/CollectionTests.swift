@@ -48,6 +48,7 @@ struct CollectionTests {
 
         try await checkCatalogs()
         try await checkCatalogSafety()
+        try await checkCatalogAccess()
 
         let url = try MusicCatalog.request(for: "C++ & 東京", country: "US").url!
         precondition(url.absoluteString.contains("C%2B%2B%20%26%20") && url.absoluteString.contains("entity=song"))
