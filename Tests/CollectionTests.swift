@@ -61,23 +61,16 @@ struct CollectionTests {
         """#.utf8)
         let results = try MusicCatalog.decode(sample)
         precondition(results.count == 1 && results.first?.link?.absoluteString == "https://music.apple.com/us/album/test/101?i=111")
-        let search = CatalogSearch { term in
-            if term == "old" {
-                try? await Task.sleep(for: .milliseconds(40))
-                return []
-            }
-            return results
-        }
-        search.prepare("old")
-        search.submit()
-        await Task.yield()
-        search.query = "new"
-        search.submit()
-        try await Task.sleep(for: .milliseconds(100))
-        precondition(search.rows == results && !search.busy)
-        search.query = "https://example.com"
-        search.submit()
-        precondition(!search.message.isEmpty && search.rows.isEmpty && !search.busy)
-        print("PASS: catalog parsing, URL safety, escaping and latest search wins")
+
+        var climb = Favorite(title: "Later", artist: "Iris")
+        climb.note = "雪山航拍"
+        let corner = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: corner, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: corner) }
+        let shelf = TrackCollection(at: corner.appendingPathComponent("shelf.tccatalog"), folder: corner.appendingPathComponent("music"))
+        try shelf.add([climb, Favorite(title: "Unrelated")])
+        precondition(shelf.search("上次拍雪山用的那首").isEmpty && shelf.closest(to: "上次拍雪山用的那首").map(\.title) == ["Later"])
+        precondition(shelf.closest(to: "完全没有").isEmpty)
+        print("PASS: benchmark catalog parsing, URL safety, and songs found by part of a note")
     }
 }

@@ -14,6 +14,7 @@ func checkFlow(settings: AppSettings) throws {
         try? fm.removeItem(at: temp)
     }
     let searches = temp.appendingPathComponent("searches"), requests = temp.appendingPathComponent("requests")
+    let prompt = temp.appendingPathComponent("prompt")
     let answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.opus")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
@@ -27,11 +28,11 @@ func checkFlow(settings: AppSettings) throws {
     try script("yt-dlp", """
     out=; for last; do [ "$out" = next ] && out="$last"; [ "$last" = -o ] && out=next; done
     case "$last" in
-    ytsearch10:*Slow*) sleep 20;;
-    ytsearch10:*Broken*) echo '{"entries":[]}';;
-    ytsearch10:*) echo "$last" >> '\(searches.path)'
+    ytsearch*:*Slow*) sleep 20;;
+    ytsearch*:*Broken*) echo '{"entries":[]}';;
+    ytsearch*:*) echo "$last" >> '\(searches.path)'
        k=$(printf '%s' "$last" | sed 's/.*Song\\([0-9]*\\).*/\\1/'); printf '{"entries":['
-       for i in 0 1 2 3 4 5 6 7 8 9; do [ $i = 0 ] || printf ,; printf '{"id":"vid%04d___%d","title":"Song%s take %d","channel":"C","duration":205}' "$k" $i "$k" $i; done; printf ']}';;
+       for i in 0 1 2 3 4 5 6 7 8 9; do [ $i = 0 ] || printf ,; printf '{"id":"vid%04d___%d","title":"Song%s take %d","channel":"C","duration":%d}' "$k" $i "$k" $i $((205 + (i == 1) * 1500)); done; printf ']}';;
     *9) echo 'blocked' >&2; exit 1;;
     *WAIT*) sleep 20;;
     *DOTS*) cp '\(sound.path)' "$(dirname "$out")/source.opus"; printf '{"id":"%s","title":"...Ready/For It? ","channel":"C"}' "${last##*v=}";;
@@ -40,12 +41,17 @@ func checkFlow(settings: AppSettings) throws {
     """)
     try script("codex", """
     if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
-    cat > /dev/null; echo asked >> '\(requests.path)'; cat '\(answer.path)'
+    cat > '\(prompt.path)'; echo asked >> '\(requests.path)'; cat '\(answer.path)'
     """)
     func lines(_ file: URL) -> Int { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count }
 
     let library = TrackCollection(at: temp.appendingPathComponent("flow.tccatalog"), folder: folder)
-    let model = Downloader(settings: settings, collection: library, review: { { _, _ in true } })
+    var reads = 0
+    let model = Downloader(settings: settings, collection: library, review: { { _, _ in true } }, readVideo: { source in
+        reads += 1
+        guard source == .bili("BV12g4y137UA", page: 1) else { throw Failure("offline") }
+        return VideoClues(label: "B 站简介", title: "Trip", rows: ["00:00 Song41", "03:18 Song42", "06:00 Song43"])
+    })
     let provider = model.backend
     defer { model.backend = provider }
     model.tools.dirs = [bin.path] + real.dirs
@@ -104,7 +110,11 @@ func checkFlow(settings: AppSettings) throws {
     precondition(library.items.count == 4 && library.audio(filled) != nil && filled.title == "Song7" && filled.recording?.host == "music.apple.com")
     _ = try library.add([.bookmark(Discovery.from("https://youtu.be/ABC12345678?t=30")!)])
     model.fetch(library.items[0])
-    precondition(!model.working && !model.collectionError.isEmpty, "A moment in an unnamed video says nothing about the song")
+    finish("unnamed moment")
+    precondition(reads == 1 && model.results.isEmpty && model.entries.first?.failed == true, "Its video can't be read here")
+    reads = 0
+    model.note = ""
+    model.options.forgetSong()
 
     // Its file was deleted, the folder around it wasn't. The new one takes its place.
     let lost = library.audio(filled)!
@@ -213,4 +223,109 @@ func checkFlow(settings: AppSettings) throws {
     submit("Broken")
     precondition(model.entries.count == 1 && model.entries[0].failed && model.results.isEmpty)
     print("PASS: one version per song of a playlist, retries, long lists, stop and empty searches")
+
+    // A description is a job for the agent, and the button says so. What it suggests is for the user to choose from.
+    settings.autoClearInput = true
+    model.note = "适合雪山航拍的歌"
+    precondition(model.asksAgent && model.canChooseAgent && model.action == "请 Codex 找歌")
+    model.options.agent = false
+    precondition(!model.asksAgent && model.action == "搜索")
+    var asked = lines(requests)
+    submit("适合雪山航拍的歌")
+    precondition(lines(requests) == asked && model.results.count == 1, "The user chose a plain search")
+    model.options.agent = nil
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song31","reason":"开阔的弦乐"},{"artist":"Leo","title":"Unknown Song39","reason":"慢板 https://x.example"},{"title":""}],"suggested":true}"#.utf8).write(to: answer)
+    model.clear()
+    model.submit()
+    finish("suggestions")
+    precondition(lines(requests) == asked + 1 && model.results.map(\.query) == ["Iris Song31", "Leo Unknown Song39"] && model.results.map(\.certain) == [true, false])
+    precondition(model.selected.isEmpty && model.action == "下载" && model.results[1].reason == "慢板" && model.status.contains("推荐了 2 首") && model.status.contains("1 首待确认"))
+    model.note = "JVKE的热门BGM"
+    precondition(!model.asksAgent && model.results.isEmpty)
+    model.options.agent = true
+    precondition(model.action == "请 Codex 找歌", "The user can ask for any text")
+
+    // Songs like one from the catalog. Only its artist and title leave the Mac, and it isn't suggested itself.
+    var reference = library.items.first { $0.id == apple }!
+    let before42 = reference
+    reference.note = "secret note"
+    try library.edit(reference, from: before42)
+    model.similar(to: reference)
+    precondition(model.isReady && model.asksAgent && !model.canChooseAgent)
+    model.options.evidence = "更安静 https://private.example"
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song7 (Live)"},{"artist":"Iris","title":"Song32"},{"artist":"Leo","title":"Song33"}],"suggested":true}"#.utf8).write(to: answer)
+    model.submit()
+    finish("similar songs")
+    let sent = try String(contentsOf: prompt, encoding: .utf8)
+    precondition(sent.contains("更安静") && !sent.contains("private.example") && sent.contains("Iris · Song7") && !sent.contains("secret note") && !sent.contains("music.apple.com") && !sent.contains(folder.path))
+    precondition(model.results.map(\.query) == ["Iris Song32", "Leo Song33"])
+    model.options.forgetSong()
+
+    // A moment in a video. Its public text names the song, so nobody is asked.
+    asked = lines(requests)
+    model.note = "https://www.bilibili.com/video/BV12g4y137UA/"
+    precondition(model.action == "搜索" && model.hasVideo && !model.hasClues)
+    model.options.position = "03:42"
+    precondition(model.action == "按线索找歌")
+    model.submit()
+    finish("moment")
+    precondition(reads == 1 && lines(requests) == asked && model.results.map(\.query) == ["Song42"] && model.status.contains("03:42"), model.status)
+    model.keep(model.results[0].songs[0])
+    precondition(library.items[0].sources.first?.seconds == 222 && library.items[0].sources.first?.link?.host == "www.bilibili.com")
+    model.options.position = "3点"
+    model.submit()
+    finish("bad time")
+    precondition(reads == 1 && model.entries.first?.text.contains("时间点格式") == true)
+    // Without a name in the text the agent gets the clues, without the link.
+    submit("")
+    model.options.forgetSong()
+    model.options.evidence = "片尾字幕 Music by Iris"
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song44","reason":"字幕写了 Iris"}]}"#.utf8).write(to: answer)
+    model.submit()
+    finish("clues")
+    precondition(lines(requests) == asked + 1 && model.results.map(\.query) == ["Iris Song44"] && model.status.contains("认为是「Iris Song44」") && model.status.contains("字幕写了 Iris"))
+    try Data(#"{"songs":[],"question":"是哪一年的演出？"}"#.utf8).write(to: answer)
+    model.submit()
+    finish("question")
+    precondition(model.entries.first?.text == "是哪一年的演出？" && model.results.isEmpty)
+    model.options.forgetSong()
+    print("PASS: the agent suggests songs with reasons, references and clues stay private, a known moment needs no agent")
+
+    // Conditions that need no agent.
+    model.options.short = true
+    model.options.version = .live
+    submit("Song45")
+    precondition(model.results[0].songs.count == 8 && !model.results[0].songs.contains { $0.id == "vid0045___1" } && model.results[0].query == "Song45")
+    let lastSearch = try String(contentsOf: searches, encoding: .utf8)
+    precondition(lastSearch.hasSuffix("ytsearch20:Song45 live\n"))
+    model.options = SearchOptions()
+
+    // Another version takes the place of the one a song has. Its name, notes and old file stay.
+    let current = library.items.first { $0.id == apple }!, oldFile = library.audio(current)!
+    model.change(current)
+    finish("other versions")
+    precondition(model.results.first?.item == apple && model.results[0].replacing && model.note == "Iris Song7")
+    model.download(model.results[0].songs[3])
+    finish("replacement")
+    var replaced = library.items.first { $0.id == apple }!
+    precondition(replaced.recording?.absoluteString.hasSuffix("vid0007___3") == true && library.audio(replaced) != oldFile && replaced.files?.last == oldFile)
+    precondition(replaced.note == "secret note" && replaced.title == "Song7" && fm.fileExists(atPath: oldFile.path))
+    pump { await library.sync() }
+    precondition(library.items.first { $0.id == apple } == replaced, "The next scan keeps the order")
+    let total = library.items.count
+    model.change(replaced)
+    finish("other versions again")
+    model.keep(model.results[0].songs[4])
+    replaced = library.items.first { $0.id == apple }!
+    precondition(replaced.recording?.absoluteString.hasSuffix("vid0007___4") == true && library.items.count == total)
+    // A song that is only known as a moment in a video can be found by it.
+    let moment = try library.add([.bookmark(Discovery(link: URL(string: "https://www.bilibili.com/video/BV12g4y137UA/"), seconds: 370, caption: ""))])
+    model.fetch(library.items.first { $0.id == moment }!)
+    finish("noted moment")
+    precondition(model.results.map(\.query) == ["Song43"] && model.results[0].item == moment)
+    model.download(model.results[0].songs[0])
+    finish("noted moment downloaded")
+    let named = library.items.first { $0.id == moment }!
+    precondition(library.audio(named) != nil && !named.isUntitled && named.sources.count == 1 && model.options == SearchOptions())
+    print("PASS: length and version filters, replacing a version and naming a noted moment")
 }

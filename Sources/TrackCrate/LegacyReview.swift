@@ -20,7 +20,7 @@ final class LegacyReview {
             guard !offered else { return false }
             offered = true
             let alert = NSAlert()
-            alert.messageText = "交给 \(provider) 核对？"
+            alert.messageText = "交给 \(provider) 处理？"
             alert.informativeText = "下列资料会发送给所选订阅服务。本次任务最多调用一次。"
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 165))
             let text = NSTextView(frame: scroll.bounds)

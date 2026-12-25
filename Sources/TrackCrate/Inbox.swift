@@ -353,9 +353,9 @@ struct Inbox: View {
     /// Songs to tick are on screen, instead of the text they came from.
     private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
     private var canSubmit: Bool {
-        guard !lib.testing, !lib.working, !lib.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard !lib.testing, !lib.working, lib.isReady else { return false }
         if listing { return lib.tools.missing.isEmpty && !lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize }
-        return lib.tools.missing.isEmpty || lib.isPlaylist
+        return lib.tools.missing.isEmpty || lib.isPlaylist && !lib.hasClues
     }
 
     var body: some View {
@@ -367,6 +367,12 @@ struct Inbox: View {
                 .padding(.trailing, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 3)
+            if wm.optionsExpanded && !listing {
+                OptionsView(lib: lib, library: lib.collection)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+            }
             if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
                 if lib.entries.count == 1 && lib.entries[0].failed && lib.results.isEmpty && lib.playlist.isEmpty && !lib.working {
                     ErrorBanner(text: lib.entries[0].text) {
@@ -394,6 +400,11 @@ struct Inbox: View {
                 query: listing || !wm.localTracksExpanded ? "" : lib.note,
                 busy: lib.working || lib.testing || !lib.tools.missing.isEmpty,
                 download: lib.fetch,
+                similar: { song in
+                    lib.similar(to: song)
+                    wm.localTracksExpanded = false
+                    wm.optionsExpanded = true
+                },
                 openFolder: lib.reveal
             )
         }
@@ -512,7 +523,8 @@ struct Inbox: View {
                         .disabled(lib.working)
                         .accessibilityLabel("音乐描述、链接或歌单")
                     if lib.note.isEmpty {
-                        Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…" : "输入歌名、描述，或粘贴链接、歌单…")
+                        Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…"
+                             : lib.options.references.isEmpty ? "输入歌名、描述，或粘贴链接、歌单…" : "可以补充想要的感觉，例如更安静一点…")
                             .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 5)
@@ -526,6 +538,7 @@ struct Inbox: View {
             if !lib.note.isEmpty {
                 ClearButton(help: "清空") {
                     lib.note = ""
+                    lib.options.forgetSong()
                     focused = true
                 }
             }
@@ -714,6 +727,17 @@ struct Inbox: View {
             .pointerStyle(lib.testing || lib.working || lib.tools.backends.isEmpty ? .default : .link)
             .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
 
+            if !listing {
+                let count = lib.options.count(video: lib.hasVideo)
+                GhostButton(count > 0 && !wm.optionsExpanded ? "更多条件 · \(count)" : "更多条件", expanded: wm.optionsExpanded) {
+                    wm.optionsExpanded.toggle()
+                }
+                .fixedSize()
+                .keyboardShortcut("j", modifiers: .command)
+                .help((wm.optionsExpanded ? "收起条件" : "选版本、按参考曲或线索找歌") + " (⌘J)")
+                .accessibilityValue(wm.optionsExpanded ? "已展开" : "已收起")
+            }
+
             Spacer()
 
             if lib.working {
@@ -803,7 +827,7 @@ private struct BatchRow: View {
 
     private var detail: (text: String, color: Color) {
         if case .failed(let reason) = state { return (reason, .orange) }
-        if let song = result.picked { return (song.title + " · " + song.summary, .secondary) }
+        if let song = result.picked { return (result.reason.isEmpty ? song.title + " · " + song.summary : result.reason, .secondary) }
         return (result.failure ?? "没有合适的版本，可以在右边另选", .orange)
     }
 
@@ -830,7 +854,7 @@ private struct BatchRow: View {
             }
             .buttonStyle(.plain)
             .disabled(result.pick == nil || full && !selected)
-            .help(detail.text)
+            .help([result.reason, result.picked.map { $0.title + " · " + $0.summary } ?? detail.text].filter { !$0.isEmpty }.joined(separator: "\n"))
             .accessibilityValue(selected ? "已选" : "未选")
 
             switch state {
@@ -838,8 +862,11 @@ private struct BatchRow: View {
             case .downloaded: Text("已下载").font(.system(size: 11.5)).foregroundStyle(.secondary)
             default:
                 if result.recommended && !result.certain {
-                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.orange).help("Agent 不确定这是不是你要的版本")
+                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.orange).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
                 }
+            }
+            if let link = result.picked?.link {
+                GhostIconButton(symbol: "arrow.up.right", help: "在 YouTube 试听", size: 12) { NSWorkspace.shared.open(link) }
             }
             if !result.songs.isEmpty {
                 Menu {
@@ -848,10 +875,6 @@ private struct BatchRow: View {
                             Text(song.title)
                             Text(song.summary)
                         }
-                    }
-                    if let link = result.picked?.link {
-                        Divider()
-                        Link("在 YouTube 试听", destination: link)
                     }
                 } label: {
                     Text("换版本").font(.system(size: 12))

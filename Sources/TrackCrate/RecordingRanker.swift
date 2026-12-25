@@ -1,13 +1,12 @@
 import Foundation
 
-// Rank the catalog's metadata, never infer the contents of a recording.
+// Rank by what a title says, never infer the contents of a recording.
 // A missing tag is missing evidence. Explicitly conflicting tags are stronger.
 struct RecordingFit {
     var score = 0
     var matches: [String] = []
     var warnings: [String] = []
     var excluded = false
-    var otherTitle = false
 
     var explanation: String {
         Array(matches.prefix(3)).joined(separator: " · ")
@@ -48,14 +47,6 @@ struct RecordingRanker {
         }
     }
 
-    // Never publish a model's version inference as an established property of
-    // a recording. A missing Live tag alone cannot establish a studio original.
-    static func unverifiedVersion(in explanation: String, track: Favorite) -> Bool {
-        let words = normalized(explanation)
-        let record = normalized(track.title + " " + track.album)
-        return Version.allCases.contains { $0.appears(in: words) && !$0.appears(in: record) }
-    }
-
     private let term: String
     private let hint: String
     private let wanted: [Version]
@@ -75,18 +66,6 @@ struct RecordingRanker {
 
     static func baseTitle(_ text: String) -> String {
         normalized(String(text.prefix { !"([（【".contains($0) }))
-    }
-
-    // Treat a word like "Beyond" as the artist only if a returned row
-    // accounts for the entire query. Keep covers and alternate versions.
-    func exactTitle(in rows: [CatalogTrack]) -> String? {
-        for row in rows {
-            let title = Self.baseTitle(row.trackName)
-            guard title.count > 1 else { continue }
-            let artist = Self.normalized(row.artistName)
-            if term == title || term == title + " " + artist || term == artist + " " + title { return title }
-        }
-        return nil
     }
 
     init(term: String, request: String) {
@@ -165,12 +144,4 @@ struct RecordingRanker {
         }
         return fit
     }
-
-    func ranked(_ rows: [CatalogTrack]) -> [(track: CatalogTrack, fit: RecordingFit)] {
-        rows.map { row in
-            (track: row, fit: evaluate(row.favorite, year: String((row.releaseDate ?? "").prefix(4))))
-        }.sorted { $0.fit.score > $1.fit.score }
-    }
-
-    func sorted(_ rows: [CatalogTrack]) -> [CatalogTrack] { ranked(rows).map(\.track) }
 }

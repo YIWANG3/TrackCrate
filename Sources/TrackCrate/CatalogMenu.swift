@@ -150,12 +150,14 @@ struct SongList: View {
     let query: String
     let busy: Bool
     let download: (Favorite) -> Void
+    let similar: (Favorite) -> Void
     let openFolder: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var player = LocalPlayer()
 
     var body: some View {
-        let songs = library.search(query)
+        let exact = library.search(query)
+        let songs = exact.isEmpty ? library.closest(to: query) : exact
         let rows = min(songs.count, maxRows)
         let listHeight = CGFloat(rows) * 36
         let height = listHeight + (rows == 0 ? 44 : 50)
@@ -175,6 +177,8 @@ struct SongList: View {
                 } else if songs.isEmpty {
                     Text("曲库里没有匹配的歌")
                     Text("共 \(library.items.count) 首").foregroundStyle(.tertiary)
+                } else if exact.isEmpty {
+                    Text("没有完全匹配的，这些比较接近")
                 } else {
                     Text(songs.count == library.items.count ? library.summary(library.file) : "\(songs.count) / \(library.items.count) 首")
                 }
@@ -196,6 +200,8 @@ struct SongList: View {
                                 if let file { player.toggle(file) }
                             } download: {
                                 download(song)
+                            } similar: {
+                                similar(song)
                             }
                         }
                     }
@@ -234,6 +240,7 @@ private struct SongRow: View {
     let busy: Bool
     let toggle: () -> Void
     let download: () -> Void
+    let similar: () -> Void
     @State private var hover = false
 
     var body: some View {
@@ -267,6 +274,11 @@ private struct SongRow: View {
             .accessibilityLabel((file == nil ? song.missingLabel + " " : pause ? "暂停 " : "播放 ") + song.title)
             .help([song.title, song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · "))
 
+            if SavedReference(song) != nil {
+                GhostIconButton(symbol: "sparkles", help: "找类似的歌", size: 12, action: similar)
+                    .disabled(busy)
+                    .opacity(hover || active ? 1 : 0)
+            }
             if let file {
                 GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) {
                     NSWorkspace.shared.activateFileViewerSelecting([file])

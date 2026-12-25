@@ -105,6 +105,8 @@ enum OCRRegion: String, CaseIterable, Identifiable {
     }
 }
 struct EngineConfig {
+    /// Leave out videos that run longer, in seconds.
+    var longest: Double?
     var review: ((String, String) -> Bool)?
     var cliTimeout: Double = 150
     var ocrInterval: Int = 6
@@ -213,7 +215,7 @@ struct Engine {
             .map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
         // ASCII digits only. \d also covers 十 here, which would break titles such as 十年.
         let numbering = #"^[0-9]{1,3}[.、)）]\s*(?![0-9])"#
-        let unclear = lines.count == 1 ? #"[、，,；;。！？]|\p{Han}:|和|以及|还有"# : #"[、，；;。！？]|\p{Han}:"#
+        let unclear = lines.count == 1 ? #"[、，,；;。！？]|\p{Han}:|和|以及|还有|想找|帮我|推荐|类似|适合|来[一几]?[首点]|有没有(?!人)"# : #"[、，；;。！？]|\p{Han}:"#
         var queries = [String]()
         for line in lines {
             if lines.count > 1 {
@@ -233,12 +235,34 @@ struct Engine {
         let ids = lines.compactMap{line in URL(string:line).flatMap{["http","https"].contains($0.scheme) ? videoID($0) : nil}}
         return ids.isEmpty || ids.count != lines.count ? nil : ids
     }
-    /// Links are taken as they are before this, see `links`. `asked` tells the caller that reading the input already took the job's agent request.
-    func interpret(_ note:String) throws -> (items:[Object],asked:Bool) {
-        if let queries = Self.plainQueries(note) {return (queries.map{["query":$0]},false)}
-        var context:Object = ["note":note]
-        if let range = note.range(of:#"https?://[^\s，。！？）<>]+"#,options:.regularExpression),
-           let url = URL(string:String(note[range])) {
+    /// A song to search for.
+    struct Wanted {
+        let query:String
+        /// Set when the agent named the song, to tell whether a video is about it.
+        var title:String?
+        var reason = ""
+        var browse:Bool?
+    }
+    struct Reading {
+        var songs:[Wanted]
+        /// Reading the input already took the job's agent request.
+        var asked = false
+        /// The agent came up with these songs, the user didn't name them.
+        var suggested = false
+    }
+    /// The songs in the input, or songs that fit its description. Links to YouTube are taken as they are before this, see `links`.
+    /// `asking` is what the user chose, nil leaves it to the text. `clues` always need the agent.
+    func interpret(_ note:String, asking:Bool? = nil, clues:Object = [:]) throws -> Reading {
+        let link = note.range(of:#"https?://[^\s，。！？）<>]+"#,options:.regularExpression)
+        if asking != true && clues.isEmpty {
+            let lines = note.components(separatedBy:.newlines).map{Bili.query($0)}.filter{!$0.isEmpty}
+            if let queries = Self.plainQueries(note) ?? (asking == false && link == nil && !lines.isEmpty ? lines : nil) {
+                return Reading(songs:queries.map{Wanted(query:$0)})
+            }
+        }
+        var context = clues
+        context["note"] = note
+        if let range = link, let url = URL(string:String(note[range])) {
             context["note"] = note.replacingCharacters(in:range,with:"[链接]")
             if url.host == "open.spotify.com" {
                 var parts = URLComponents(string:"https://open.spotify.com/oembed")!
@@ -256,27 +280,51 @@ struct Engine {
                 }
             }
         }
-        report("正在用 " + backend + " 解析曲名…")
-        let result = try ask(#"按曲目解析 {"queries":["艺人 歌名 版本"],"browse":false}。只有歌手、风格、场景、模糊推荐、或用户只给了歌名未写歌手时，保留原关键词作为搜索短语并设 browse=true（让用户选择具体歌手/版本），不要返回空数组。歌单逐首输出，忽略时间戳，保留不同版本。仅当输入完全无意义或空白时返回空数组。"#,context)
-        if let list = result["queries"] as? [String], !list.isEmpty {
-            return (list.map{["query":$0,"browse":result["browse"] as? Bool ?? true]},true)
+        report("正在请 " + (Subscription(rawValue:backend)?.name ?? "Agent") + " 找歌…")
+        let result = try ask(Self.findInstruction,context)
+        var seen = Set<String>()
+        let songs = (result["songs"] as? [Object] ?? []).compactMap { row -> Wanted? in
+            func text(_ key:String, _ limit:Int = 90) -> String {
+                String((row[key] as? String ?? "").replacingOccurrences(of:#"https?://\S+|\s+"#,with:" ",options:.regularExpression)
+                    .trimmingCharacters(in:.whitespaces).prefix(limit))
+            }
+            let artist = text("artist"), title = text("title")
+            let query = [artist,title,text("version",40)].filter{!$0.isEmpty}.joined(separator:" ")
+            guard !title.isEmpty, seen.insert(query.lowercased()).inserted else {return nil}
+            return Wanted(query:query,title:title,reason:text("reason",120),browse:artist.isEmpty)
         }
+        let suggested = result["suggested"] as? Bool ?? false
+        if !songs.isEmpty {return Reading(songs:suggested ? Array(songs.prefix(10)) : songs,asked:true,suggested:suggested)}
+        if let question = result["question"] as? String, !question.isEmpty {throw Failure(String(question.prefix(160)))}
         let plain = note.trimmingCharacters(in:.whitespacesAndNewlines)
-        if !plain.contains("http://") && !plain.contains("https://") && plain.count >= 2 && plain.count <= 80 && !plain.contains("\n") {
-            return ([["query":plain,"browse":true]],true)
+        if link == nil && (2...80).contains(plain.count) && !plain.contains("\n") {
+            return Reading(songs:[Wanted(query:plain,browse:true)],asked:true)
         }
         throw Failure("请补充歌名、歌手或歌单评论")
     }
+
+    static let findInstruction = """
+    根据 note 列出要搜索的歌曲。先判断用户属于哪种情况：
+    1. 点名了歌曲（歌单、多首歌名、带标题的链接）。逐首列出，忽略时间戳，保留不同版本，不增不减，suggested=false。
+    2. 在找一首具体的歌但说不出歌名。evidence 是画面文字、评论或歌单，videoPosition 是它在视频里的位置，“当前片段”已由程序定位。给出最可能的一到三首，reason 写明依据，suggested=false。
+    3. 在描述想要的歌（歌手的热门歌曲、场景、风格、心情、用途、类似的歌），或给了 references。推荐五到八首各不相同的歌，reason 用一句话写为什么合适，suggested=true。
+    references 是用户喜欢的歌，只代表偏好。不要推荐它们本身，也不要推荐它们的翻唱、现场或重发。
+    只写确实发行过的歌，不确定是否存在就不写。artist 和 title 用发行时的写法，version 只在用户要求某个版本时填写。不要写链接和歌词。
+    完全看不出要找什么时 songs 为空，在 question 里用一句中文问最有用的一点。
+    仅返回 {"songs":[{"artist":"歌手","title":"歌名","version":"","reason":""}],"suggested":false,"question":""}
+    """
     private func search(_ query:String, limit:Int) throws -> [Song] {
-        let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch10:"+query]))
+        let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch\(config.longest == nil ? 10 : 20):"+query]))
         var songs = [Song]()
         for row in data["entries"] as? [Object] ?? [] where songs.count < limit {
             guard let id = row["id"] as? String, Self.valid(id),let title = row["title"] as? String,
                   row["live_status"] as? String != "is_live", !songs.contains(where:{$0.id == id}) else {continue}
             let channel = row["channel"] as? String ?? row["uploader"] as? String ?? ""
-            songs.append(Song(id:id,title:title,channel:channel,duration:(row["duration"] as? NSNumber)?.doubleValue))
+            let duration = (row["duration"] as? NSNumber)?.doubleValue
+            if let longest = config.longest, let duration, duration > longest {continue}
+            songs.append(Song(id:id,title:title,channel:channel,duration:duration))
         }
-        guard !songs.isEmpty else {throw Failure("未找到音源")}
+        guard !songs.isEmpty else {throw Failure(config.longest == nil ? "未找到音源" : "没有 10 分钟以内的版本")}
         return songs
     }
 
@@ -341,7 +389,7 @@ struct Engine {
         return (matches,seen.isEmpty ? "Agent 未返回可用结果" : nil)
     }
 
-    static let requestSpent = "本次 Agent 调用已用于解析曲名"
+    static let requestSpent = "本次 Agent 调用已用于找歌"
 
     static let matchInstruction = """
     songs 是同一批要下载的歌曲，逐首独立核对，每个 id 返回一条。picks 只能用该首自己的 candidates 中的 id，最合适的放在首位。

@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 
 /// Only request catalog metadata. No artwork, preview or audio URL is used.
 struct CatalogTrack: Decodable, Identifiable, Equatable {
@@ -54,59 +53,5 @@ enum MusicCatalog {
             throw Failure("暂时无法访问 Apple 音乐目录，请稍后重试")
         }
         return try decode(data)
-    }
-}
-
-@MainActor
-final class CatalogSearch: ObservableObject {
-    @Published var query = "" {
-        didSet { if oldValue != query { reset() } }
-    }
-    @Published private(set) var rows: [CatalogTrack] = []
-    @Published private(set) var busy = false
-    @Published private(set) var message = ""
-    @Published private(set) var matching: Favorite?
-    private var task: Task<Void, Never>?
-    private let lookup: (String) async throws -> [CatalogTrack]
-
-    init(lookup: @escaping (String) async throws -> [CatalogTrack] = MusicCatalog.search) {
-        self.lookup = lookup
-    }
-
-    func prepare(_ text: String, matching item: Favorite? = nil) {
-        reset()
-        matching = item
-        query = text
-    }
-
-    func reset() {
-        task?.cancel()
-        task = nil
-        busy = false
-        message = ""
-        rows = []
-    }
-
-    func submit() {
-        reset()
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return }
-        guard term.count <= 200, term.range(of: #"(?i)https?://"#, options: .regularExpression) == nil else {
-            message = "请输入歌名和艺人。视频链接请粘贴到悬浮窗。"
-            return
-        }
-        busy = true
-        task = Task { [weak self, lookup] in
-            do {
-                let found = try await lookup(term)
-                guard let self, !Task.isCancelled else { return }
-                self.rows = found
-                if found.isEmpty { self.message = "没有找到匹配的曲目，试试简化歌名或补充艺人。" }
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.message = "搜索失败，\(error.localizedDescription)"
-            }
-            self?.busy = false
-        }
     }
 }

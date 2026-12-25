@@ -172,13 +172,17 @@ struct PanelTests {
         precondition(collection.items.count == 16 && collection.items[0].artist == "Fixture Artist" && collection.audio(collection.items[0]) == nil)
         let reloaded = TrackCollection(at: place, folder: folder)
         precondition(reloaded.items.count == 16 && reloaded.items.first?.recording?.host == "www.youtube.com")
-        // Another catalog has no use for a song that was being matched in this one.
-        manager.catalog.prepare("Fixture", matching: collection.items[0])
-        manager.finder.prepare("Fixture", item: collection.items[0])
-        collection.section = .match
+        // Songs of this catalog can't be asked about in another one.
+        model.similar(to: collection.items[0])
+        precondition(model.options.references.count == 1 && model.note.isEmpty && model.action.hasPrefix("请 "))
         try collection.create(at: folder.appendingPathComponent("second.tccatalog"))
-        precondition(manager.catalog.matching == nil && manager.catalog.query.isEmpty && manager.finder.matchingID == nil)
-        precondition(collection.section == .songs && collection.items.isEmpty)
+        precondition(model.options.references.isEmpty && collection.items.isEmpty)
+        let folded = settle("conditions folded")
+        manager.optionsExpanded = true
+        let unfolded = settle("conditions unfolded")
+        precondition(unfolded > folded + 90 && unfolded < 420)
+        manager.optionsExpanded = false
+        precondition(settle("conditions folded again") == folded)
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }

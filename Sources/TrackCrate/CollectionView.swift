@@ -46,8 +46,6 @@ private struct TrackGlyph: View {
 
 struct CollectionView: View {
     @ObservedObject var library: TrackCollection
-    @ObservedObject var search: CatalogSearch
-    @ObservedObject var finder: FinderSession
     @ObservedObject var model: Downloader
     @ObservedObject var settings: AppSettings
     let onInbox: () -> Void
@@ -56,7 +54,6 @@ struct CollectionView: View {
     @State private var failure: String?
     @State private var editItem: Favorite?
     @State private var deleting: Favorite?
-    @FocusState private var searchFocused: Bool
     @FocusState private var filterFocused: Bool
 
     private var current: Favorite? { library.items.first { $0.id == library.selection } }
@@ -81,10 +78,6 @@ struct CollectionView: View {
             Button("移除", role: .destructive) {
                 do {
                     try library.remove(item.id)
-                    if search.matching?.id == item.id {
-                        search.prepare("")
-                        if library.section == .match { library.section = .songs }
-                    }
                 } catch { failure = error.localizedDescription }
             }
         } message: { item in
@@ -133,10 +126,6 @@ struct CollectionView: View {
                 }
                 if let item = current {
                     details(item)
-                } else if library.section == .finder {
-                    FinderView(finder: finder, library: library, model: model)
-                } else if library.section == .match {
-                    discover
                 } else {
                     ContentUnavailableView(library.items.isEmpty ? "曲库里还没有歌" : "选一首歌查看详情", systemImage: "music.note.list",
                         description: Text(library.items.isEmpty ? "在悬浮窗搜索歌名，或把音频放进音乐文件夹。" : "可以核对版本、来源和备注。"))
@@ -147,33 +136,8 @@ struct CollectionView: View {
         }
     }
 
-    private func startSearch(matching item: Favorite) {
-        library.section = .match
-        search.prepare([item.title, item.artist].joined(separator: " ").trimmingCharacters(in: .whitespaces), matching: item)
-        library.selection = nil
-        searchFocused = true
-    }
-
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                library.selection = nil
-                library.section = .finder
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "sparkle.magnifyingglass")
-                    Text("智能找歌").fontWeight(.medium)
-                    Spacer()
-                    if finder.busy { ProgressView().controlSize(.small) }
-                    else { Text("⌘J").font(.caption).foregroundStyle(.secondary) }
-                }
-                .padding(.horizontal, 11).frame(height: 34)
-                .background(current == nil && library.section == .finder ? trackAccent.opacity(0.14) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).pointerStyle(.link)
-            .keyboardShortcut("j", modifiers: .command)
-            .padding(.horizontal, 12).padding(.top, 12)
             Text(library.summary(library.file))
                 .monospacedDigit()
                 .font(.system(size: 12, weight: .semibold))
@@ -206,10 +170,7 @@ struct CollectionView: View {
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).padding()
             } else {
                 List(selection: Binding(get: { library.selection }, set: { id in
-                    if let id {
-                        library.selection = id
-                        if search.matching != nil { search.prepare("") }
-                    }
+                    if let id { library.selection = id }
                 })) {
                     ForEach(items) { item in
                         HStack(spacing: 10) {
@@ -250,97 +211,6 @@ struct CollectionView: View {
         }
     }
 
-    private var discover: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let item = search.matching {
-                HStack {
-                    Button { library.select(item.id); search.prepare("") } label: {
-                        Label("返回", systemImage: "chevron.left")
-                    }.buttonStyle(.plain)
-                    Text("为「\(item.title)」匹配版本").lineLimit(1)
-                }.foregroundStyle(.secondary).font(.callout).padding(.bottom, 12)
-            }
-            HStack(spacing: 10) {
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("输入歌名、艺人或专辑", text: $search.query)
-                        .font(.system(size: 15)).textFieldStyle(.plain).focused($searchFocused)
-                        .onSubmit { search.submit() }
-                    if !search.query.isEmpty {
-                        ClearButton(help: "清空搜索") {
-                            search.query = ""; searchFocused = true
-                        }
-                    }
-                }
-                .padding(.leading, 12).padding(.trailing, 4).frame(height: 36)
-                .background(Color.primary.opacity(0.055), in: .rect(cornerRadius: 11))
-                Button("搜索") { search.submit() }.buttonStyle(PanelButtonStyle(prominent: true))
-                    .disabled(search.busy || search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            HStack {
-                Text("Apple 音乐目录")
-                Spacer()
-                if !search.rows.isEmpty { Text("\(search.rows.count) 个版本") }
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.top, 12).padding(.bottom, 10)
-            Divider()
-            if search.busy {
-                ProgressView("正在搜索…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if search.rows.isEmpty {
-                let empty = search.message.isEmpty
-                ContentUnavailableView {
-                    Label(empty ? "找一个喜欢的版本" : "搜索未完成", systemImage: empty ? "music.magnifyingglass" : "magnifyingglass")
-                } description: {
-                    Text(empty ? "输入歌名或艺人，按回车查看曲目。" : search.message)
-                }
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(search.rows) { song in
-                            resultRow(song)
-                            Divider().opacity(0.6)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 22).padding(.top, 20)
-        .onAppear { searchFocused = true }
-    }
-
-    @ViewBuilder
-    private func resultRow(_ song: CatalogTrack) -> some View {
-        if let url = song.link {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(song.trackName).font(.system(size: 14, weight: .medium)).lineLimit(2)
-                    Text([song.artistName, song.collectionName ?? "", String((song.releaseDate ?? "").prefix(4))]
-                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .lineLimit(1).font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 2)
-                if let ms = song.trackTimeMillis {
-                    Text(Discovery.clock(ms / 1000)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
-                AddressActions(address: url)
-                Button {
-                    do {
-                        library.select(try library.add([song.favorite], replacing: search.matching?.id))
-                        library.section = .songs
-                        search.prepare("")
-                    } catch { failure = error.localizedDescription }
-                } label: {
-                    Text("关联").font(.callout).foregroundStyle(trackAccent)
-                }
-                .buttonStyle(.plain).pointerStyle(.link)
-                .help("把这个版本关联到「\(search.matching?.title ?? "")」")
-                .accessibilityLabel("关联 " + song.trackName)
-            }
-            .padding(.vertical, 12)
-        }
-    }
-
     private func details(_ item: Favorite) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -363,11 +233,6 @@ struct CollectionView: View {
                 Divider()
                 if let url = item.recording {
                     linkRow(title: Discovery.from(url.absoluteString)?.platform ?? "曲目链接", address: url)
-                } else {
-                    Button { startSearch(matching: item) } label: {
-                        Label("搜索并关联歌曲版本", systemImage: "music.note.list")
-                    }
-                    .controlSize(.large)
                 }
                 HStack {
                     if library.audio(item) == nil {
@@ -375,23 +240,12 @@ struct CollectionView: View {
                             onInbox()
                             model.fetch(item)
                         }.disabled(model.working || model.testing || !model.tools.missing.isEmpty)
+                    } else {
+                        Button("更换版本", systemImage: "arrow.triangle.2.circlepath") {
+                            onInbox()
+                            model.change(item)
+                        }.disabled(model.working || model.testing || !model.tools.missing.isEmpty)
                     }
-                    Button {
-                        finder.prepare("", item: item)
-                        library.selection = nil
-                        library.section = .finder
-                    } label: { Label("智能找歌", systemImage: "sparkle.magnifyingglass") }
-                    .disabled(finder.busy)
-                    if let seed = SavedReference(item) {
-                        Button("找相似") {
-                            finder.prepare("")
-                            finder.input.intent = .similar
-                            finder.input.references = [seed]
-                            library.selection = nil
-                            library.section = .finder
-                        }.disabled(finder.busy)
-                    }
-                    if item.recording != nil { Button("更换版本") { startSearch(matching: item) } }
                     if item.recording != nil && !item.sources.isEmpty {
                         Button("解除关联") {
                             var updated = item
@@ -475,7 +329,7 @@ private struct EditFavorite: View {
                         if link.isEmpty { draft.recording = nil }
                         else if let url = Discovery.from(link)?.destination {
                             if library.items.contains(where: { $0.id != draft.id && $0.hasRecording(url) }) {
-                                error = "这个版本已在曲库里。请使用“搜索并关联”合并来源。"; return
+                                error = "这个版本已在曲库里。两条不能用同一个链接。"; return
                             }
                             draft.recording = url
                         } else { error = "版本链接需要有效的网页地址"; return }

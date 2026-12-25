@@ -141,12 +141,11 @@ final class WindowManager: ObservableObject {
 
     @Published var notchExpanded = false
     @Published var localTracksExpanded = false
+    @Published var optionsExpanded = false
     @Published var notchGeometry = NotchGeometry.current()
     private var mainPanel: LiquidPanel?
     private var settingsPanel: LiquidPanel?
     private var collectionWindow: NSWindow?
-    let catalog = CatalogSearch()
-    let finder = FinderSession()
     private var restoreInbox = false
     private var cancellables = Set<AnyCancellable>()
     private var retractTask: Task<Void, Never>?
@@ -174,15 +173,11 @@ final class WindowManager: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // What was being matched or found belongs to the other catalog, also while the window is closed.
+        // These songs belong to the other catalog.
         downloader.collection.$file
             .removeDuplicates()
             .dropFirst()
-            .sink { [catalog, finder, weak library = downloader.collection] _ in
-                catalog.prepare("")
-                finder.prepare("")
-                if library?.section == .match { library?.section = .songs }
-            }
+            .sink { [weak downloader] _ in downloader?.options.references = [] }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
@@ -303,7 +298,7 @@ final class WindowManager: ObservableObject {
 
     func openCollection() {
         let library = downloader.collection
-        if library.selection == nil && library.section == .songs { library.selection = library.items.first?.id }
+        if library.selection == nil { library.selection = library.items.first?.id }
         Task { await library.sync() }
         if collectionWindow == nil {
             // Looks like the other panels, but stays among the ordinary windows.
@@ -314,7 +309,7 @@ final class WindowManager: ObservableObject {
             library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
             window.minSize = NSSize(width: 680, height: 400)
             let host = PanelHost(rootView: CollectionView(
-                library: library, search: catalog, finder: finder, model: downloader, settings: settings,
+                library: library, model: downloader, settings: settings,
                 onInbox: { [weak self] in self?.showMainWindow() },
                 onSettings: { [weak self] in self?.openSettings() },
                 onClose: { [weak self] in self?.collectionWindow?.close() }
@@ -329,7 +324,6 @@ final class WindowManager: ObservableObject {
             NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
                 .sink { [weak self] _ in
                     guard let self else { return }
-                    self.finder.cancel()
                     if self.restoreInbox { self.showMainWindow() }
                     self.restoreInbox = false
                 }

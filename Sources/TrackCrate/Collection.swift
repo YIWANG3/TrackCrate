@@ -199,8 +199,6 @@ struct Favorite: Identifiable, Equatable, Sendable {
     }
 }
 
-enum CollectionSection { case songs, match, finder }
-
 /// The open catalog: its songs, downloaded or only saved, and the audio files found for them.
 @MainActor
 final class TrackCollection: ObservableObject {
@@ -216,7 +214,6 @@ final class TrackCollection: ObservableObject {
     /// The music folder couldn't be scanned. Songs can still be saved.
     @Published private(set) var scanProblem: String?
     @Published private(set) var syncing = false
-    @Published var section: CollectionSection = .songs
     @Published var selection: UUID?
     @Published var filter = ""
     /// How many songs each known catalog had when it was last open, by path.
@@ -326,7 +323,6 @@ final class TrackCollection: ObservableObject {
         scanProblem = nil
         selection = nil
         filter = ""
-        section = .songs
         remember()
         show(contents)
     }
@@ -423,6 +419,22 @@ final class TrackCollection: ObservableObject {
             }()
             return terms.allSatisfy { text.contains($0) }
         }
+    }
+
+    /// The best guesses for words that aren't all in one song, such as "上次拍雪山用的曲子".
+    func closest(to input: String) -> [Favorite] {
+        let words = input.components(separatedBy: .alphanumerics.inverted).filter { $0.count > 1 }.prefix(15)
+        let rated = items.compactMap { item -> (item: Favorite, score: Int)? in
+            let score = words.reduce(0) { total, word in
+                if item.matches(word) { return total + 5 }
+                // Chinese has no spaces. Look for parts such as 雪山.
+                guard word.count > 2, word.contains(where: { !$0.isASCII }) else { return total }
+                let part = Array(word.prefix(36))
+                return total + zip(part, part.dropFirst()).filter { item.matches(String([$0.0, $0.1])) }.count
+            }
+            return score > 0 ? (item, score) : nil
+        }
+        return rated.sorted { $0.score > $1.score }.prefix(6).map(\.item)
     }
 
     // MARK: Songs

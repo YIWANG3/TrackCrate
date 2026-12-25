@@ -38,7 +38,11 @@ for (text,expected) in readable { precondition(Engine.plainQueries(text) == expe
 precondition(Engine.links(" https://youtu.be/ABC12345678?t=3 \n\nhttps://www.youtube.com/watch?v=ABC12345679")! == ["ABC12345678","ABC12345679"])
 for text in ["", "晴天", "听 https://youtu.be/ABC12345678", "https://youtu.be/ABC12345678\n晴天", "https://example.com/ABC12345678"] { precondition(Engine.links(text) == nil,text) }
 let typed = try engine.interpret("Beyond 海阔天空")
-precondition(!typed.asked && typed.items.count == 1 && typed.items[0]["browse"] == nil)
+precondition(!typed.asked && typed.songs.map(\.query) == ["Beyond 海阔天空"] && typed.songs[0].browse == nil)
+for text in ["想找一首适合航拍的歌","有没有类似 golden hour 的","帮我找周杰伦的歌","适合雪山的配乐"] { precondition(Engine.plainQueries(text) == nil,text) }
+for text in ["有没有人告诉你 陈楚生","JVKE的热门BGM"] { precondition(Engine.plainQueries(text) == [text],text) }
+let direct = try engine.interpret("晴天 周杰伦\n十年，陈奕迅",asking:false)
+precondition(!direct.asked && direct.songs.count == 2,"Every line is searched when the user wants no agent")
 print("PASS: typed names and plain lists are read without an agent")
 
 // Fake command line tools. The scripts log every agent request, so the count is the real one.

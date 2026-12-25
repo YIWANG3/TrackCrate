@@ -6,21 +6,8 @@ struct FinderTests {
         do { try block(); preconditionFailure("Expected a blocked operation") } catch {}
     }
 
-    @MainActor static func settle(_ session: FinderSession) async throws {
-        for _ in 0..<250 {
-            if !session.busy { return }
-            try await Task.sleep(for: .milliseconds(8))
-        }
-        preconditionFailure("Session never completed")
-    }
-
-    @MainActor static func main() async throws {
-        try await checkDiscovery()
-        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: temp) }
-        let library = TrackCollection(at: temp.appendingPathComponent("library.tccatalog"), folder: temp.appendingPathComponent("music"))
-        let engine = Engine(tools: Tools(), backend: "codex", root: temp, report: { _ in })
+    static func main() throws {
+        try checkDiscovery()
         let codex = Subscription.codex, claude = Subscription.claude
         let status = try codex.verify("Logged in using ChatGPT\n")
         precondition(status == "ChatGPT 登录")
@@ -68,97 +55,7 @@ struct FinderTests {
         outOfBounds.evidence = "04:06 Night"
         precondition(outOfBounds.activeCue == nil)
         outOfBounds.position = "01:99"
-        precondition(outOfBounds.validation != nil)
+        precondition(outOfBounds.problem != nil)
         print("PASS: 20 timeline cases, traditional/full-width punctuation, multi-part source and adjacent evidence")
-
-        let candidates = try MusicCatalog.decode(Data(#"""
-        {"results":[
-          {"trackId":1,"trackName":"Meadow","artistName":"Fiction","trackViewUrl":"https://music.apple.com/us/song/first/11","trackTimeMillis":200000},
-          {"trackId":2,"trackName":"Meadow (Live)","artistName":"Fiction","trackViewUrl":"https://music.apple.com/us/song/second/22"}
-        ]}
-        """#.utf8))
-        var requested: [String] = []
-        var count = 0
-        let session = FinderSession(lookup: { query in requested.append(query); return candidates }, ask: { client, prompt in
-            count += 1
-            precondition(client.backend == "codex" && prompt["videoPosition"] as? String == "03:42")
-            precondition(!(String(describing: prompt).contains("bilibili.com")))
-            if count == 1 { return ["next":"Meadow Live", "picks":[["id":"FAKE","reason":"https://invalid.example"]]] }
-            return ["picks":[["id":"C2", "reason":"明确标有 Live"], ["id":"C1","reason":"其他版本"]]]
-        })
-        session.input = input
-        session.collect(from: [])
-        try await settle(session)
-        precondition(requested == ["Meadow"] && count == 0 && session.options.count == 2)
-        session.suppressed.insert("C1")
-        session.analyze(with: engine)
-        try await settle(session)
-        precondition(count == 1 && session.decision.picks.isEmpty && !session.allowAnalysis)
-        session.analyze(with: engine)
-        precondition(count == 1)
-        session.collect(from: [], extra: "Meadow Live")
-        try await settle(session)
-        precondition(requested == ["Meadow","Meadow Live"] && session.options.count == 2)
-        session.analyze(with: engine)
-        try await settle(session)
-        precondition(count == 2 && session.decision.picks == ["C2"] && !session.allowAnalysis)
-        try session.save(session.orderedOptions[0], to: library)
-        precondition(library.items[0].recording == candidates[1].link && library.items[0].sources[0].destination?.absoluteString == video)
-        session.collect(from: library.items)
-        precondition(!session.busy && session.options.first?.local == true && requested.count == 2)
-        session.prepare(video)
-        session.collect(from: library.items)
-        precondition(session.options.first?.track.id == library.items.first?.id && session.submitted && !session.allowAnalysis)
-        session.prepare(video.replacingOccurrences(of: "222", with: "333"))
-        session.collect(from: library.items)
-        precondition(session.options.isEmpty && !session.busy && !session.allowAnalysis && requested.count == 2)
-        var unresolved = Favorite.bookmark(session.input.origin!)
-        unresolved.note = "保留原备注"
-        try library.add([unresolved])
-        session.input.keywords = "Meadow"
-        session.collect(from: library.items)
-        try await settle(session)
-        let knownTrack = session.options.first { $0.track.recording == candidates[1].link }!
-        precondition(knownTrack.local && session.canLink(knownTrack))
-        precondition(!session.reviewable.contains(where: { $0.track.id == unresolved.id }))
-        try session.save(knownTrack, to: library)
-        precondition(library.items.count == 1 && library.items[0].sources.count == 2 && library.items[0].note == "保留原备注")
-        print("PASS: URL-only recall skips catalog and model, linking a saved cue preserves notes and merges sources")
-        var item = library.items[0]
-        item.note = "航拍雪山 my secret"
-        try library.edit(item)
-        session.prepare("找上次拍雪山的曲子")
-        session.input.intent = .memory
-        session.collect(from: library.items)
-        try await settle(session)
-        precondition(session.options.first?.local == true && requested.count == 2)
-        precondition(!String(describing: session.payload()).contains("my secret"))
-        session.sendingNotes = true
-        precondition(String(describing: session.payload()).contains("my secret"))
-        session.prepare("")
-        session.input.intent = .playlist
-        session.input.evidence = "00:00 Alpha\n02:00 Beta\n04:00 Alpha"
-        session.collect(from: [])
-        try await settle(session)
-        precondition(session.options.count == 4 && requested.suffix(2) == ["Alpha","Beta"])
-        print("PASS: catalog-only search, manual follow-up, strict ID validation, two-round cap, memory privacy and playlist grouping")
-
-        let slow = FinderSession(lookup: { _ in try? await Task.sleep(for: .milliseconds(80)); return candidates })
-        slow.prepare("source")
-        slow.collect(from: [])
-        await Task.yield()
-        slow.input.question = "changed"
-        try await Task.sleep(for: .milliseconds(120))
-        precondition(!slow.submitted && !slow.busy && slow.options.isEmpty)
-        let denied = FinderSession(lookup: { _ in candidates }, ask: { _,_ in throw Subscription.requestError("quota") })
-        denied.prepare("source")
-        denied.collect(from: [])
-        try await settle(denied)
-        denied.analyze(with: engine)
-        try await settle(denied)
-        precondition(denied.notice.contains("额度") && denied.calls == 1 && denied.options.count == 2)
-        try denied.save(denied.options[0], to: library)
-        precondition(library.items.count == 2)
-        print("PASS: stale responses ignored, quota failure keeps manual actions")
     }
 }

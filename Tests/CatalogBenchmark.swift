@@ -67,3 +67,13 @@ struct CatalogBenchmark {
         precondition(available > 0)
     }
 }
+
+private extension RecordingRanker {
+    func ranked(_ rows: [CatalogTrack]) -> [(track: CatalogTrack, fit: RecordingFit)] {
+        rows.map { row in
+            (track: row, fit: evaluate(row.favorite, year: String((row.releaseDate ?? "").prefix(4))))
+        }.sorted { $0.fit.score > $1.fit.score }
+    }
+
+    func sorted(_ rows: [CatalogTrack]) -> [CatalogTrack] { ranked(rows).map(\.track) }
+}
