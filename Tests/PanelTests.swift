@@ -175,14 +175,66 @@ struct PanelTests {
         // Songs of this catalog can't be asked about in another one.
         model.similar(to: collection.items[0])
         precondition(model.options.references.count == 1 && model.note.isEmpty && model.action.hasPrefix("请 "))
+        let foreign = collection.items[0]
+        model.note = "Two songs"
+        model.results = ["ABC12345679", "ABC12345670"].map { SongResult(query: $0, songs: [Song(id: $0, title: $0, channel: "C")], pick: $0) }
+        model.selected = [0, 1]
+        model.note = "Two songs"
         try collection.create(at: folder.appendingPathComponent("second.tccatalog"))
         precondition(model.options.references.isEmpty && collection.items.isEmpty)
+        precondition(model.isReady && model.action == "下载 2 首", "A list that has nothing to do with the old catalog stays")
+        model.results[0].item = foreign.id
+        try collection.create(at: folder.appendingPathComponent("third.tccatalog"))
+        precondition(model.results.isEmpty && model.target == nil, "Versions for a song of the old catalog go")
+        model.note = ""
         let folded = settle("conditions folded")
         manager.optionsExpanded = true
         let unfolded = settle("conditions unfolded")
         precondition(unfolded > folded + 90 && unfolded < 420)
+        // Three long names fit into the narrowest panel.
+        panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY, width: 480, height: panel.frame.height), display: true)
+        model.options.references = (1...3).compactMap { SavedReference(Favorite(title: "A very long name of a song, part \($0)", artist: "An orchestra with a long name")) }
+        _ = settle("three references")
+        precondition(panel.minSize.width == 480 && panel.frame.width == 480)
+        model.options.references = []
         manager.optionsExpanded = false
         precondition(settle("conditions folded again") == folded)
+
+        // The notch panel stays while there is something in it, and goes when there isn't.
+        settings.windowMode = .notch
+        _ = settle("notch")
+        func leave() -> Bool {
+            manager.expandNotch()
+            manager.handleNotchHover(false)
+            _ = settle("pointer gone", duration: 0.5)
+            return manager.notchExpanded
+        }
+        precondition(!leave())
+        manager.expandNotch()
+        manager.optionsExpanded = true
+        precondition(leave(), "Conditions are being filled in")
+        manager.collapseNotch()
+        precondition(!manager.optionsExpanded && !leave())
+        model.options.evidence = "Music by Iris"
+        precondition(leave())
+        model.options.evidence = ""
+        model.entries = [Entry(text: "offline", file: nil, failed: true)]
+        precondition(leave(), "An error has to be seen")
+        model.entries = []
+        precondition(!leave())
+        let level = panel.level
+        var during = NSWindow.Level.normal
+        precondition(inFront { during = panel.level; return .OK } == .OK)
+        precondition(level > .modalPanel && during < .modalPanel && panel.level == level, "A dialog isn't covered by the notch panel")
+        settings.windowMode = .floating
+        _ = settle("floating again")
+
+        let screen = NSRect(x: 0, y: 60, width: 1440, height: 800), second = NSRect(x: 1440, y: 0, width: 1920, height: 1050)
+        let fine = NSRect(x: 100, y: 200, width: 830, height: 560)
+        precondition(LiquidPanel.reachable(fine, in: [screen, second]) == fine)
+        precondition(LiquidPanel.reachable(fine.offsetBy(dx: 0, dy: 300), in: [screen]).maxY == screen.maxY, "Not behind the menu bar")
+        let lost = LiquidPanel.reachable(fine.offsetBy(dx: 2000, dy: -900), in: [screen])
+        precondition(lost.minX == screen.maxX - 120 && lost.maxY == screen.minY + 54, "Back from a screen that is gone")
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }

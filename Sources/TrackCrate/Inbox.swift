@@ -285,6 +285,22 @@ extension View {
     }
 }
 
+/// A text field whose prompt can't be taken for text. On the panel's glass the system draws prompts as bright as text.
+struct PromptField: View {
+    let prompt: String
+    @Binding var text: String
+    var axis = Axis.horizontal
+
+    var body: some View {
+        TextField("", text: $text, axis: axis)
+            .textFieldStyle(.plain)
+            .background(alignment: .topLeading) {
+                if text.isEmpty { Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+            .accessibilityLabel(prompt)
+    }
+}
+
 /// Closes a panel, a list or a notice. It is at the right end of what it closes.
 struct CloseButton: View {
     let help: String
@@ -353,9 +369,10 @@ struct Inbox: View {
     /// Songs to tick are on screen, instead of the text they came from.
     private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
     private var canSubmit: Bool {
-        guard !lib.testing, !lib.working, lib.isReady else { return false }
+        guard !lib.testing, !lib.working, !lib.reading, lib.isReady else { return false }
         if listing { return lib.tools.missing.isEmpty && !lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize }
-        return lib.tools.missing.isEmpty || lib.isPlaylist && !lib.hasClues
+        // A playlist can be read and noted without them.
+        return lib.tools.missing.isEmpty || lib.isPlaylist && !lib.hasClues && lib.options.references.isEmpty
     }
 
     var body: some View {
@@ -367,6 +384,12 @@ struct Inbox: View {
                 .padding(.trailing, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 3)
+            if let target = lib.target {
+                TargetChip(target: target) { lib.dropTarget() }
+                    .disabled(lib.working)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 5)
+            }
             if wm.optionsExpanded && !listing {
                 OptionsView(lib: lib, library: lib.collection)
                     .padding(.horizontal, 22)
@@ -538,7 +561,7 @@ struct Inbox: View {
             if !lib.note.isEmpty {
                 ClearButton(help: "清空") {
                     lib.note = ""
-                    lib.options.forgetSong()
+                    lib.forget()
                     focused = true
                 }
             }
@@ -573,9 +596,11 @@ struct Inbox: View {
             if listing && !lib.working {
                 let cap = settings.maxBatchSize
                 let choices = lib.isBatch ? lib.results.indices.filter { lib.results[$0].pick != nil } : Array(lib.playlist.indices)
-                Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
-                GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
-                    lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
+                if !lib.choosesOne {
+                    Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
+                    GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
+                        lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
+                    }
                 }
             }
             if !lib.working && lib.results.count == 1 && !lib.results[0].recommended && !lib.backend.isEmpty {
@@ -753,6 +778,27 @@ struct Inbox: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
             }
+        }
+    }
+}
+
+/// Which song of the catalog the search is for.
+private struct TargetChip: View {
+    let target: Downloader.Target
+    let drop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: drop) {
+                HStack(spacing: 5) {
+                    Text(target.replacing ? "给「\(target.title)」换版本" : "给「\(target.title)」找音源").lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                }
+            }
+            .buttonStyle(ChipStyle(selected: true))
+            .help("选中的版本会存进这首歌。点一下取消，之后搜到的会存成新歌")
+            .accessibilityLabel("不再给「\(target.title)」找")
+            Spacer(minLength: 0)
         }
     }
 }

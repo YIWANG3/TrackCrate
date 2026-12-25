@@ -20,7 +20,7 @@ enum CatalogPanels {
         panel.allowedContentTypes = [.trackCatalog]
         panel.directoryURL = library.file.url.deletingLastPathComponent()
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
         attempt("无法新建曲库") {
             try library.create(at: url)
             Task { await library.sync() }
@@ -33,7 +33,7 @@ enum CatalogPanels {
         panel.allowedContentTypes = [.trackCatalog]
         panel.directoryURL = library.file.url.deletingLastPathComponent()
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
         open(url, in: library)
     }
 
@@ -49,7 +49,7 @@ enum CatalogPanels {
             alert.addButton(withTitle: "好")
             if listed { alert.addButton(withTitle: "从列表移除") }
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertSecondButtonReturn { library.forget(catalog) }
+            if inFront(alert.runModal) == .alertSecondButtonReturn { library.forget(catalog) }
         }
     }
 
@@ -60,7 +60,7 @@ enum CatalogPanels {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = library.folder
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
         attempt("无法更改音乐文件夹") {
             try library.setFolder(url)
             Task { await library.sync() }
@@ -72,7 +72,7 @@ enum CatalogPanels {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = error.localizedDescription
-            alert.runModal()
+            _ = inFront(alert.runModal)
         }
     }
 }

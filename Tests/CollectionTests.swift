@@ -71,6 +71,7 @@ struct CollectionTests {
         try shelf.add([climb, Favorite(title: "Unrelated")])
         precondition(shelf.search("上次拍雪山用的那首").isEmpty && shelf.closest(to: "上次拍雪山用的那首").map(\.title) == ["Later"])
         precondition(shelf.closest(to: "完全没有").isEmpty)
+        precondition(shelf.closest(to: "上次去雪山航拍時聽的").map(\.title) == ["Later"], "Traditional and simplified characters are the same")
         print("PASS: benchmark catalog parsing, URL safety, and songs found by part of a note")
     }
 }

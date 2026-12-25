@@ -318,6 +318,15 @@ func checkFlow(settings: AppSettings) throws {
     model.keep(model.results[0].songs[4])
     replaced = library.items.first { $0.id == apple }!
     precondition(replaced.recording?.absoluteString.hasSuffix("vid0007___4") == true && library.items.count == total)
+    // The version of another song is refused before anything is downloaded or changed.
+    let other = library.items.first { $0.id != apple && Engine.videoID($0.recording ?? URL(string: "https://example.com")!) != nil && library.audio($0) != nil }!
+    model.change(replaced)
+    finish("a version that is taken")
+    model.results[0].songs.append(Song(id: Engine.videoID(other.recording!)!, title: "Taken", channel: "C"))
+    model.download(model.results[0].songs.last!)
+    finish("taken version")
+    precondition(library.items.first { $0.id == apple } == replaced && library.items.first { $0.id == other.id } == other)
+    precondition(model.failures.values.contains { $0.contains(other.title) })
     // A song that is only known as a moment in a video can be found by it.
     let moment = try library.add([.bookmark(Discovery(link: URL(string: "https://www.bilibili.com/video/BV12g4y137UA/"), seconds: 370, caption: ""))])
     model.fetch(library.items.first { $0.id == moment }!)
@@ -328,4 +337,113 @@ func checkFlow(settings: AppSettings) throws {
     let named = library.items.first { $0.id == moment }!
     precondition(library.audio(named) != nil && !named.isUntitled && named.sources.count == 1 && model.options == SearchOptions())
     print("PASS: length and version filters, replacing a version and naming a noted moment")
+
+    // The song a version is wanted for isn't forgotten when the search is changed or fails.
+    settings.autoClearInput = true
+    let wanted = library.items.first { $0.id == apple }!, songCount = library.items.count
+    model.change(wanted)
+    finish("change again")
+    precondition(model.target == Downloader.Target(item: apple, title: "Song7", replacing: true))
+    model.options.version = .live
+    model.note = "Iris Song7 Tokyo"
+    model.submit()
+    finish("changed words")
+    precondition(model.results[0].item == apple && model.results[0].replacing)
+    model.keep(model.results[0].songs[5])
+    let relinked = library.items.first { $0.id == apple }!
+    precondition(library.items.count == songCount && relinked.recording?.absoluteString.hasSuffix("vid0007___5") == true && relinked.title == "Song7")
+    // The file is of the version before, so this one can be downloaded, and it goes first.
+    let heard = library.audio(relinked)!
+    precondition(library.needsDownload(relinked))
+    model.fetch(relinked)
+    finish("the new version")
+    let current7 = library.items.first { $0.id == apple }!
+    precondition(!library.needsDownload(current7) && library.audio(current7) != heard && current7.files?.contains(heard) == true && library.items.count == songCount)
+    model.dropTarget()
+    model.submit()
+    finish("an ordinary search")
+    precondition(model.results[0].item == nil && !model.results[0].replacing)
+    model.change(current7)
+    finish("change, then start over")
+    model.note = ""
+    precondition(model.target == nil && model.results.isEmpty)
+    // Asked for a preferred version, the agent is told which.
+    submit("Song46")
+    try Data(#"{"songs":[{"id":"S1","picks":["vid0046___2"],"certain":true}]}"#.utf8).write(to: answer)
+    model.recommend()
+    finish("live version")
+    let question = try String(contentsOf: prompt, encoding: .utf8)
+    precondition(question.contains("Song46 live") && model.results[0].songs[0].id == "vid0046___2")
+    model.options = SearchOptions()
+
+    // Several guesses for one moment. Only one of them can be the song.
+    let puzzle = try library.add([.bookmark(Discovery(link: URL(string: "https://youtu.be/ABC12345678"), seconds: 95, caption: ""))])
+    model.fetch(library.items.first { $0.id == puzzle }!)
+    finish("unreadable video")
+    precondition(model.target?.item == puzzle && model.results.isEmpty)
+    model.options.evidence = "弦乐开头，女声"
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song47","reason":"弦乐"},{"artist":"Leo","title":"Song48"}],"suggested":false}"#.utf8).write(to: answer)
+    model.submit()
+    finish("guesses")
+    precondition(model.choosesOne && model.selected.isEmpty && model.status.contains("试听后勾选"))
+    model.toggle(0)
+    model.toggle(1)
+    precondition(model.selected == [1] && model.action == "下载 1 首")
+    let sofar = library.items.count
+    model.keepInput()
+    let solved = library.items.first { $0.id == puzzle }!
+    precondition(library.items.count == sofar && solved.title == "Leo Song48" && Engine.videoID(solved.recording!) == "vid0048___0" && solved.sources.count == 1)
+    // A song that was removed in the meantime comes back as a new one instead of getting lost.
+    try library.remove(puzzle)
+    model.toggle(0)
+    model.keepInput()
+    precondition(library.items.count == sofar && library.items[0].id != puzzle && library.items[0].title == "Iris Song47")
+    model.note = ""
+
+    // Guesses for a moment that isn't in the catalog aren't ticked either.
+    model.forget()
+    model.options.evidence = "弦乐开头，女声"
+    model.submit()
+    finish("free guesses")
+    precondition(model.results.count == 2 && model.selected.isEmpty && !model.choosesOne)
+    model.clear()
+
+    // The time belongs to the video. Without one it isn't used, with one it is saved along.
+    model.options.position = "3点"
+    model.options.evidence = "00:10 Song49"
+    model.submit()
+    finish("time without a video")
+    precondition(model.results.map(\.query) == ["Song49"], model.entries.first?.text ?? "")
+    model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=3"
+    model.keepInput()
+    precondition(model.collectionError.contains("时间点格式") && library.items.count == sofar)
+    model.collectionError = ""
+    model.options.evidence = ""
+    model.options.position = "01:23"
+    model.keepInput()
+    precondition(library.items.count == sofar + 1 && library.items[0].sources[0].seconds == 83)
+    model.note = ""
+
+    // Text from a screenshot arrives late. It is for the song that was looked for when it was opened.
+    model.forget()
+    model.readClues { try await Task.sleep(for: .milliseconds(80)); return "late" }
+    precondition(model.reading)
+    model.forget()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+    precondition(model.options.evidence.isEmpty && !model.reading)
+    model.readClues { "字幕" }
+    while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(model.options.evidence == "字幕")
+    model.forget()
+
+    // Without an agent the button doesn't promise one.
+    model.note = "晴天"
+    model.options.agent = true
+    precondition(model.asksAgent)
+    model.backend = ""
+    precondition(!model.asksAgent && model.action == "搜索")
+    model.backend = "codex"
+    model.options = SearchOptions()
+    model.note = ""
+    print("PASS: a wanted version survives a changed search, one guess per song, late text and hidden conditions stay out")
 }

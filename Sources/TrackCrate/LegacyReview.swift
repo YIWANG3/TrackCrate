@@ -33,7 +33,7 @@ final class LegacyReview {
             alert.accessoryView = scroll
             alert.addButton(withTitle: "本次允许")
             alert.addButton(withTitle: "不发送")
-            return alert.runModal() == .alertFirstButtonReturn
+            return inFront(alert.runModal) == .alertFirstButtonReturn
         }
     }
 }

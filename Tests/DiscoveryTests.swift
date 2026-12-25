@@ -49,6 +49,8 @@ extension FinderTests {
         precondition(untimed.problem?.contains("时间点") == true && untimed.named == nil)
         untimed.evidence = "00:10 A song"
         precondition(untimed.problem == nil && untimed.named == "A song")
+        untimed.evidence = "03:18 https://example.com/bgm"
+        precondition(untimed.named == nil, "A link names no song")
         var single = SongClues(bilibiliURL)
         single.video = second
         precondition(single.named == "Meadow — Iris")

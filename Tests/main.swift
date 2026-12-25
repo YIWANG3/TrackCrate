@@ -41,6 +41,7 @@ let typed = try engine.interpret("Beyond 海阔天空")
 precondition(!typed.asked && typed.songs.map(\.query) == ["Beyond 海阔天空"] && typed.songs[0].browse == nil)
 for text in ["想找一首适合航拍的歌","有没有类似 golden hour 的","帮我找周杰伦的歌","适合雪山的配乐"] { precondition(Engine.plainQueries(text) == nil,text) }
 for text in ["有没有人告诉你 陈楚生","JVKE的热门BGM"] { precondition(Engine.plainQueries(text) == [text],text) }
+do { _ = try engine.interpret("【】 03:42",asking:false); preconditionFailure("Nothing is left to search for, and no agent may be asked") } catch let error as Failure { precondition(error.message.contains("歌名")) }
 let direct = try engine.interpret("晴天 周杰伦\n十年，陈奕迅",asking:false)
 precondition(!direct.asked && direct.songs.count == 2,"Every line is searched when the user wants no agent")
 print("PASS: typed names and plain lists are read without an agent")

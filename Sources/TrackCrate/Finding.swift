@@ -159,7 +159,8 @@ struct SongClues: Equatable {
     var named: String? {
         if conflictingCue != nil { return nil }
         if let cue = activeCue ?? (seconds == nil && cues.count == 1 ? cues[0] : nil) {
-            return Self.sanitized(Bili.query(cue.caption), limit: 140)
+            let name = Self.sanitized(Bili.query(cue.caption), limit: 140)
+            return name.isEmpty ? nil : name
         }
         if let video, cues.isEmpty, !video.song.isEmpty { return video.song }
         return nil

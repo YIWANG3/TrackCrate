@@ -404,6 +404,13 @@ final class TrackCollection: ObservableObject {
     /// The audio to play for a song, nil when it isn't downloaded or its file was gone at the last scan.
     func audio(_ item: Favorite) -> URL? { item.files?.first { local[$0] != nil } }
 
+    /// There is no audio, or it is of another version than the one the song's link leads to now.
+    func needsDownload(_ item: Favorite) -> Bool {
+        guard let audio = audio(item) else { return true }
+        guard let link = item.recording, Engine.videoID(link) != nil, let origin = local[audio]?.link else { return false }
+        return !Discovery.sameRecording(link, origin)
+    }
+
     /// Songs with every word somewhere in their names, notes, tags or sources.
     func search(_ input: String) -> [Favorite] {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -411,26 +418,30 @@ final class TrackCollection: ObservableObject {
         let id = Bili.id(query) ?? URL(string: query).flatMap(Engine.videoID)
         let terms = LocalTrack.normalize(id ?? query).split(whereSeparator: \.isWhitespace)
         return items.filter { item in
-            let text = index[item.id] ?? {
-                let files = (item.files ?? []).compactMap { local[$0]?.searchText }
-                let text = ([LocalTrack.normalize(item.searchable)] + files).joined(separator: " ")
-                index[item.id] = text
-                return text
-            }()
+            let text = searchText(item)
             return terms.allSatisfy { text.contains($0) }
         }
     }
 
+    private func searchText(_ item: Favorite) -> String {
+        if let known = index[item.id] { return known }
+        let files = (item.files ?? []).compactMap { local[$0]?.searchText }
+        let text = ([LocalTrack.normalize(item.searchable)] + files).joined(separator: " ")
+        index[item.id] = text
+        return text
+    }
+
     /// The best guesses for words that aren't all in one song, such as "上次拍雪山用的曲子".
     func closest(to input: String) -> [Favorite] {
-        let words = input.components(separatedBy: .alphanumerics.inverted).filter { $0.count > 1 }.prefix(15)
+        let words = LocalTrack.normalize(input).components(separatedBy: .alphanumerics.inverted).filter { $0.count > 1 }.prefix(15)
         let rated = items.compactMap { item -> (item: Favorite, score: Int)? in
+            let text = searchText(item)
             let score = words.reduce(0) { total, word in
-                if item.matches(word) { return total + 5 }
+                if text.contains(word) { return total + 5 }
                 // Chinese has no spaces. Look for parts such as 雪山.
                 guard word.count > 2, word.contains(where: { !$0.isASCII }) else { return total }
                 let part = Array(word.prefix(36))
-                return total + zip(part, part.dropFirst()).filter { item.matches(String([$0.0, $0.1])) }.count
+                return total + zip(part, part.dropFirst()).filter { text.contains(String([$0.0, $0.1])) }.count
             }
             return score > 0 ? (item, score) : nil
         }

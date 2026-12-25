@@ -145,7 +145,7 @@ struct CollectionView: View {
                 .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 9)
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease")
-                TextField("筛选歌名、来源或备注", text: $library.filter)
+                PromptField(prompt: "筛选歌名、来源或备注", text: $library.filter)
                     .font(.system(size: 12)).textFieldStyle(.plain).focused($filterFocused)
                 if !library.filter.isEmpty {
                     ClearButton(help: "清空筛选") { library.filter = "" }
@@ -235,12 +235,13 @@ struct CollectionView: View {
                     linkRow(title: Discovery.from(url.absoluteString)?.platform ?? "曲目链接", address: url)
                 }
                 HStack {
-                    if library.audio(item) == nil {
+                    if library.needsDownload(item) {
                         Button("下载", systemImage: "arrow.down.circle") {
                             onInbox()
                             model.fetch(item)
                         }.disabled(model.working || model.testing || !model.tools.missing.isEmpty)
-                    } else {
+                    }
+                    if library.audio(item) != nil || item.recording != nil {
                         Button("更换版本", systemImage: "arrow.triangle.2.circlepath") {
                             onInbox()
                             model.change(item)
@@ -389,7 +390,7 @@ private struct LocalFileRows: View {
     private func locate(_ previous: URL?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .movie]
-        guard panel.runModal() == .OK, let url = panel.url?.canonical else { return }
+        guard inFront(panel.runModal) == .OK, let url = panel.url?.canonical else { return }
         var files = (item.files ?? []).filter { $0 != previous }
         if !files.contains(url) { files.append(url) }
         update(files)

@@ -7,8 +7,6 @@ import UniformTypeIdentifiers
 struct OptionsView: View {
     @ObservedObject var lib: Downloader
     @ObservedObject var library: TrackCollection
-    @State private var reading = false
-    @State private var problem = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -17,7 +15,7 @@ struct OptionsView: View {
                     Chip("直接搜索", selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip("请 \(lib.agentName) 找", selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                    hint(lib.asksAgent ? "读懂描述，列出合适的歌，发送前会先问你" : "用输入的文字搜 YouTube，不用 AI")
+                    hint(lib.asksAgent ? "按描述列出歌曲，发送前会问你" : "用输入的文字搜 YouTube，不用 AI")
                 }
             }
             row("版本") {
@@ -32,12 +30,12 @@ struct OptionsView: View {
                 ForEach(lib.options.references, id: \.self) { song in
                     Button { lib.options.references.removeAll { $0 == song } } label: {
                         HStack(spacing: 5) {
-                            Text(song.display).lineLimit(1).truncationMode(.middle).frame(maxWidth: 190)
+                            Text(lib.options.references.count == 1 ? song.display : song.title).lineLimit(1)
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                         }
                     }
                     .buttonStyle(ChipStyle(selected: true))
-                    .fixedSize()
+                    .help(song.display)
                     .accessibilityLabel("移除参考曲 " + song.display)
                 }
                 if lib.options.references.count < 3 { references }
@@ -45,22 +43,22 @@ struct OptionsView: View {
             }
             if lib.hasVideo {
                 row("时间点") {
-                    TextField("03:42", text: $lib.options.position)
+                    PromptField(prompt: "03:42", text: $lib.options.position)
                         .monospacedDigit().panelField().frame(width: 84)
                         .accessibilityLabel("视频里听到这首歌的时间点")
                     hint("只找视频里这一刻的歌")
                 }
             }
             row("线索") {
-                TextField("线索", text: $lib.options.evidence, prompt: Text("画面文字、评论或歌单，不知道歌名时用").foregroundStyle(.tertiary), axis: .vertical)
+                PromptField(prompt: "画面文字、评论或歌单，不知道歌名时用", text: $lib.options.evidence, axis: .vertical)
                     .lineLimit(1...4)
-                    .textFieldStyle(.plain)
+                    .accessibilityLabel("线索")
                     .padding(.horizontal, 11).padding(.vertical, 7)
                     .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
-                if reading { ProgressView().controlSize(.small).frame(width: 28) }
+                if lib.reading { ProgressView().controlSize(.small).frame(width: 28) }
                 else { GhostIconButton(symbol: "text.viewfinder", help: "从截图识别文字", size: 14, action: readImage) }
             }
-            if !problem.isEmpty { Text(problem).foregroundStyle(.orange).padding(.leading, 56) }
+            if !lib.clueProblem.isEmpty { Text(lib.clueProblem).foregroundStyle(.orange).padding(.leading, 56) }
         }
         .font(.system(size: 12))
         .disabled(lib.working)
@@ -96,27 +94,20 @@ struct OptionsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.prompt = "识别文字"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        reading = true
-        problem = ""
-        Task {
-            do {
-                let text = try await Task.detached {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-                    request.recognitionLevel = .accurate
-                    try VNImageRequestHandler(url: url).perform([request])
-                    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                }.value
-                if text.isEmpty { problem = "这张截图里没有读到文字。" }
-                else { lib.options.evidence += (lib.options.evidence.isEmpty ? "" : "\n") + text }
-            } catch { problem = error.localizedDescription }
-            reading = false
+        guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
+        lib.readClues {
+            try await Task.detached {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+                request.recognitionLevel = .accurate
+                try VNImageRequestHandler(url: url).perform([request])
+                return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            }.value
         }
     }
 }
 
-private struct ChipStyle: ButtonStyle {
+struct ChipStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
