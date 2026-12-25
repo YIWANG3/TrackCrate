@@ -6,7 +6,10 @@ struct PanelTests {
         _ = NSApplication.shared
         let settings = AppSettings()
         settings.windowMode = .floating
-        let model = Downloader(settings: settings)
+        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: temp) }
+        let collection = TrackCollection(file: temp.appendingPathComponent("test.json"))
+        let model = Downloader(settings: settings, collection: collection)
         let manager = WindowManager(settings: settings, downloader: model)
         manager.setupMainWindow()
         let panel = NSApp.windows.compactMap { $0 as? LiquidPanel }.first!
@@ -60,5 +63,29 @@ struct PanelTests {
         precondition(reset == empty && restored == empty)
         precondition(collapsed == again && expanded > collapsed && expanded < 220)
         print("PASS: candidate, playlist, resize, reopen, multiline, reset and notch layouts")
+
+        model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=2"
+        model.playlist = (0..<10).map { String(format: "%02d:12 Title %d", $0, $0) }
+        model.selected = [0, 2, 4]
+        let id = model.bookmarkInput()
+        precondition(id != nil && model.bookmarkInput() == id && collection.items.count == 3)
+        precondition(collection.items[1].primaryURL?.absoluteString.hasSuffix("?p=2&t=132") == true)
+        manager.openFinder()
+        _ = settle("smart search")
+        precondition(collection.section == .finder && manager.finder.input.batch.count == 3)
+        let window = NSApp.windows.first { $0.title == "TrackCrate · 音乐收藏" }!
+        precondition(window.isVisible && !panel.isVisible)
+        manager.reopen()
+        precondition(!panel.isVisible)
+        window.close()
+        _ = settle("returned to inbox")
+        precondition(panel.isVisible)
+        model.note = ""
+        model.choices = [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist")]
+        model.bookmarkChoice(model.choices[0])
+        precondition(model.choices.isEmpty && collection.items.count == 4)
+        let reloaded = TrackCollection(file: temp.appendingPathComponent("test.json"))
+        precondition(reloaded.items.count == 4 && reloaded.items.first?.recording?.host == "www.youtube.com")
+        print("PASS: three selected cues, no duplicate, collection window, close and bookmark-only choice")
     }
 }

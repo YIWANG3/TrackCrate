@@ -8,7 +8,7 @@ FLAGS := -enable-bare-slash-regex -module-cache-path .build/cache
 SIGN_IDENTITY ?= -
 MACOS_MIN := $(shell plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
 .DEFAULT_GOAL := build
-.PHONY: build run test test-ui release
+.PHONY: build run test test-collection test-finder test-ui test-catalog-live release
 
 $(ASSETS_CAR): $(ASSETS) Resources/Info.plist
 	mkdir -p $(APP)/Contents/Resources
@@ -35,9 +35,25 @@ release:
 run: build
 	open $(APP)
 
-test:
+test-collection:
 	mkdir -p .build
-	swiftc $(FLAGS) Sources/TrackCrate/Engine.swift Sources/TrackCrate/Bilibili.swift Tests/main.swift -o .build/tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Catalog.swift Collection.swift) Tests/CollectionTests.swift -o .build/collection-tests
+	.build/collection-tests
+
+test-finder:
+	mkdir -p .build
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Catalog.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift FinderSession.swift ArchiveIndex.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift -o .build/finder-tests
+	.build/finder-tests
+
+# Opt in to a real catalog run. No media or model requests.
+test-catalog-live:
+	mkdir -p .build
+	swiftc $(FLAGS) -O $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Catalog.swift Collection.swift RecordingRanker.swift) Tests/CatalogBenchmark.swift -o .build/catalog-benchmark
+	.build/catalog-benchmark
+
+test: test-collection test-finder
+	mkdir -p .build
+	swiftc $(FLAGS) Sources/TrackCrate/Engine.swift Sources/TrackCrate/Subscription.swift Sources/TrackCrate/Bilibili.swift Tests/main.swift -o .build/tests
 	.build/tests
 
 test-ui:

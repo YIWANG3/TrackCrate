@@ -354,9 +354,9 @@ struct SettingsView: View {
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("AI 引擎")
+            SettingsSectionLabel("订阅登录")
             SettingsCard {
-                SettingRow(title: "默认 CLI 后端", subtitle: "用于解析自然语言、核对版本与 OCR 整理") {
+                SettingRow(title: "本机 Agent", subtitle: "只检查登录方式，不发送模型请求") {
                     HStack(spacing: 8) {
                         Menu {
                             ForEach(lib.tools.backends, id: \.self) { name in
@@ -378,7 +378,7 @@ struct SettingsView: View {
                         .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
 
                         WhisperActionButton(
-                            title: lib.check.isEmpty ? "测试连接" : lib.check,
+                            title: lib.check.isEmpty ? "检查登录" : lib.check,
                             enabled: !lib.testing && !lib.working && !lib.backend.isEmpty
                         ) {
                             lib.test()
@@ -408,6 +408,8 @@ struct SettingsView: View {
                 }
             }
 
+            Text("仅使用官方客户端的订阅登录。无法确认时会停止，不会自动切换到 API。若不希望消耗额外点数，请在服务商账户中关闭超额付费。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lib.check.isEmpty && !lib.checkError.isEmpty {
                 Text(lib.checkError)
                     .font(.caption)
@@ -425,7 +427,7 @@ struct SettingsView: View {
             }
 
             SettingsCard {
-                let allTools = ["codex", "claude", "gemini", "yt-dlp", "ffmpeg", "ffprobe"]
+                let allTools = ["codex", "claude", "yt-dlp", "ffmpeg", "ffprobe"]
                 ForEach(Array(allTools.enumerated()), id: \.element) { idx, tool in
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {

@@ -315,6 +315,9 @@ struct Inbox: View {
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
+        .alert("无法收藏", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
+            Button("好") { lib.collectionError = "" }
+        } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
         .onChange(of: lib.working) { _, busy in
             if busy { editingLink = false }
@@ -353,6 +356,9 @@ struct Inbox: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
+                GhostButton("收藏", symbol: "bookmark") { wm.openCollection() }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .help("打开音乐收藏 (⌘L)")
                 GhostButton(settings.archiveFolderName, symbol: "folder", action: lib.reveal)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -453,10 +459,10 @@ struct Inbox: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.orange)
-                Text("缺少 " + lib.tools.missing.joined(separator: "、"))
+                Text("下载需要 " + lib.tools.missing.joined(separator: "、"))
                     .foregroundStyle(.orange)
             } else if !lib.status.isEmpty {
-                Text(lib.choices.isEmpty ? lib.status : "选择音源 · " + lib.candidateTitle)
+                Text(lib.choices.isEmpty ? lib.status : (lib.matchProblem.isEmpty ? "选择音源 · " : "选择音源（未经 Agent 核对） · ") + lib.candidateTitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -494,9 +500,11 @@ struct Inbox: View {
         if !lib.choices.isEmpty {
             VStack(spacing: 4) {
                 ForEach(Array(lib.choices.enumerated()), id: \.element.id) { index, song in
-                    CandidateRow(song: song, recommended: index == 0) {
+                    CandidateRow(song: song, recommended: index == 0, bookmark: {
+                        lib.bookmarkChoice(song)
+                    }, choose: {
                         lib.select(song)
-                    }
+                    })
                 }
             }
             .padding(.horizontal, 16)
@@ -538,6 +546,43 @@ struct Inbox: View {
         }
     }
 
+    @ViewBuilder
+    private var collectAction: some View {
+        let input = lib.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !lib.playlist.isEmpty || lib.isPlaylist || Discovery.from(input) != nil {
+            let title = !lib.playlist.isEmpty ? "收藏所选" : Bili.timedRows(input).count >= 3 ? "收藏歌单" : "收藏链接"
+            GhostButton(title, symbol: "bookmark.badge.plus") {
+                if lib.bookmarkInput() != nil { wm.openCollection() }
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            .help("收藏到本机，不下载音频 (⌘D)")
+            .disabled(!lib.playlist.isEmpty && lib.selected.isEmpty)
+        } else {
+            GhostButton("搜歌", symbol: "magnifyingglass") { wm.openCollection(query: lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .keyboardShortcut("k", modifiers: .command)
+                .help("在 Apple 音乐目录搜索曲目 (⌘K)")
+        }
+    }
+
+    @ViewBuilder
+    private var videoActions: some View {
+        if bv != nil {
+            Menu {
+                Button("画面识别") { lib.submit(frames: true) }
+                Button("保存原音轨") { lib.submit(original: true) }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .frame(width: 28)
+            .accessibilityLabel("视频操作")
+            .help("画面识别与原音轨")
+            .disabled(lib.testing || !lib.tools.missing.isEmpty)
+        }
+    }
+
     private var footerActions: some View {
         HStack(spacing: 6) {
             Menu {
@@ -551,7 +596,7 @@ struct Inbox: View {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text(labels[lib.backend] ?? "仅链接")
+                    Text(labels[lib.backend] ?? "选择订阅")
                         .font(.system(size: 12.5))
                 }
                 .foregroundStyle(.secondary)
@@ -571,20 +616,10 @@ struct Inbox: View {
                 }
                 .disabled(lib.stopAfterCurrent)
             } else {
-                if bv != nil {
-                    GhostButton("画面识别", symbol: "viewfinder.circle.fill") {
-                        lib.submit(frames: true)
-                    }
-                    .help("本地抽帧识别前 \(settings.ocrMaxMinutes) 分钟的曲名")
-                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
-
-                    GhostButton("原音轨", symbol: "waveform.circle.fill") {
-                        lib.submit(original: true)
-                    }
-                    .help("直接保存原视频音轨，不分曲")
-                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
-                }
-
+                GhostIconButton(symbol: "sparkle.magnifyingglass", help: "智能找歌 (⌘J)", size: 15) { wm.openFinder() }
+                    .keyboardShortcut("j", modifiers: .command)
+                collectAction
+                videoActions
                 WhisperActionButton(title: lib.action, shortcutHint: "⌘↩", enabled: canSubmit) {
                     lib.submit()
                 }
@@ -643,6 +678,7 @@ private struct PlaylistRow: View {
 private struct CandidateRow: View {
     let song: Song
     let recommended: Bool
+    let bookmark: () -> Void
     let choose: () -> Void
     @State private var hover = false
 
@@ -687,6 +723,8 @@ private struct CandidateRow: View {
             .buttonStyle(.plain)
             .pointerStyle(.link)
             .help("在 YouTube 试听")
+
+            GhostIconButton(symbol: "bookmark", help: "只收藏链接，跳过下载", size: 14, action: bookmark)
 
             Button(action: choose) {
                 Text("下载")

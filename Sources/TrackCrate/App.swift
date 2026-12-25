@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-let labels = ["codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI"]
+let labels = ["codex": "Codex", "claude": "Claude Code"]
 
 struct Entry: Identifiable {
     let id = UUID()
@@ -12,9 +12,13 @@ struct Entry: Identifiable {
 
 @MainActor final class Downloader: ObservableObject {
     let settings: AppSettings
+    let collection: TrackCollection
     @Published var tools = Tools()
     @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
-        didSet { UserDefaults.standard.set(backend, forKey: "provider") }
+        didSet {
+            if backend != oldValue { check = ""; checkError = "" }
+            UserDefaults.standard.set(backend, forKey: "provider")
+        }
     }
     @Published var note = "" {
         didSet { if oldValue != note && !working { playlist = []; selected = []; status = ""; entries = [] } }
@@ -38,6 +42,8 @@ struct Entry: Identifiable {
     @Published var current = 0
     @Published var total = 0
     @Published var candidateTitle = ""
+    /// Why the current job's candidates were not checked by the agent. Empty when they were.
+    @Published var matchProblem = ""
     @Published var stopAfterCurrent = false
 
     private var job: Task<Void, Never>?
@@ -52,23 +58,72 @@ struct Entry: Identifiable {
         status = "正在取消当前任务…"
     }
 
-    private var pending: CheckedContinuation<Song?, Never>?
+    private enum Selection { case download(Song), bookmark, skip }
+    private var pending: CheckedContinuation<Selection, Never>?
+    private var candidateOrigin: Discovery?
+    @Published var collectionError = ""
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, collection: TrackCollection? = nil) {
         self.settings = settings
+        self.collection = collection ?? TrackCollection()
         refresh()
     }
 
     func refresh() {
         tools = Tools()
-        if !tools.backends.contains(backend) { backend = tools.backends.first ?? "" }
+        if backend.isEmpty && UserDefaults.standard.object(forKey: "provider") == nil {
+            backend = tools.backends.first ?? ""
+        } else if !tools.backends.contains(backend) { backend = "" }
         check = ""
+        checkError = ""
     }
 
     func select(_ song: Song?) {
+        finishChoice(song.map(Selection.download) ?? .skip)
+    }
+
+    private func finishChoice(_ decision: Selection) {
         choices = []
-        pending?.resume(returning: song)
+        candidateOrigin = nil
+        pending?.resume(returning: decision)
         pending = nil
+    }
+
+    func bookmarkChoice(_ song: Song) {
+        guard choices.contains(where: { $0.id == song.id }), Engine.valid(song.id) else { return }
+        let track = Favorite(title: song.title, artist: song.channel, recording: URL(string: youtube + song.id),
+                             sources: candidateOrigin.map { [$0] } ?? [])
+        do {
+            let id = try collection.add([track])
+            collection.select(id)
+            finishChoice(.bookmark)
+        } catch { collectionError = error.localizedDescription }
+    }
+
+    func bookmarkInput() -> UUID? {
+        guard !working else { return nil }
+        let tracks: [Favorite]
+        if !playlist.isEmpty {
+            let origin = Discovery.from(note)
+            tracks = selected.sorted().filter(playlist.indices.contains).map { Favorite.cue(playlist[$0], from: origin) }
+        } else {
+            let rows = Bili.timedRows(note)
+            if rows.count >= 3 {
+                let origin = Discovery.from(note)
+                tracks = rows.map { Favorite.cue($0, from: origin) }
+            } else {
+                let lines = note.components(separatedBy: .newlines).compactMap(Discovery.from)
+                tracks = lines.map(Favorite.bookmark)
+            }
+        }
+        do {
+            let id = try collection.add(tracks)
+            collection.select(id)
+            return id
+        } catch {
+            collectionError = error.localizedDescription
+            return nil
+        }
     }
 
     func reveal() {
@@ -92,16 +147,16 @@ struct Entry: Identifiable {
             report: { _ in }
         )
         testing = true
-        check = "连接中…"
+        check = "检查中…"
         Task {
             do {
-                let ok = try await Task.detached {
-                    try engine.ask(#"返回 {"ok":true}"#, [:])["ok"] as? Bool == true
-                }.value
-                check = ok ? "调用成功" : "响应异常"
+                let result = try await Task.detached { try engine.subscriptionStatus() }.value
+                if backend == engine.backend { check = result }
             } catch {
-                check = "调用失败"
-                checkError = error.localizedDescription
+                if backend == engine.backend {
+                    check = "检查失败"
+                    checkError = error.localizedDescription
+                }
             }
             testing = false
         }
@@ -119,11 +174,14 @@ struct Entry: Identifiable {
         }
         let alwaysConfirm = settings.alwaysConfirmMatch
         let autoClear = settings.autoClearInput
+        var config = settings.engineConfig
+        let review = LegacyReview()
+        config.review = { name, payload in review.confirm(provider: name, payload: payload) }
         let engine = Engine(
             tools: tools,
             backend: backend,
             root: settings.archiveURL,
-            config: settings.engineConfig
+            config: config
         ) { message in
             DispatchQueue.main.async {
                 if self.working && !self.stopAfterCurrent { self.status = message }
@@ -132,6 +190,7 @@ struct Entry: Identifiable {
         entries = []
         current = 0
         total = 0
+        matchProblem = ""
         stopAfterCurrent = false
         working = true
         status = "正在解析…"
@@ -143,15 +202,16 @@ struct Entry: Identifiable {
                 working = false
                 if stopAfterCurrent { status = "已停止"; stopAfterCurrent = false }
             }
-            var saved = 0, errors = 0, skipped = 0
+            var saved = 0, errors = 0, skipped = 0, bookmarked = 0
             do {
                 let items: [Object]
+                var asked = false
                 if original, let bv = Bili.id(input) {
                     playlist = []
                     selected = []
                     items = [["id": bv, "query": "视频音轨 · " + bv]]
                 } else if !frames && !playlist.isEmpty {
-                    items = selected.sorted().map { ["query": Bili.query(playlist[$0]), "browse": false] }
+                    items = selected.sorted().map { ["query": Bili.query(playlist[$0]), "browse": false, "cue": playlist[$0]] }
                     guard items.count <= maxBatch else { throw Failure("请一次选择最多 \(maxBatch) 首") }
                     playlist = []
                     selected = []
@@ -175,9 +235,21 @@ struct Entry: Identifiable {
                     status = list.source + " · " + String(playlist.count) + " 首"
                     return
                 } else {
-                    items = try await Task.detached { try engine.interpret(input) }.value
+                    (items, asked) = try await Task.detached { try engine.interpret(input) }.value
                 }
                 guard items.count <= maxBatch else { throw Failure("一次最多 \(maxBatch) 首，请分批添加") }
+                let requests = items.filter { $0["id"] == nil }.map {
+                    (query: $0["query"] as? String ?? "", browse: $0["browse"] as? Bool)
+                }
+                var matches = [SongMatch]()
+                if !requests.isEmpty {
+                    let asking = !asked
+                    let result = try await Task.detached { try engine.match(requests, asking: asking) }.value
+                    if stopAfterCurrent { return }
+                    matches = result.songs
+                    matchProblem = result.problem ?? ""
+                }
+                var remaining = matches.makeIterator()
                 total = items.count
                 for (index, item) in items.enumerated() {
                     if stopAfterCurrent { return }
@@ -189,22 +261,29 @@ struct Entry: Identifiable {
                         if let id = item["id"] as? String {
                             key = id
                         } else {
-                            let browse = item["browse"] as? Bool ?? true
-                            let (songs, certain) = try await Task.detached {
-                                try engine.match(query, browse: browse)
-                            }.value
-                            if stopAfterCurrent { return }
-                            if certain && !alwaysConfirm {
+                            guard let match = remaining.next() else { throw Failure("未找到音源") }
+                            if let reason = match.failure { throw Failure(reason) }
+                            let songs = match.songs
+                            if match.certain && !alwaysConfirm {
                                 key = songs[0].id
                             } else {
                                 candidateTitle = query
-                                status = "选择音源"
-                                let chosen: Song? = await withCheckedContinuation { continuation in
+                                status = matchProblem.isEmpty ? "选择音源" : "未经 Agent 核对 · " + matchProblem
+                                let origin = Discovery.from(input)
+                                if let cue = item["cue"] as? String {
+                                    candidateOrigin = Favorite.cue(cue, from: origin).sources.first
+                                } else {
+                                    candidateOrigin = origin
+                                }
+                                let chosen: Selection = await withCheckedContinuation { continuation in
                                     pending = continuation
                                     choices = songs
                                 }
-                                guard let chosen else { skipped += 1; continue }
-                                key = chosen.id
+                                switch chosen {
+                                case .bookmark: bookmarked += 1; continue
+                                case .skip: skipped += 1; continue
+                                case .download(let song): key = song.id
+                                }
                             }
                         }
                         let url = try await Task.detached {
@@ -219,7 +298,8 @@ struct Entry: Identifiable {
                         entries.insert(Entry(text: query + " · " + error.localizedDescription, file: nil, failed: true), at: 0)
                     }
                 }
-                status = "已下载 \(saved) 首"
+                status = (saved == 0 && bookmarked > 0 ? "" : "已下载 \(saved) 首")
+                    + (bookmarked > 0 ? (saved > 0 ? "  ·  " : "") + "已收藏 \(bookmarked) 首" : "")
                     + (skipped > 0 ? "  ·  跳过 \(skipped) 首" : "")
                     + (errors > 0 ? "  ·  失败 \(errors) 首" : "")
                 if autoClear && !stopAfterCurrent && errors == 0 && skipped == 0 {
@@ -243,7 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        windowManager?.showMainWindow()
+        windowManager?.reopen()
         return true
     }
 
@@ -273,6 +353,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarExtra("TrackCrate", systemImage: "waveform") {
             Button("打开 TrackCrate") {
                 windowManager.showMainWindow()
+            }
+            Button("智能找歌") {
+                windowManager.openFinder()
+            }
+            Button("音乐收藏") {
+                windowManager.openCollection()
             }
             Button("打开下载目录") {
                 downloader.reveal()

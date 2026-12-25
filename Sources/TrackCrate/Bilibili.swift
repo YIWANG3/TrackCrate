@@ -106,7 +106,7 @@ enum Bili {
             if let rows = reply?["rows"] as? [String], !rows.isEmpty {
                 return TrackList(source:"简介与评论 · 模型提取",rows:rows)
             }
-            if reply == nil && best.rows.isEmpty {throw Failure("模型未能解析标题。请在设置中测试连接，或直接保存视频音轨。")}
+            if reply == nil && best.rows.isEmpty {throw Failure("未能从标题中识别曲目。请检查订阅登录，或直接粘贴歌单。")}
         }
         if !best.rows.isEmpty {return best}
         let reason = pages == 0 ? "B 站公开评论暂时无法读取" : "标题、简介和评论中没有明确的曲名"

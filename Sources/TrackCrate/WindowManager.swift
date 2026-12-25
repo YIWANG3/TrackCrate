@@ -143,6 +143,10 @@ final class WindowManager: ObservableObject {
     @Published var notchGeometry = NotchGeometry.current()
     private var mainPanel: LiquidPanel?
     private var settingsPanel: LiquidPanel?
+    private var collectionWindow: NSWindow?
+    let catalog = CatalogSearch()
+    let finder = FinderSession()
+    private var restoreInbox = false
     private var cancellables = Set<AnyCancellable>()
     private var retractTask: Task<Void, Never>?
     private var globalMouseMonitor: Any?
@@ -209,6 +213,14 @@ final class WindowManager: ObservableObject {
         showMainWindow()
     }
 
+    func reopen() {
+        if let window = collectionWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            showMainWindow()
+        }
+    }
+
     func showMainWindow() {
         if mainPanel == nil {
             setupMainWindow()
@@ -268,6 +280,66 @@ final class WindowManager: ObservableObject {
         panel.orderFrontRegardless()
     }
 
+    func openFinder() {
+        let library = downloader.collection
+        let note = downloader.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !note.isEmpty && !finder.busy {
+            finder.prepare(note)
+            if !downloader.playlist.isEmpty {
+                let selected = downloader.selected.sorted().filter(downloader.playlist.indices.contains)
+                let rows = selected.isEmpty ? downloader.playlist : selected.map { downloader.playlist[$0] }
+                finder.input.evidence = rows.joined(separator: "\n")
+                if finder.input.seconds == nil && !finder.input.cues.isEmpty { finder.input.intent = .playlist }
+            }
+        }
+        library.select(nil)
+        library.section = .finder
+        openCollection()
+    }
+
+    func openCollection(query: String? = nil) {
+        let library = downloader.collection
+        if let query {
+            library.section = .catalog
+            library.select(nil)
+            catalog.prepare(query)
+            catalog.submit()
+        } else if library.selection != nil {
+            catalog.prepare("")
+        } else if library.section == .catalog && catalog.query.isEmpty {
+            library.selection = library.items.first?.id
+        }
+        if collectionWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 540),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "TrackCrate · 音乐收藏"
+            window.contentMinSize = NSSize(width: 680, height: 400)
+            window.contentView = NSHostingView(rootView: CollectionView(library: library, search: catalog, finder: finder, model: downloader) { [weak self] in
+                self?.showMainWindow()
+            })
+            window.center()
+            window.setFrameAutosaveName("TrackCrateCollection")
+            collectionWindow = window
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    self.finder.cancel()
+                    if self.restoreInbox { self.showMainWindow() }
+                    self.restoreInbox = false
+                }
+                .store(in: &cancellables)
+        }
+        if !downloader.working && mainPanel?.isVisible == true {
+            restoreInbox = settings.windowMode == .floating
+            hideMainWindow()
+        }
+        applyAppearance(settings.appearance)
+        collectionWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func openSettings() {
         if let existing = settingsPanel {
             existing.makeKeyAndOrderFront(nil)
@@ -304,6 +376,7 @@ final class WindowManager: ObservableObject {
         case .dark: nsAppearance = NSAppearance(named: .darkAqua)
         }
         settingsPanel?.appearance = nsAppearance
+        collectionWindow?.appearance = nsAppearance
         if settings.windowMode == .floating {
             mainPanel?.appearance = nsAppearance
         } else {
