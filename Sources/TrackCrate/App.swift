@@ -23,7 +23,10 @@ struct Entry: Identifiable {
     @Published var note = "" {
         didSet { if oldValue != note && !working { playlist = []; selected = []; status = ""; entries = [] } }
     }
-    @Published var playlist: [String] = []
+    @Published var playlist: [String] = [] {
+        didSet { if playlist.isEmpty { playlistInfo = nil } }
+    }
+    private var playlistInfo: TrackList?
     @Published var selected = Set<Int>()
     var isPlaylist: Bool {
         Bili.id(note.trimmingCharacters(in: .whitespacesAndNewlines)) != nil || Bili.timedRows(note).count >= 3
@@ -211,7 +214,12 @@ struct Entry: Identifiable {
                     selected = []
                     items = [["id": bv, "query": "视频音轨 · " + bv]]
                 } else if !frames && !playlist.isEmpty {
-                    items = selected.sorted().map { ["query": Bili.query(playlist[$0]), "browse": false, "cue": playlist[$0]] }
+                    items = selected.sorted().map { index in
+                        let row = playlist[index]
+                        let discovery = TrackMetadata.discovery(row: row, source: playlistInfo?.source ?? "歌单",
+                                                               video: Bili.id(input), title: playlistInfo?.videoTitle)
+                        return ["query": Bili.query(row), "browse": false, "cue": row, "discovery": discovery]
+                    }
                     guard items.count <= maxBatch else { throw Failure("请一次选择最多 \(maxBatch) 首") }
                     playlist = []
                     selected = []
@@ -230,6 +238,7 @@ struct Entry: Identifiable {
                         throw Failure("未识别到 BV 号")
                     }
                     if stopAfterCurrent { return }
+                    playlistInfo = list
                     playlist = list.rows
                     selected = Set(playlist.indices.prefix(maxBatch))
                     status = list.source + " · " + String(playlist.count) + " 首"
@@ -287,7 +296,7 @@ struct Entry: Identifiable {
                             }
                         }
                         let url = try await Task.detached {
-                            try engine.archive(key, query: query, bilibili: original)
+                            try engine.archive(key, query: query, bilibili: original, discovery: item["discovery"] as? Object)
                         }.value
                         entries.removeAll { $0.file == url }
                         entries.insert(Entry(text: url.lastPathComponent, file: url, failed: false), at: 0)

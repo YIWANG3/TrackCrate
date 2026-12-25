@@ -3,6 +3,7 @@ import Foundation
 struct TrackList {
     let source: String
     let rows: [String]
+    var videoTitle: String?
 }
 
 enum Bili {
@@ -61,6 +62,12 @@ enum Bili {
     static func fetch(_ bv:String, engine:Engine) async throws -> TrackList {
         engine.report("正在查找简介、置顶评论和热门歌单…")
         let view = try? await request("web-interface/view?bvid="+bv,bv:bv)
+        var list = try await extract(bv, view: view, engine: engine)
+        if let title = view?["title"] as? String { list.videoTitle = title }
+        return list
+    }
+
+    private static func extract(_ bv: String, view: Object?, engine: Engine) async throws -> TrackList {
         let desc = view?["desc"] as? String ?? ""
         let title = view?["title"] as? String ?? ""
         let titles = titleRows(title)
@@ -117,14 +124,14 @@ enum Bili {
         let title = info["title"] as? String ?? ""
         let desc = info["description"] as? String ?? ""
         let timed = timedRows(desc)
-        if timed.count >= 3 {return TrackList(source:"视频简介",rows:timed)}
+        if timed.count >= 3 {return TrackList(source:"视频简介",rows:timed,videoTitle:title)}
         let titles = titleRows(title)
-        if !titles.isEmpty {return TrackList(source:"视频标题",rows:titles)}
+        if !titles.isEmpty {return TrackList(source:"视频标题",rows:titles,videoTitle:title)}
         let reply = try await Task.detached {
             try engine.ask(#"提取标题和简介中明确的歌曲，包括单曲，排除游戏名。返回 {"rows":["歌名 — 艺人"]}，不确定返回空数组。"#,["title":title,"description":String(desc.prefix(2500))])
         }.value
         guard let rows = reply["rows"] as? [String],!rows.isEmpty else {throw Failure("未找到曲名，请尝试画面识别或保存视频音轨。")}
-        return TrackList(source:"视频信息",rows:rows)
+        return TrackList(source:"视频信息",rows:rows,videoTitle:title)
     }
 
     static func query(_ line:String) -> String {

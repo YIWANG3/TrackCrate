@@ -140,6 +140,7 @@ final class WindowManager: ObservableObject {
     let downloader: Downloader
 
     @Published var notchExpanded = false
+    @Published var localTracksExpanded = false
     @Published var notchGeometry = NotchGeometry.current()
     private var mainPanel: LiquidPanel?
     private var settingsPanel: LiquidPanel?
@@ -242,6 +243,7 @@ final class WindowManager: ObservableObject {
         if settings.windowMode == .notch {
             collapseNotch()
         } else {
+            localTracksExpanded = false
             mainPanel?.orderOut(nil)
         }
     }
@@ -263,6 +265,7 @@ final class WindowManager: ObservableObject {
     func collapseNotch() {
         guard settings.windowMode == .notch, let panel = mainPanel else { return }
         retractTask?.cancel()
+        localTracksExpanded = false
         if notchExpanded {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                 notchExpanded = false
@@ -446,6 +449,7 @@ final class WindowManager: ObservableObject {
         guard let panel = mainPanel else { return }
         panel.isMovable = mode == .floating
         retractTask?.cancel()
+        localTracksExpanded = false
         switch mode {
         case .floating:
             stopNotchMouseMonitors()

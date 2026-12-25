@@ -53,7 +53,7 @@ test-catalog-live:
 
 test: test-collection test-finder
 	mkdir -p .build
-	swiftc $(FLAGS) Sources/TrackCrate/Engine.swift Sources/TrackCrate/Subscription.swift Sources/TrackCrate/Bilibili.swift Tests/main.swift -o .build/tests
+	swiftc $(FLAGS) Sources/TrackCrate/Engine.swift Sources/TrackCrate/Subscription.swift Sources/TrackCrate/Bilibili.swift Sources/TrackCrate/TrackCatalog.swift Tests/main.swift -o .build/tests
 	.build/tests
 
 test-ui:

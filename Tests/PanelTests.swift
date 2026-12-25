@@ -2,9 +2,19 @@ import AppKit
 
 @main
 struct PanelTests {
-    @MainActor static func main() {
+    @MainActor static func main() throws {
         _ = NSApplication.shared
         let settings = AppSettings()
+        let originalPath = settings.archivePath
+        let originalMode = settings.windowMode
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            settings.archivePath = originalPath
+            settings.windowMode = originalMode
+            try? fm.removeItem(at: folder)
+        }
+        settings.archivePath = folder.path
         settings.windowMode = .floating
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: temp) }
@@ -13,17 +23,63 @@ struct PanelTests {
         let manager = WindowManager(settings: settings, downloader: model)
         manager.setupMainWindow()
         let panel = NSApp.windows.compactMap { $0 as? LiquidPanel }.first!
-        func settle(_ label: String) -> CGFloat {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        func settle(_ label: String, duration: TimeInterval = 0.25) -> CGFloat {
+            RunLoop.main.run(until: Date().addingTimeInterval(duration))
             print(label, panel.frame)
             return panel.frame.height
         }
         let empty = settle("empty")
-        model.note = "Past Life"
+        model.note = "Local"
+        let top = panel.frame.maxY
+        manager.localTracksExpanded = true
+        let noSongs = settle("empty folder", duration: 0.4)
+        precondition(noSongs > empty && noSongs < empty + 60)
+        manager.localTracksExpanded = false
+        precondition(settle("close empty folder", duration: 0.4) == empty)
+        for number in 1...12 {
+            try Data().write(to: folder.appendingPathComponent("Local \(number).m4a"))
+        }
+        manager.localTracksExpanded = true
+        var frames: [CGFloat] = []
+        for _ in 0..<20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            frames.append(panel.frame.height)
+        }
+        let full = panel.frame.height
+        precondition(full == empty + 230 && panel.frame.maxY == top)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            precondition(frames.contains { $0 > empty && $0 < full }, "Expected animated intermediate heights")
+        }
+        print("opening local tracks", frames)
+        precondition(model.note == "Local" && !model.working)
+        settings.archivePath = folder.appendingPathComponent("missing").path
+        precondition(settle("change archive folder", duration: 0.4) == noSongs)
+        settings.archivePath = folder.path
+        precondition(settle("return to archive", duration: 0.4) == full)
+        model.note = "Local 12"
+        precondition(settle("one match", duration: 0.4) == empty + 86)
+        model.note = "Not in this archive"
+        precondition(settle("no match", duration: 0.4) == noSongs)
+        model.note = "Local"
+        precondition(settle("back to full list", duration: 0.4) == full)
+        manager.localTracksExpanded = false
+        precondition(settle("close local tracks", duration: 0.4) == empty)
+        precondition(panel.frame.maxY == top && model.note == "Local")
+        manager.localTracksExpanded = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.07))
+        manager.localTracksExpanded = false
+        precondition(settle("reverse while opening", duration: 0.4) == empty)
+        precondition(panel.minSize.height == empty && panel.maxSize.height == empty)
+        manager.localTracksExpanded = true
+        _ = settle("open before hiding", duration: 0.4)
+        manager.hideMainWindow()
+        manager.showMainWindow()
+        precondition(settle("reopened compact", duration: 0.4) == empty && !manager.localTracksExpanded)
+        precondition(model.note == "Local")
         model.working = true
         model.status = "选择音源"
         model.candidateTitle = model.note
-        model.choices = (1...3).map { Song(id: "fixture-\($0)", title: "Past Life", channel: "Offline") }
+        model.choices = (1...3).map { Song(id: "fixture-\($0)", title: "Local", channel: "Offline") }
         let choices = settle("choices")
         model.choices = []
         model.working = false
@@ -54,15 +110,18 @@ struct PanelTests {
         let collapsed = settle("collapsed")
         manager.expandNotch()
         let expanded = settle("expanded")
+        manager.localTracksExpanded = true
+        precondition(settle("notch local tracks", duration: 0.4) == expanded + full - empty)
         manager.collapseNotch()
         let again = settle("again")
+        precondition(!manager.localTracksExpanded)
         settings.windowMode = .floating
         let restored = settle("restored")
         precondition(choices > empty + 170 && choices < empty + 240)
         precondition(playlist > choices && playlist < 470)
         precondition(reset == empty && restored == empty)
         precondition(collapsed == again && expanded > collapsed && expanded < 220)
-        print("PASS: candidate, playlist, resize, reopen, multiline, reset and notch layouts")
+        print("PASS: local tracks, draft, candidate, playlist, resize, reopen, multiline, reset and notch layouts")
 
         model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=2"
         model.playlist = (0..<10).map { String(format: "%02d:12 Title %d", $0, $0) }
@@ -87,5 +146,41 @@ struct PanelTests {
         let reloaded = TrackCollection(file: temp.appendingPathComponent("test.json"))
         precondition(reloaded.items.count == 4 && reloaded.items.first?.recording?.host == "www.youtube.com")
         print("PASS: three selected cues, no duplicate, collection window, close and bookmark-only choice")
+
+        if model.tools.find("ffplay") != nil && model.tools.find("ffmpeg") != nil {
+            try testLocalPlayer(folder: folder, tools: model.tools)
+        }
+    }
+
+    @MainActor static func testLocalPlayer(folder: URL, tools: Tools) throws {
+        // Only use silent test files, including when the machine has speakers.
+        setenv("SDL_AUDIODRIVER", "dummy", 1)
+        let engine = Engine(tools: tools, backend: "", root: folder, report: { _ in })
+        let a = folder.appendingPathComponent("test.opus")
+        let b = folder.appendingPathComponent("other.opus")
+        _ = try engine.run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=d=1.5", "-c:a", "libopus", a.path])
+        try fm.copyItem(at: a, to: b)
+        let player = LocalPlayer()
+        defer { player.stop() }
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        player.toggle(a)
+        wait(0.35)
+        precondition(player.file == a && player.playing)
+        player.toggle(a)
+        wait(0.25)
+        precondition(player.file == a && !player.playing)
+        player.toggle(a)
+        precondition(player.file == a && player.playing)
+        player.toggle(b)
+        wait(0.3)
+        precondition(player.file == b && player.playing)
+        player.stop()
+        precondition(player.file == nil && !player.playing)
+        player.toggle(a)
+        wait(2.5)
+        precondition(player.file == nil && !player.playing && player.error == nil)
+        player.toggle(folder.appendingPathComponent("missing.mp3"))
+        precondition(!player.playing && player.error != nil)
+        print("PASS: silent Opus playback, pause, resume, switching, stop, completion and missing files")
     }
 }
