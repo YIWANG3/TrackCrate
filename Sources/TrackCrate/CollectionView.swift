@@ -143,7 +143,7 @@ struct CollectionView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("曲库").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 10).padding(.top, 4).padding(.bottom, 4)
-            SidebarRow(title: "歌曲", symbol: "music.note", count: library.items.count, selected: library.scope == .all) { library.scope = .all }
+            SidebarRow(title: "歌曲", symbol: nil, count: library.items.count, selected: library.scope == .all) { library.scope = .all }
             SidebarRow(title: "未下载", symbol: "arrow.down.circle", count: library.items.count { library.audio($0) == nil },
                        selected: library.scope == .missing) { library.scope = .missing }
             HStack {
@@ -595,7 +595,8 @@ private func copyAddress(_ url: URL) {
 
 private struct SidebarRow: View {
     let title: String
-    let symbol: String
+    /// nil for the note that stands for songs.
+    let symbol: String?
     let count: Int
     let selected: Bool
     let action: () -> Void
@@ -606,7 +607,10 @@ private struct SidebarRow: View {
     var body: some View {
         let row = Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(selected ? trackAccent : Color.secondary).frame(width: 16)
+                Group {
+                    if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) } else { SongNote().frame(width: 13, height: 13) }
+                }
+                .foregroundStyle(selected ? trackAccent : Color.secondary).frame(width: 16)
                 Text(title).font(.system(size: 12.5, weight: selected ? .medium : .regular)).lineLimit(1)
                 Spacer(minLength: 0)
                 Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary)

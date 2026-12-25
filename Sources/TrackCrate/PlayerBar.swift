@@ -1,16 +1,41 @@
 import SwiftUI
 
+/// Two notes under one beam, which stand for songs. The system's symbols only have a single note.
+struct SongNote: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let place = CGAffineTransform(translationX: rect.midX - side / 2, y: rect.midY - side / 2).scaledBy(x: side, y: side)
+        func head(_ x: CGFloat, _ y: CGFloat) -> CGPath {
+            var turn = CGAffineTransform(translationX: x, y: y).rotated(by: -0.32)
+            return CGPath(ellipseIn: CGRect(x: -0.17, y: -0.13, width: 0.34, height: 0.26), transform: &turn)
+        }
+        // The stems end where the heads are widest.
+        let frame = CGMutablePath()
+        frame.move(to: CGPoint(x: 0.295, y: 0.823))
+        frame.addArc(tangent1End: CGPoint(x: 0.295, y: 0.15), tangent2End: CGPoint(x: 0.93, y: 0.015), radius: 0.055)
+        frame.addArc(tangent1End: CGPoint(x: 0.93, y: 0.015), tangent2End: CGPoint(x: 0.93, y: 0.693), radius: 0.045)
+        for (x, y) in [(0.93, 0.693), (0.85, 0.693), (0.85, 0.255), (0.375, 0.357), (0.375, 0.823)] { frame.addLine(to: CGPoint(x: x, y: y)) }
+        frame.closeSubpath()
+        return Path(frame.union(head(0.209, 0.845)).union(head(0.764, 0.715))).applying(place)
+    }
+}
+
 /// The picture of a song, taken from its video on YouTube.
 struct Cover: View {
     let video: String?
-    var glyph = "music.note"
+    /// Shown while there is no picture, instead of the note.
+    var glyph: String?
     var size: CGFloat = 14
 
     var body: some View {
         AsyncImage(url: video.flatMap { Engine.valid($0) ? URL(string: "https://i.ytimg.com/vi/\($0)/mqdefault.jpg") : nil }) { image in
             image.resizable().scaledToFill()
         } placeholder: {
-            Image(systemName: glyph).font(.system(size: size, weight: .light)).foregroundStyle(.tertiary)
+            Group {
+                if let glyph { Image(systemName: glyph).font(.system(size: size, weight: .light)) }
+                else { SongNote().frame(width: size * 1.15, height: size * 1.15) }
+            }
+            .foregroundStyle(.tertiary)
         }
     }
 }
