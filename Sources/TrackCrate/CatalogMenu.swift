@@ -151,9 +151,10 @@ struct SongList: View {
     let busy: Bool
     let download: (Favorite) -> Void
     let similar: (Favorite) -> Void
+    let play: (Favorite, [Favorite]) -> Void
     let openFolder: () -> Void
+    @ObservedObject var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var player = LocalPlayer()
 
     var body: some View {
         let exact = library.search(query)
@@ -170,7 +171,7 @@ struct SongList: View {
                         library.load()
                         Task { await library.sync() }
                     }
-                } else if let error = player.error ?? library.scanProblem {
+                } else if let error = library.scanProblem {
                     Text(error).lineLimit(1).foregroundStyle(.orange).help(error)
                 } else if library.items.isEmpty {
                     Text(library.syncing ? "正在读取音乐文件夹…" : "曲库里还没有歌")
@@ -196,8 +197,8 @@ struct SongList: View {
                         ForEach(songs) { song in
                             let file = library.audio(song)
                             SongRow(song: song, file: file, length: file.flatMap { library.local[$0]?.duration },
-                                    active: file != nil && player.file == file, playing: player.playing, busy: busy) {
-                                if let file { player.toggle(file) }
+                                    state: player.state(of: file.map(Tune.Source.file)), busy: busy) {
+                                play(song, songs)
                             } download: {
                                 download(song)
                             } similar: {
@@ -218,13 +219,6 @@ struct SongList: View {
         .disabled(!expanded)
         .allowsHitTesting(expanded)
         .accessibilityHidden(!expanded)
-        .onChange(of: expanded) { _, open in if !open { player.stop() } }
-        .onChange(of: library.file) { _, _ in player.stop() }
-        .onChange(of: query) { _, _ in
-            if let file = player.file, !songs.contains(where: { library.audio($0) == file }) { player.stop() }
-        }
-        .onDisappear { player.stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in player.stop() }
         .task(id: expanded ? [library.file.url, library.folder] : nil) {
             if expanded { await library.sync() }
         }
@@ -235,8 +229,7 @@ private struct SongRow: View {
     let song: Favorite
     let file: URL?
     let length: String?
-    let active: Bool
-    let playing: Bool
+    let state: Player.State
     let busy: Bool
     let toggle: () -> Void
     let download: () -> Void
@@ -244,7 +237,7 @@ private struct SongRow: View {
     @State private var hover = false
 
     var body: some View {
-        let pause = active && playing
+        let active = state != .idle, pause = state == .playing || state == .loading
         HStack(spacing: 6) {
             Button(action: toggle) {
                 HStack(spacing: 10) {

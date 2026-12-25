@@ -43,6 +43,7 @@ struct SongResult: Identifiable {
 @MainActor final class Downloader: ObservableObject {
     let settings: AppSettings
     let collection: TrackCollection
+    let player: Player
     @Published var tools = Tools()
     @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
         didSet {
@@ -72,6 +73,10 @@ struct SongResult: Identifiable {
     /// The lines of a playlist that haven't been searched yet.
     @Published var playlist: [String] = []
     private var playlistInfo: TrackList?
+    private var playlistName = ""
+    /// Where the songs of a batch go besides the catalog.
+    enum Destination: Equatable { case playlist(UUID), new(String) }
+    @Published var destination: Destination?
     /// One result lists its versions, several are a batch with one version each.
     @Published var results: [SongResult] = []
     /// The chosen lines of `playlist`, or songs of a batch.
@@ -81,6 +86,8 @@ struct SongResult: Identifiable {
     @Published var stopping = false
     @Published var entries: [Entry] = []
     @Published var active: Song.ID?
+    /// The song of the catalog that is being downloaded.
+    @Published private(set) var activeItem: UUID?
     @Published var failures: [Song.ID: String] = [:]
     @Published var current = 0
     /// Songs this job has saved so far.
@@ -97,7 +104,9 @@ struct SongResult: Identifiable {
     private var cancellation: JobCancellation?
 
     private var input: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var isPlaylist: Bool { Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
+    /// A link to a playlist on YouTube, which says exactly which videos are in it.
+    var isPlaylistLink: Bool { Engine.playlistID(input) != nil }
+    var isPlaylist: Bool { isPlaylistLink || Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
     var isBatch: Bool { results.count > 1 }
     /// Guesses for one song of the catalog, which can only be one of them.
     var choosesOne: Bool { isBatch && results.contains { $0.item != nil } }
@@ -132,18 +141,63 @@ struct SongResult: Identifiable {
         if !playlist.isEmpty { return "搜索 \(selected.count) 首" }
         if asksAgent { return "请 \(agentName) 找歌" }
         if hasClues { return "按线索找歌" }
+        if isPlaylistLink { return "读取歌单" }
         // A YouTube link already names one recording.
         return Engine.links(note) != nil ? "下载" : "搜索"
     }
 
     init(settings: AppSettings, collection: TrackCollection? = nil,
-         review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm },
+         player: Player? = nil, review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm },
          readVideo: @escaping (VideoSource) async throws -> VideoClues = { try await $0.read() }) {
         self.settings = settings
         self.readVideo = readVideo
         self.review = review
         self.collection = collection ?? TrackCollection()
+        self.player = player ?? Player()
+        self.player.resolve = { [weak self] id in
+            guard let self else { throw CancellationError() }
+            return try await self.aside { try $0.streams(id) }
+        }
+        self.player.convert = { [weak self] file in try? await self?.aside { try $0.playable(file) } }
         refresh()
+    }
+
+    /// Work for the player, which goes on beside a search or a download.
+    private func aside<T: Sendable>(_ work: @escaping (Engine) throws -> T) async throws -> T {
+        let engine = Engine(tools: tools, backend: "", root: collection.folder, config: settings.engineConfig, report: { _ in })
+        let stop = engine.cancellation
+        return try await withTaskCancellationHandler {
+            try await Task.detached { try work(engine) }.value
+        } onCancel: { stop.cancel() }
+    }
+
+    // MARK: Listening
+
+    /// A version that was found. It is played from the disk when it is there, otherwise from YouTube.
+    func tune(_ song: Song) -> Tune {
+        let file = collection.download(of: song.link)
+        return Tune(source: file.map(Tune.Source.file) ?? .video(song.id), title: song.title, artist: song.channel, seconds: song.duration, video: song.id)
+    }
+
+    /// A song of the catalog, nil when there is no file to play.
+    func tune(_ item: Favorite) -> Tune? {
+        guard let file = collection.audio(item) else { return nil }
+        return Tune(source: .file(file), title: item.title, artist: item.artist, seconds: collection.local[file]?.seconds, video: collection.video(item))
+    }
+
+    /// A version may have been downloaded while it was being listened to.
+    func sound(_ song: Song) -> Player.State {
+        let streamed = player.state(of: .video(song.id))
+        return streamed == .idle ? player.state(of: collection.download(of: song.link).map(Tune.Source.file)) : streamed
+    }
+
+    func listen(_ song: Song) {
+        if player.state(of: .video(song.id)) == .idle { player.toggle(tune(song)) } else { player.toggle() }
+    }
+
+    /// Play a song of the catalog. The other songs of the list it was chosen from follow.
+    func play(_ item: Favorite, in list: [Favorite]) {
+        if let tune = tune(item) { player.toggle(tune, in: list.compactMap(self.tune)) }
     }
 
     func refresh() {
@@ -177,6 +231,8 @@ struct SongResult: Identifiable {
     func catalogChanged() {
         options.references = []
         target = nil
+        destination = nil
+        player.stop()
         if results.contains(where: { $0.item != nil }) { clear() }
     }
 
@@ -201,6 +257,9 @@ struct SongResult: Identifiable {
         entries = []
         failures = [:]
         status = ""
+        destination = nil
+        playlistInfo = nil
+        playlistName = ""
     }
 
     func reveal() {
@@ -277,6 +336,7 @@ struct SongResult: Identifiable {
             job = nil
             cancellation = nil
             active = nil
+            activeItem = nil
             stopping = false
             working = false
         }
@@ -395,6 +455,18 @@ struct SongResult: Identifiable {
     /// Text on screen is recognized roughly, so those lines wait for a look before they are searched.
     func readPlaylist(frames: Bool = false) {
         let text = input, limit = settings.maxBatchSize
+        if let id = Engine.playlistID(text) {
+            return run("正在读取歌单…") { engine in
+                let list = try await Self.inBackground { try engine.playlist(id) }
+                try engine.cancellation.check()
+                self.playlistName = list.title
+                self.destination = .new(self.suggestedName)
+                self.results = list.songs.map { SongResult(query: $0.title, songs: [$0], pick: $0.id, certain: true) }
+                self.selected = Set(self.results.indices.filter { self.collection.download(of: list.songs[$0].link) == nil }.prefix(limit))
+                self.status = [list.title.isEmpty ? "" : "「\(list.title)」", "\(list.songs.count) 首", list.songs.count > limit ? "一次最多下载 \(limit) 首" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+        }
         run("正在读取歌单…") { engine in
             let list: TrackList
             let pasted = Bili.timedRows(text)
@@ -537,17 +609,30 @@ struct SongResult: Identifiable {
     /// Download a song that is only noted in the catalog. Without a link to its recording it is searched for first.
     func fetch(_ item: Favorite) {
         guard !working && !testing else { return }
+        if let job = direct(item) { return download([job], fromInput: false) }
+        search(for: item, replacing: collection.audio(item) != nil)
+    }
+
+    /// Download the songs that need no search.
+    func fetch(_ items: [Favorite]) {
+        download(Array(items.compactMap(direct).prefix(settings.maxBatchSize)), fromInput: false)
+    }
+
+    /// The song's link says exactly what to download.
+    func isDirect(_ item: Favorite) -> Bool { direct(item) != nil }
+
+    private func direct(_ item: Favorite) -> Download? {
         let source = item.sources.first { $0.seconds == nil }?.link
         // The link was changed after a file was downloaded. The new version goes first.
         let replacing = collection.audio(item) != nil
         if let id = (item.recording ?? source).flatMap(Engine.videoID) {
-            return download([Download(key: id, query: item.title, item: item.id, replacing: replacing)], fromInput: false)
+            return Download(key: id, query: item.title, item: item.id, replacing: replacing)
         }
         // One part of a longer video can't be told from the video's ID, so that song is searched for.
         if let link = item.recording?.absoluteString, let bv = Bili.id(link), link.wholeMatch(of: /.*[?&]p=(?!1\b)\d+.*/) == nil {
-            return download([Download(key: bv, query: item.title, bilibili: true, item: item.id, replacing: replacing)], fromInput: false)
+            return Download(key: bv, query: item.title, bilibili: true, item: item.id, replacing: replacing)
         }
-        search(for: item, replacing: replacing)
+        return nil
     }
 
     /// Look for another version of a song in the catalog.
@@ -591,16 +676,24 @@ struct SongResult: Identifiable {
 
     private func download(_ jobs: [Download], fromInput: Bool = true) {
         guard !jobs.isEmpty else { return }
+        // The whole list goes into the playlist, with the songs of it that were here before.
+        let destination = destination
+        let listed = fromInput && isBatch && destination != nil
+            ? results.indices.compactMap { index in results[index].picked?.link.flatMap { selected.contains(index) || collection.download(of: $0) != nil ? $0 : nil } } : []
         run("准备下载…") { engine in
             guard jobs.count <= self.settings.maxBatchSize else { throw Failure("一次最多 \(self.settings.maxBatchSize) 首，请分批添加") }
             var saved = [Entry](), failed = [Entry]()
             // Stopping keeps what was finished.
-            defer { if self.results.isEmpty { self.entries = failed + saved } }
+            defer {
+                if !listed.isEmpty { self.fileAway(listed.compactMap { self.collection.item(for: self.collection.download(of: $0))?.id }, in: destination) }
+                if self.results.isEmpty { self.entries = failed + saved }
+            }
             self.total = jobs.count
             for job in jobs {
                 try engine.cancellation.check()
                 self.current += 1
                 self.active = job.key
+                self.activeItem = job.item
                 self.failures[job.key] = nil
                 self.status = "正在下载 · " + job.query
                 do {
@@ -720,6 +813,30 @@ struct SongResult: Identifiable {
             try collection.add(songs)
             entries = []
             status = "已记进「\(collection.file.name)」\(songs.count) 首，还没下载"
+            if isBatch || !playlist.isEmpty {
+                fileAway(songs.compactMap { song in collection.items.first { $0.includes(song) }?.id }, in: destination)
+            }
+        } catch { collectionError = error.localizedDescription }
+    }
+
+    // MARK: Playlists
+
+    /// The name of the playlist or video the songs on screen come from.
+    var suggestedName: String {
+        let name = playlistName.isEmpty ? playlistInfo?.videoTitle ?? "" : playlistName
+        return name.isEmpty ? "歌单 " + Date().formatted(.iso8601.month().day()) : String(name.prefix(60))
+    }
+
+    private func fileAway(_ songs: [UUID], in place: Destination?) {
+        guard let place, !songs.isEmpty else { return }
+        do {
+            switch place {
+            case .playlist(let id): try collection.put(songs, in: id)
+            case .new(let name):
+                let list = try collection.makePlaylist(name, songs: songs)
+                // The next songs of this list go to the same place.
+                if destination == place { destination = .playlist(list) }
+            }
         } catch { collectionError = error.localizedDescription }
     }
 }

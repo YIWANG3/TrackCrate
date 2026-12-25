@@ -235,6 +235,61 @@ struct Engine {
         let ids = lines.compactMap{line in URL(string:line).flatMap{["http","https"].contains($0.scheme) ? videoID($0) : nil}}
         return ids.isEmpty || ids.count != lines.count ? nil : ids
     }
+    /// The playlist a YouTube link leads to. One to a video inside a playlist is about that video.
+    static func playlistID(_ note:String) -> String? {
+        let text = note.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard let url = URL(string:text), ["http","https"].contains(url.scheme), videoID(url) == nil,
+              ["youtube.com","www.youtube.com","music.youtube.com","m.youtube.com"].contains(url.host?.lowercased() ?? ""),
+              let id = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "list"})?.value,
+              id.range(of:#"^[A-Za-z0-9_-]{10,80}$"#,options:.regularExpression) != nil else {return nil}
+        return id
+    }
+    func playlist(_ id:String) throws -> (title:String,songs:[Song]) {
+        let options = yt.filter{$0 != "--no-playlist"}+["--flat-playlist","--playlist-end","200","-J","--"]
+        let data = try parse(run("yt-dlp",options+["https://www.youtube.com/playlist?list="+id]))
+        var songs = [Song]()
+        for row in data["entries"] as? [Object] ?? [] {
+            guard let key = row["id"] as? String, Self.valid(key), let title = row["title"] as? String,
+                  !["[Private video]","[Deleted video]"].contains(title), !songs.contains(where:{$0.id == key}) else {continue}
+            songs.append(Song(id:key,title:title,channel:row["channel"] as? String ?? row["uploader"] as? String ?? "",
+                              duration:(row["duration"] as? NSNumber)?.doubleValue))
+        }
+        guard !songs.isEmpty else {throw Failure("这个歌单里没有能下载的歌，它可能是私密的")}
+        return (data["title"] as? String ?? "",songs)
+    }
+    /// Where the sound of a video can be streamed from, to listen before downloading it. The likeliest to work comes first:
+    /// YouTube often refuses the plain audio file to anything but its own player.
+    func streams(_ id:String) throws -> [URL] {
+        guard Self.valid(id) else {throw Failure("视频 ID 无效")}
+        let formats = try parse(run("yt-dlp",yt+["-J","--",youtube+id],timeout:40))["formats"] as? [Object] ?? []
+        func best(_ fits:(_ way:String,_ ext:String,_ video:Bool,_ sound:Bool) -> Bool) -> URL? {
+            // From worst to best, and the original language after dubbed ones.
+            formats.last {
+                fits($0["protocol"] as? String ?? "",$0["ext"] as? String ?? "",$0["vcodec"] as? String != "none",$0["acodec"] as? String != "none")
+            }.flatMap{$0["url"] as? String}.flatMap(URL.init(string:))
+        }
+        let found = [best{way,_,video,sound in way.hasPrefix("m3u8") && !video && sound},best{way,ext,video,sound in way == "https" && ext == "mp4" && video && sound},
+                     best{way,ext,video,_ in way == "https" && ext == "m4a" && !video},best{way,_,_,sound in way.hasPrefix("m3u8") && sound}]
+        let list = found.compactMap{$0}.filter{$0.scheme == "https"}.reduce(into:[URL]()) {if !$0.contains($1) {$0.append($1)}}
+        guard !list.isEmpty else {throw Failure("这个版本暂时不能试听")}
+        return list
+    }
+    /// The same sound in a container the system knows, next to nothing to wait for. Rare codecs are decoded instead.
+    func playable(_ file:URL) throws -> URL {
+        let base = fm.temporaryDirectory.appendingPathComponent("trackcrate-"+UUID().uuidString)
+        let input = ["-v","error","-y","-protocol_whitelist","file","-i",file.path,"-map","0:a:0"]
+        for (format,codec) in [("mp4","copy"),("wav","pcm_s16le")] {
+            let other = base.appendingPathExtension(format)
+            do {
+                _ = try run("ffmpeg",input+["-c:a",codec,"-f",format,other.path],timeout:60)
+                return other
+            } catch {
+                try? fm.removeItem(at:other)
+                try cancellation.check()
+            }
+        }
+        throw Failure("无法播放这个文件")
+    }
     /// A song to search for.
     struct Wanted {
         let query:String

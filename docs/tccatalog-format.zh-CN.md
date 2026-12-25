@@ -25,7 +25,7 @@
 | `asset_files` | 文件路径，`role` 为 `primary` |
 | `image_lookup_registry` | 每个文件一行 `unmatched`，AfterFrame 的列表靠它显示素材 |
 | `asset_tags` | 文件里的风格标签，`source` 为 `file` |
-| `collections`、`collection_items` | 表已建好，目前是空的 |
+| `collections`、`collection_items` | 歌单，`kind` 是 `manual`。`collection_items` 里是歌单中已下载歌曲的文件，每首歌一个。没下载的歌和顺序在 `tc_playlist_tracks` |
 | `deleted_files` | 从曲库移除、但文件仍在的歌，扫描时不会再加回来 |
 
 - `fingerprint` 是文件前后各 64 KB、`head-tail` 和文件大小的 SHA-1，不超过 64 KB 的文件只读一次。`asset_id` 是 `audio_` 加上 `指纹:路径` 的 SHA-1 前 24 位。两者都与 AfterFrame 自己算出来的相同。
@@ -48,6 +48,7 @@
 | --- | --- |
 | `tc_info` | `format_version`、`catalog_uuid`、`music_folder`，以及 `music_root`：上次扫描时音乐文件夹的绝对路径，用来发现搬家 |
 | `tc_tracks` | 每首歌一行：歌名、艺人、专辑、备注、版本链接、发现来源、排序和加入时间 |
+| `tc_playlist_tracks` | 歌单里有哪些歌，按 `position` 排。`collection_id` 指向 `collections`，没下载的歌也在里面。早期的曲库没有这张表，第一次建歌单时加上 |
 | `tc_track_files` | 歌和文件的对应关系。没有对应文件的歌就是“未下载” |
 
 `sources_json` 是数组，每项有 `caption`，以及可选的 `link` 和 `seconds`（来源视频里的秒数）。

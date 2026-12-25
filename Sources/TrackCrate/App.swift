@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @StateObject private var settings: AppSettings
     @StateObject private var downloader: Downloader
     @StateObject private var windowManager: WindowManager
+    @StateObject private var player: Player
 
     init() {
         let appSettings = AppSettings()
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _settings = StateObject(wrappedValue: appSettings)
         _downloader = StateObject(wrappedValue: appDownloader)
         _windowManager = StateObject(wrappedValue: manager)
+        _player = StateObject(wrappedValue: appDownloader.player)
         delegate.windowManager = manager
     }
 
@@ -54,6 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             Button("打开音乐文件夹") {
                 downloader.reveal()
+            }
+            if let tune = player.tune {
+                Divider()
+                // Music goes on when the windows are closed.
+                Button((player.playing ? "暂停 " : "继续播放 ") + String(tune.title.prefix(40))) { player.toggle() }
+                Button("停止播放") { player.stop() }
             }
             Divider()
             Button(settings.windowMode == .notch ? "切换为页面悬浮" : "切换为顶部刘海吸顶") {

@@ -27,7 +27,9 @@ func checkFlow(settings: AppSettings) throws {
     // Searching for SongN finds vidNNNN___0 to vidNNNN___9. Versions ending in 9 can't be downloaded.
     try script("yt-dlp", """
     out=; for last; do [ "$out" = next ] && out="$last"; [ "$last" = -o ] && out=next; done
+    case " $* " in *" -o "*|*--skip-download*) ;; *" -J "*watch*) echo '{"formats":[{"url":"https://h/dub","protocol":"m3u8_native","ext":"mp4","vcodec":"none"},{"url":"https://h/audio","protocol":"m3u8_native","ext":"mp4","vcodec":"none"},{"url":"https://h/opus","protocol":"https","ext":"webm","vcodec":"none","acodec":"opus"},{"url":"https://h/file","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a"},{"url":"https://h/both","protocol":"https","ext":"mp4","vcodec":"avc1","acodec":"mp4a"},{"url":"https://h/silent","protocol":"https","ext":"mp4","vcodec":"avc1","acodec":"none"}]}'; exit;; esac
     case "$last" in
+    *playlist?list=*) echo '{"title":"Road Trip","entries":[{"id":"vid0061___0","title":"One","channel":"C","duration":200},{"id":"vid0061___0","title":"Again"},{"id":"vid0062___0","title":"[Private video]"},{"id":"vid0063___0","title":"Two","duration":210},{"id":"vid0064___9","title":"Three"},{"id":"bad"}]}';;
     ytsearch*:*Slow*) sleep 20;;
     ytsearch*:*Broken*) echo '{"entries":[]}';;
     ytsearch*:*) echo "$last" >> '\(searches.path)'
@@ -47,7 +49,7 @@ func checkFlow(settings: AppSettings) throws {
 
     let library = TrackCollection(at: temp.appendingPathComponent("flow.tccatalog"), folder: folder)
     var reads = 0
-    let model = Downloader(settings: settings, collection: library, review: { { _, _ in true } }, readVideo: { source in
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), review: { { _, _ in true } }, readVideo: { source in
         reads += 1
         guard source == .bili("BV12g4y137UA", page: 1) else { throw Failure("offline") }
         return VideoClues(label: "B 站简介", title: "Trip", rows: ["00:00 Song41", "03:18 Song42", "06:00 Song43"])
@@ -446,4 +448,54 @@ func checkFlow(settings: AppSettings) throws {
     model.options = SearchOptions()
     model.note = ""
     print("PASS: a wanted version survives a changed search, one guess per song, late text and hidden conditions stay out")
+
+    let addresses = try Engine(tools: model.tools, backend: "", root: temp, report: { _ in }).streams("vid0001___0")
+    precondition(addresses.map(\.lastPathComponent) == ["audio", "both", "file"], "Streamed sound first, never a picture without sound")
+
+    // A playlist on YouTube becomes a playlist here. A link to one video in it is only about that video.
+    let list = "https://www.youtube.com/playlist?list=PLabcdefghij1234"
+    precondition(Engine.playlistID("https://www.youtube.com/watch?v=vid0061___0&list=PLabcdefghij1234") == nil && Engine.playlistID(list) != nil)
+    precondition(Engine.playlistID("https://example.com/playlist?list=PLabcdefghij1234") == nil && Engine.playlistID("https://www.youtube.com/playlist?list=--exec") == nil)
+    settings.autoClearInput = false
+    settings.maxBatchSize = 20
+    model.forget()
+    model.note = list
+    precondition(model.action == "读取歌单")
+    let already = try library.add([Favorite(title: "Mine", recording: URL(string: youtube + "vid0061___0"))])
+    model.fetch(library.items.first { $0.id == already }!)
+    finish("a song of the list that is here already")
+    submit(list)
+    precondition(model.results.map(\.query) == ["One", "Two", "Three"] && model.selected == [1, 2], "What is here isn't downloaded again")
+    precondition(model.destination == .new("Road Trip") && library.playlists.isEmpty)
+    model.submit()
+    finish("playlist download")
+    let trip = library.playlists.first!
+    func names(_ list: Playlist) -> [String] { list.songs.compactMap { id in library.items.first { $0.id == id }?.title } }
+    precondition(library.playlists.count == 1 && trip.name == "Road Trip" && names(trip) == ["Mine", "Video vid0063___0"], "In the order of the list, with the song that was here")
+    precondition(model.failures.keys.first == "vid0064___9" && model.destination == .playlist(trip.id))
+    model.destination = nil
+    model.selected = [2]
+    model.keepInput()
+    precondition(library.playlists[0].songs.count == 2, "Only into a playlist when asked to")
+    model.destination = .playlist(trip.id)
+    model.keepInput()
+    precondition(library.playlists.count == 1 && library.playlists[0].songs.count == 3)
+    settings.autoClearInput = true
+    submit("00:00 Song71\n01:00 Song72\n02:00 Song73")
+    precondition(model.results.count == 3 && model.destination == nil && model.suggestedName.hasPrefix("歌单 "))
+    model.destination = .new("Road Trip")
+    model.submit()
+    finish("a pasted list into a new playlist")
+    precondition(library.playlists.map(\.name) == ["Road Trip", "Road Trip 2"] && library.playlists[1].songs.count == 3)
+    precondition(model.results.isEmpty && model.destination == nil && model.note.isEmpty, "The next list starts without a playlist")
+    // Several noted songs whose links say what to download need no search.
+    let soFar = lines(searches)
+    try library.add([Favorite(title: "N1", recording: URL(string: youtube + "vid0081___0")), Favorite(title: "N2", recording: URL(string: youtube + "vid0082___0")), Favorite(title: "N3")])
+    let missing = library.items.filter { library.audio($0) == nil && ["N1", "N2", "N3"].contains($0.title) }
+    model.fetch(missing)
+    finish("several noted songs")
+    precondition(lines(searches) == soFar && missing.filter { item in library.items.first { $0.id == item.id }.flatMap(library.audio) == nil }.map(\.title) == ["N3"])
+    precondition(model.tune(library.items.first { $0.title == "N3" }!) == nil && model.tune(library.items.first { $0.title == "N1" }!)?.video == "vid0081___0")
+    precondition(model.tune(Song(id: "vid0081___0", title: "N1", channel: "")).isPreview == false && model.tune(Song(id: "vid0081___1", title: "N1", channel: "")).isPreview)
+    print("PASS: YouTube playlists, saving a list into a new or existing playlist, several noted songs at once")
 }

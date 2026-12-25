@@ -286,6 +286,7 @@ final class WindowManager: ObservableObject {
     }
 
     func hideMainWindow() {
+        downloader.player.stopPreview()
         if settings.windowMode == .notch {
             collapseNotch()
         } else {
@@ -311,6 +312,7 @@ final class WindowManager: ObservableObject {
     func collapseNotch() {
         guard settings.windowMode == .notch, let panel = mainPanel else { return }
         retractTask?.cancel()
+        downloader.player.stopPreview()
         localTracksExpanded = false
         optionsExpanded = false
         if notchExpanded {
@@ -339,19 +341,25 @@ final class WindowManager: ObservableObject {
 
     func openCollection() {
         let library = downloader.collection
-        if library.selection == nil { library.selection = library.items.first?.id }
+        if library.selection.isEmpty, let first = library.visible.first { library.selection = [first.id] }
         Task { await library.sync() }
         if collectionWindow == nil {
             // Looks like the other panels, but stays among the ordinary windows.
-            let window = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 830, height: 560))
+            let window = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640))
             window.isFloatingPanel = false
             window.level = .normal
             window.collectionBehavior = [.managed, .participatesInCycle]
             library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
-            window.minSize = NSSize(width: 680, height: 400)
+            window.minSize = NSSize(width: 720, height: 420)
             let host = PanelHost(rootView: CollectionView(
-                library: library, model: downloader, settings: settings,
+                library: library, model: downloader, player: downloader.player, settings: settings,
                 onInbox: { [weak self] in self?.showMainWindow() },
+                onSimilar: { [weak self] song in
+                    guard let self else { return }
+                    self.downloader.similar(to: song)
+                    self.optionsExpanded = true
+                    self.showMainWindow()
+                },
                 onSettings: { [weak self] in self?.openSettings() },
                 onClose: { [weak self] in self?.collectionWindow?.close() }
             ))

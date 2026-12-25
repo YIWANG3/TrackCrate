@@ -120,6 +120,7 @@ struct CatalogFile: Equatable, Sendable {
         var folder: URL
         var items: [Favorite] = []
         var local: [URL: LocalTrack] = [:]
+        var playlists: [Playlist] = []
     }
 
     /// Something the user did to a file, which a scan of the folder can't know.
@@ -272,14 +273,16 @@ struct CatalogFile: Equatable, Sendable {
 
     func read() throws -> Contents {
         // Understanding the rows takes longer than getting them, and a save would wait for it.
-        let (folder, songs, assets) = try use { db in
+        let (folder, songs, assets, playlists) = try use { db in
             (try folder(db), try songs(db),
-             try db.rows("SELECT canonical_path, metadata_json FROM assets WHERE asset_type='audio' AND exists_on_disk=1"))
+             try db.rows("SELECT canonical_path, metadata_json FROM assets WHERE asset_type='audio' AND exists_on_disk=1"),
+             try playlists(db))
         }
         let tracks = assets.compactMap { row in
             (row["canonical_path"] as? String).flatMap { LocalTrack(path: $0, metadata: row["metadata_json"] as? String ?? "") }
         }
-        return Contents(folder: folder, items: items(songs), local: Dictionary(tracks.map { ($0.file, $0) }, uniquingKeysWith: { $1 }))
+        return Contents(folder: folder, items: items(songs), local: Dictionary(tracks.map { ($0.file, $0) }, uniquingKeysWith: { $1 }),
+                        playlists: playlists)
     }
 
     private func songs(_ db: Database) throws -> (rows: [Object], files: [Object]) {
@@ -303,6 +306,74 @@ struct CatalogFile: Equatable, Sendable {
                             sources: sources.filter { $0.link.map(Discovery.webURL) ?? true }, files: files[key],
                             created: Date(timeIntervalSince1970: row["created"] as? Double ?? 0))
         }
+    }
+
+    // MARK: Playlists
+
+    /// Catalogs from before there were playlists don't have this table. It is added with the first one.
+    private static let playlistTable = """
+        CREATE TABLE IF NOT EXISTS tc_playlist_tracks (
+            collection_id TEXT NOT NULL REFERENCES collections(collection_id) ON DELETE CASCADE,
+            track_id TEXT NOT NULL REFERENCES tc_tracks(track_id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (collection_id, track_id)
+        )
+        """
+
+    private func hasPlaylists(_ db: Database) throws -> Bool {
+        try !db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tc_playlist_tracks'").isEmpty
+    }
+
+    private func playlists(_ db: Database) throws -> [Playlist] {
+        guard try hasPlaylists(db) else { return [] }
+        let songs = Dictionary(grouping: try db.rows("SELECT collection_id, track_id FROM tc_playlist_tracks ORDER BY position, rowid")) {
+            $0["collection_id"] as? String ?? ""
+        }
+        return try db.rows("SELECT collection_id, name FROM collections WHERE kind='manual' ORDER BY sort_order, rowid").compactMap { row in
+            guard let key = row["collection_id"] as? String, let id = UUID(uuidString: key) else { return nil }
+            return Playlist(id: id, name: row["name"] as? String ?? "",
+                            songs: (songs[key] ?? []).compactMap { ($0["track_id"] as? String).flatMap(UUID.init) })
+        }
+    }
+
+    func save(_ playlists: [Playlist]) throws {
+        try use(writing: true) { db in try db.transaction {
+            try db.run(Self.playlistTable)
+            let before = Dictionary(uniqueKeysWithValues: try self.playlists(db).map { ($0.id, $0) })
+            for id in before.keys where !playlists.contains(where: { $0.id == id }) {
+                try db.run("DELETE FROM collections WHERE collection_id=?", [id.uuidString])
+            }
+            for (place, list) in playlists.enumerated() {
+                let key = list.id.uuidString
+                try db.run("""
+                    INSERT INTO collections (collection_id, name, kind, sort_order) VALUES (?, ?, 'manual', ?)
+                    ON CONFLICT(collection_id) DO UPDATE SET name=excluded.name, sort_order=excluded.sort_order, updated_at=CURRENT_TIMESTAMP
+                    WHERE name<>excluded.name OR sort_order<>excluded.sort_order
+                    """, [key, list.name, place])
+                guard before[list.id]?.songs != list.songs else { continue }
+                try db.run("DELETE FROM tc_playlist_tracks WHERE collection_id=?", [key])
+                for (position, song) in list.songs.enumerated() {
+                    // A song may have been removed by another copy of the app.
+                    try db.run("""
+                        INSERT OR IGNORE INTO tc_playlist_tracks (collection_id, track_id, position)
+                        SELECT ?, track_id, ? FROM tc_tracks WHERE track_id=?
+                        """, [key, position, song.uuidString])
+                }
+            }
+            try fillCollections(db)
+        } }
+    }
+
+    /// AfterFrame's collections hold files. They get the file each song of a playlist plays.
+    private func fillCollections(_ db: Database) throws {
+        guard try hasPlaylists(db) else { return }
+        let wanted = """
+            SELECT p.collection_id, f.asset_id FROM tc_playlist_tracks p
+            JOIN tc_track_files t ON t.rowid = (SELECT MIN(rowid) FROM tc_track_files WHERE track_id=p.track_id)
+            JOIN asset_files f ON f.path=t.path
+            """
+        try db.run("DELETE FROM collection_items WHERE (collection_id, asset_id) NOT IN (\(wanted))")
+        try db.run("INSERT OR IGNORE INTO collection_items (collection_id, asset_id) \(wanted)")
     }
 
     /// Write what changed between two versions of the list and leave every other row alone.
@@ -350,6 +421,7 @@ struct CatalogFile: Equatable, Sendable {
             }
             try drop(path, db)
         }
+        try fillCollections(db)
     }
 
     private func drop(_ path: String, _ db: Database) throws {
@@ -415,7 +487,7 @@ struct CatalogFile: Equatable, Sendable {
                 .sorted { $0.stamp.modified < $1.stamp.modified }
             Self.adopt(unknown, claimed, present: local, into: &items)
             try write(old: old, new: items, db)
-            return Contents(folder: start.folder, items: items, local: local)
+            return Contents(folder: start.folder, items: items, local: local, playlists: try playlists(db))
         } }
     }
 
@@ -629,7 +701,8 @@ struct CatalogFile: Equatable, Sendable {
             path TEXT NOT NULL,
             PRIMARY KEY (track_id, path)
         )
-        """
+        """,
+        playlistTable
     ]
 }
 

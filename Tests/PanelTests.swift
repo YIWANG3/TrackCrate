@@ -18,7 +18,7 @@ struct PanelTests {
         try fm.createDirectory(at: temp, withIntermediateDirectories: true)
         let place = temp.appendingPathComponent("test.tccatalog")
         let collection = TrackCollection(at: place, folder: folder)
-        let model = Downloader(settings: settings, collection: collection)
+        let model = Downloader(settings: settings, collection: collection, player: Player(silent: true))
         let manager = WindowManager(settings: settings, downloader: model)
         manager.setupMainWindow()
         let panel = NSApp.windows.compactMap { $0 as? LiquidPanel }.first!
@@ -238,40 +238,108 @@ struct PanelTests {
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }
-        if model.tools.find("ffplay") != nil && model.tools.find("ffmpeg") != nil {
-            try testLocalPlayer(folder: folder, tools: model.tools)
-        }
+        if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }
     }
 
-    @MainActor static func testLocalPlayer(folder: URL, tools: Tools) throws {
-        // Only use silent test files, including when the machine has speakers.
-        setenv("SDL_AUDIODRIVER", "dummy", 1)
+    /// Silent files and a muted player, also when the machine has speakers.
+    @MainActor static func testPlayer(folder: URL, tools: Tools) throws {
         let engine = Engine(tools: tools, backend: "", root: folder, report: { _ in })
-        let a = folder.appendingPathComponent("test.opus")
-        let b = folder.appendingPathComponent("other.opus")
-        _ = try engine.run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=d=1.5", "-c:a", "libopus", a.path])
-        try fm.copyItem(at: a, to: b)
-        let player = LocalPlayer()
+        func silence(_ name: String, _ seconds: Double) throws -> URL {
+            let file = folder.appendingPathComponent(name)
+            let codec = file.pathExtension == "opus" ? "libopus" : "aac"
+            _ = try engine.run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=d=\(seconds)", "-c:a", codec, file.path])
+            return file
+        }
+        let a = Tune(source: .file(try silence("a.opus", 30)), title: "A"), b = Tune(source: .file(try silence("b.m4a", 1.2)), title: "B")
+        let c = Tune(source: .file(try silence("c.opus", 1.2)), title: "C"), stream = try silence("stream.m4a", 30)
+        let player = Player(silent: true)
         defer { player.stop() }
-        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        var converted = [URL](), asked = [String]()
+        player.convert = { file in
+            let other = try? await Task.detached { try engine.playable(file) }.value
+            if let other { converted.append(other) }
+            return other
+        }
+        player.resolve = { id in
+            asked.append(id)
+            if id == "SLOW" { try await Task.sleep(for: .seconds(5)) }
+            if id == "GONE" { throw Failure("offline") }
+            // The first address is refused, like YouTube does with some.
+            return [folder.appendingPathComponent("refused.m4a"), stream]
+        }
+        func wait(_ label: String, _ limit: Double = 8, until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(limit)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            precondition(done(), label)
+        }
+
+        // Opus gets a container with an exact length, so progress and seeking are right.
         player.toggle(a)
-        wait(0.35)
-        precondition(player.file == a && player.playing)
+        precondition(player.state(of: a.source) == .loading && player.state(of: b.source) == .idle && player.state(of: nil) == .idle)
+        wait("playing") { player.state(of: a.source) == .playing && player.clock.time > 0 }
+        wait("length") { abs(player.clock.length - 30) < 0.2 }
+        precondition(converted.count == 1 && converted[0].pathExtension == "mp4")
         player.toggle(a)
-        wait(0.25)
-        precondition(player.file == a && !player.playing)
-        player.toggle(a)
-        precondition(player.file == a && player.playing)
-        player.toggle(b)
-        wait(0.3)
-        precondition(player.file == b && player.playing)
+        precondition(player.state(of: a.source) == .paused)
+        player.seek(to: 20)
+        wait("seeked") { abs(player.clock.time - 20) < 0.1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        precondition(abs(player.clock.time - 20) < 0.1 && !player.playing, "A pause stays a pause")
+        player.toggle()
+        wait("resumed") { player.clock.time > 20.2 }
+        player.seek(to: 500)
+        precondition(player.clock.time < 30 && player.clock.time > 29)
+
+        // One after the other. The last one ends it, and nothing is left behind.
         player.stop()
-        precondition(player.file == nil && !player.playing)
+        precondition(player.tune == nil && !fm.fileExists(atPath: converted[0].path))
+        player.toggle(b, in: [a, b, c])
+        precondition(player.hasPrevious && player.hasNext)
+        wait("the next one follows") { player.tune == c }
+        precondition(!player.hasNext && player.hasPrevious)
+        wait("the end") { player.tune == nil }
+        precondition(!player.playing && player.error == nil && converted.count == 2 && !fm.fileExists(atPath: converted[1].path))
+        player.play(a, in: [a, b, c])
+        player.previous()
+        precondition(player.tune == a, "There is nothing before the first")
+        player.next()
+        precondition(player.tune == b)
+        player.previous()
+        precondition(player.tune == a)
+
+        // A version on YouTube: its address is asked for once, and the length comes from the search.
+        let video = Tune(source: .video("VIDEO"), title: "V", seconds: 12)
+        player.toggle(video)
+        precondition(player.clock.length == 12 && player.tune?.isPreview == true)
+        wait("streaming") { player.state(of: video.source) == .playing && player.clock.time > 0 }
+        precondition(player.clock.length == 12)
+        player.seek(to: 11.5)
+        wait("the end of the version") { player.tune == nil }
+        player.toggle(video)
+        wait("streaming again") { player.state(of: video.source) == .playing }
+        precondition(asked == ["VIDEO"])
+        player.stopPreview()
+        precondition(player.tune == nil)
+
+        // Choosing another one while the first is still being looked up.
+        player.toggle(Tune(source: .video("SLOW"), title: "S"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        player.toggle()
+        precondition(player.state(of: .video("SLOW")) == .paused)
         player.toggle(a)
-        wait(2.5)
-        precondition(player.file == nil && !player.playing && player.error == nil)
-        player.toggle(folder.appendingPathComponent("missing.mp3"))
-        precondition(!player.playing && player.error != nil)
-        print("PASS: silent Opus playback, pause, resume, switching, stop, completion and missing files")
+        player.stopPreview()
+        wait("the other one") { player.state(of: a.source) == .playing }
+        player.toggle(Tune(source: .video("GONE"), title: "Lost"))
+        wait("a reason") { player.error != nil }
+        precondition(player.tune == nil && player.error == "Lost · offline")
+        player.toggle(Tune(source: .file(folder.appendingPathComponent("missing.mp3")), title: "Gone"))
+        wait("missing file") { player.error?.hasPrefix("Gone") == true }
+        let broken = folder.appendingPathComponent("broken.mp3")
+        try Data("not music".utf8).write(to: broken)
+        player.toggle(Tune(source: .file(broken), title: "Broken"))
+        wait("unreadable file") { player.error?.hasPrefix("Broken") == true }
+        player.toggle(b)
+        precondition(player.error == nil)
+        print("PASS: one silent player for Opus, AAC and streams: progress, seeking, queue, switching, end and errors")
     }
 }

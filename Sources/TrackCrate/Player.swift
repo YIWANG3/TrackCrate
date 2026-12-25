@@ -1,0 +1,285 @@
+import AVFoundation
+import Combine
+import MediaPlayer
+
+/// Something to listen to.
+struct Tune: Equatable {
+    /// A file of the catalog, or a version on YouTube that isn't downloaded.
+    enum Source: Hashable { case file(URL), video(String) }
+    let source: Source
+    let title: String
+    var artist = ""
+    var seconds: Double?
+    /// The YouTube video to take the picture from.
+    var video: String?
+
+    var isPreview: Bool { if case .video = source { true } else { false } }
+}
+
+/// The one player of the app. The panel and the library window show and control the same sound.
+@MainActor final class Player: ObservableObject {
+    enum State { case idle, loading, playing, paused }
+    /// On its own, so that only the progress bar is drawn again several times a second.
+    @MainActor final class Clock: ObservableObject {
+        @Published fileprivate(set) var time = 0.0
+        @Published fileprivate(set) var length = 0.0
+    }
+
+    @Published private(set) var tune: Tune?
+    @Published private(set) var playing = false
+    @Published private(set) var loading = false
+    @Published private(set) var error: String?
+    let clock = Clock()
+    /// Where a YouTube video can be streamed from, the likeliest to work first.
+    var resolve: (String) async throws -> [URL] = { _ in throw Failure("无法试听") }
+    /// Puts a file in a container the system plays with exact times. nil when it can't.
+    var convert: (URL) async -> URL? = { _ in nil }
+
+    /// What comes before and after, for songs of the catalog.
+    private var queue = [Tune]()
+    private let engine = AVPlayer()
+    private var opening: Task<Void, Never>?
+    private var watching = Set<AnyCancellable>()
+    private var ticker: Any?
+    private var temporary: URL?
+    /// How long a file or stream may take to open.
+    var patience = 12.0
+    /// Links stay valid for some hours.
+    private var addresses = [String: (urls: [URL], found: Date)]()
+    /// Tests make no sound and leave the media keys to the user's music.
+    private let silent: Bool
+
+    init(silent: Bool = false) {
+        self.silent = silent
+        engine.isMuted = silent
+        ticker = engine.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                // The last report of what played before can come late.
+                guard let self, self.tune != nil, !self.seeking, time.isNumeric, self.engine.currentItem?.status == .readyToPlay else { return }
+                self.clock.time = max(0, time.seconds)
+            }
+        }
+        NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+        if !silent { listenToKeys() }
+    }
+
+    func state(of source: Tune.Source?) -> State {
+        guard let source, tune?.source == source else { return .idle }
+        return !playing ? .paused : loading ? .loading : .playing
+    }
+
+    /// Start it, or pause and resume when it is on already.
+    func toggle(_ tune: Tune, in queue: [Tune] = []) {
+        if self.tune?.source == tune.source {
+            self.queue = queue
+            return toggle()
+        }
+        start(tune, in: queue)
+    }
+
+    /// Play a list from one of its songs, from the beginning.
+    func play(_ tune: Tune, in queue: [Tune]) { start(tune, in: queue) }
+
+    func toggle() {
+        guard tune != nil else { return }
+        playing.toggle()
+        // While it is still being opened there is nothing to start. It looks at `playing` when it is ready.
+        if engine.currentItem != nil { playing ? engine.play() : engine.pause() }
+        announce()
+    }
+
+    var hasNext: Bool { neighbor(1) != nil }
+    var hasPrevious: Bool { neighbor(-1) != nil }
+
+    func next() { if let tune = neighbor(1) { start(tune, in: queue) } }
+
+    /// Back to the beginning first, like every player does.
+    func previous() {
+        if clock.time > 3 || !hasPrevious { return seek(to: 0) }
+        if let tune = neighbor(-1) { start(tune, in: queue) }
+    }
+
+    private func neighbor(_ step: Int) -> Tune? {
+        guard let place = queue.firstIndex(where: { $0.source == tune?.source }), queue.indices.contains(place + step) else { return nil }
+        return queue[place + step]
+    }
+
+    private var seeking = false
+
+    func seek(to time: Double) {
+        guard engine.currentItem != nil else { return }
+        let time = min(max(0, time), max(0, clock.length - 0.2))
+        clock.time = time
+        seeking = true
+        engine.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+            Task { @MainActor in
+                // A newer seek interrupts this one.
+                if done { self?.seeking = false }
+                self?.announce()
+            }
+        }
+    }
+
+    /// Without the panel nothing shows a version that isn't in the catalog.
+    func stopPreview() { if tune?.isPreview == true { stop() } }
+
+    func stop() {
+        close()
+        tune = nil
+        queue = []
+        playing = false
+        error = nil
+        announce()
+    }
+
+    private func close() {
+        opening?.cancel()
+        opening = nil
+        watching = []
+        engine.pause()
+        engine.replaceCurrentItem(with: nil)
+        if let temporary { try? FileManager.default.removeItem(at: temporary) }
+        temporary = nil
+        loading = false
+        seeking = false
+        clock.time = 0
+        clock.length = 0
+    }
+
+    private func fail(_ reason: String) {
+        let title = tune?.title ?? ""
+        stop()
+        error = title.isEmpty ? reason : "\(title) · \(reason)"
+    }
+
+    private func start(_ tune: Tune, in queue: [Tune]) {
+        close()
+        self.tune = tune
+        self.queue = queue
+        error = nil
+        playing = true
+        loading = true
+        clock.length = tune.seconds ?? 0
+        announce()
+        opening = Task {
+            do {
+                let url = try await address(of: tune)
+                guard !Task.isCancelled else { return }
+                open(url, for: tune)
+            } catch {
+                guard !Task.isCancelled else { return }
+                fail(error.localizedDescription)
+            }
+        }
+    }
+
+    private func address(of tune: Tune) async throws -> URL {
+        switch tune.source {
+        case .video(let id):
+            if let known = addresses[id], known.found.timeIntervalSinceNow > -3 * 3600, let url = known.urls.first { return url }
+            let urls = try await resolve(id)
+            guard let url = urls.first else { throw Failure("这个版本暂时不能试听") }
+            addresses[id] = (urls, Date())
+            return url
+        case .file(let file):
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure("本地文件已移除") }
+            // The system only guesses the length of these, so the progress would be wrong.
+            guard ["opus", "ogg", "webm", "mka"].contains(file.pathExtension.lowercased()), let other = await convert(file) else { return file }
+            if Task.isCancelled { try? FileManager.default.removeItem(at: other) } else { temporary = other }
+            return other
+        }
+    }
+
+    private func open(_ url: URL, for tune: Tune) {
+        let item = AVPlayerItem(url: url)
+        watching = []
+        opening = Task {
+            try? await Task.sleep(for: .seconds(patience))
+            if !Task.isCancelled, engine.currentItem === item, item.status != .readyToPlay { lose(tune) }
+        }
+        // Some of YouTube's audio files claim to be twice as long as they are.
+        if tune.isPreview, let seconds = tune.seconds { item.forwardPlaybackEndTime = CMTime(seconds: seconds, preferredTimescale: 600) }
+        item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak item] status in
+            guard let self, let item, self.engine.currentItem === item else { return }
+            if status == .failed { self.lose(tune) }
+            if status == .readyToPlay, !tune.isPreview || tune.seconds == nil, item.duration.isNumeric {
+                self.clock.length = item.duration.seconds
+                self.announce()
+            }
+        }.store(in: &watching)
+        engine.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] status in
+            guard let self else { return }
+            let waiting = status == .waitingToPlayAtSpecifiedRate
+            if self.loading != waiting { self.loading = waiting }
+            self.announce()
+        }.store(in: &watching)
+        let center = NotificationCenter.default
+        center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            if self.hasNext { self.next() } else { self.stop() }
+        }.store(in: &watching)
+        center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.lose(tune)
+        }.store(in: &watching)
+        engine.replaceCurrentItem(with: item)
+        if playing { engine.play() } else { loading = false }
+    }
+
+    private func lose(_ tune: Tune) {
+        if case .video(let id) = tune.source {
+            if clock.time < 1, let known = addresses[id], known.urls.count > 1 {
+                addresses[id] = (Array(known.urls.dropFirst()), known.found)
+                loading = true
+                opening?.cancel()
+                return open(known.urls[1], for: tune)
+            }
+            // The link may have run out. The next try asks for a new one.
+            addresses[id] = nil
+        }
+        fail(tune.isPreview ? "这个版本暂时不能试听" : "无法播放这个文件")
+    }
+
+    // MARK: Media keys and Control Center
+
+    private func listenToKeys() {
+        let keys = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping (Player) -> Void) {
+            command.addTarget { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.tune != nil else { return .noActionableNowPlayingItem }
+                    action(self)
+                    return .success
+                }
+            }
+        }
+        on(keys.togglePlayPauseCommand) { $0.toggle() }
+        on(keys.playCommand) { if !$0.playing { $0.toggle() } }
+        on(keys.pauseCommand) { if $0.playing { $0.toggle() } }
+        on(keys.nextTrackCommand) { $0.next() }
+        on(keys.previousTrackCommand) { $0.previous() }
+        keys.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            MainActor.assumeIsolated { self?.seek(to: event.positionTime) }
+            return .success
+        }
+    }
+
+    private func announce() {
+        guard !silent else { return }
+        let center = MPNowPlayingInfoCenter.default(), keys = MPRemoteCommandCenter.shared()
+        keys.nextTrackCommand.isEnabled = hasNext
+        guard let tune else {
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+            return
+        }
+        center.nowPlayingInfo = [
+            MPMediaItemPropertyTitle: tune.title, MPMediaItemPropertyArtist: tune.artist,
+            MPMediaItemPropertyPlaybackDuration: clock.length, MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.time,
+            MPNowPlayingInfoPropertyPlaybackRate: playing && !loading ? 1.0 : 0.0
+        ]
+        center.playbackState = playing ? .playing : .paused
+    }
+}

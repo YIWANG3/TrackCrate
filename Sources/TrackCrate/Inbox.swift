@@ -26,6 +26,7 @@ struct MainPanelRoot: View {
             } else {
                 Inbox(
                     lib: lib,
+                    player: lib.player,
                     settings: settings,
                     isNotchMode: false,
                     notchHeight: wm.notchGeometry.notchHeight,
@@ -61,6 +62,7 @@ private struct NotchContainer: View {
             if expanded {
                 Inbox(
                     lib: lib,
+                    player: lib.player,
                     settings: settings,
                     isNotchMode: true,
                     notchHeight: geo.notchHeight,
@@ -356,6 +358,7 @@ struct WhisperActionButton: View {
 
 struct Inbox: View {
     @ObservedObject var lib: Downloader
+    @ObservedObject var player: Player
     @ObservedObject var settings: AppSettings
     let isNotchMode: Bool
     var notchHeight: CGFloat = 32
@@ -428,8 +431,14 @@ struct Inbox: View {
                     wm.localTracksExpanded = false
                     wm.optionsExpanded = true
                 },
-                openFolder: lib.reveal
+                play: lib.play,
+                openFolder: lib.reveal,
+                player: player
             )
+            if player.tune != nil || player.error != nil {
+                Divider().padding(.horizontal, 22)
+                PlayerBar(player: player).padding(.leading, 20).padding(.trailing, 16).frame(height: 44)
+            }
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -626,7 +635,8 @@ struct Inbox: View {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(lib.results.enumerated()), id: \.element.id) { index, result in
                         BatchRow(result: result, selected: lib.selected.contains(index),
-                                 full: lib.selected.count >= settings.maxBatchSize, state: state(result.picked)) {
+                                 full: lib.selected.count >= settings.maxBatchSize, state: state(result.picked),
+                                 sound: result.picked.map(lib.sound) ?? .idle, listen: lib.listen) {
                             lib.toggle(index)
                         } choose: {
                             lib.choose($0, at: index)
@@ -644,7 +654,7 @@ struct Inbox: View {
                 LazyVStack(spacing: 4) {
                     ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
                         CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working,
-                                     saved: lib.collection.contains(song.link)) {
+                                     saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
                             lib.download(song)
@@ -700,7 +710,7 @@ struct Inbox: View {
     /// Links and playlists can be noted as they are. A typed name first needs a version, see its "+".
     @ViewBuilder
     private var keepAction: some View {
-        if listing || lib.isPlaylist || Discovery.from(lib.note) != nil {
+        if listing || !lib.isPlaylistLink && (lib.isPlaylist || Discovery.from(lib.note) != nil) {
             GhostButton("只记下", symbol: "plus") { lib.keepInput() }
                 .keyboardShortcut("d", modifiers: .command)
                 .help("记进曲库，标为未下载 (⌘D)")
@@ -752,6 +762,9 @@ struct Inbox: View {
             .pointerStyle(lib.testing || lib.working || lib.tools.backends.isEmpty ? .default : .link)
             .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
 
+            if listing && !lib.choosesOne {
+                DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)
+            }
             if !listing {
                 let count = lib.options.count(video: lib.hasVideo)
                 GhostButton(count > 0 && !wm.optionsExpanded ? "更多条件 · \(count)" : "更多条件", expanded: wm.optionsExpanded) {
@@ -867,6 +880,8 @@ private struct BatchRow: View {
     let selected: Bool
     let full: Bool
     let state: SongState
+    let sound: Player.State
+    let listen: (Song) -> Void
     let toggle: () -> Void
     let choose: (Song) -> Void
     @State private var hover = false
@@ -911,8 +926,9 @@ private struct BatchRow: View {
                     Text("待确认").font(.system(size: 11.5)).foregroundStyle(.orange).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
                 }
             }
-            if let link = result.picked?.link {
-                GhostIconButton(symbol: "arrow.up.right", help: "在 YouTube 试听", size: 12) { NSWorkspace.shared.open(link) }
+            if let song = result.picked {
+                ListenButton(sound: sound, title: song.title) { listen(song) }
+                    .contextMenu { if let link = song.link { Button("在 YouTube 打开") { NSWorkspace.shared.open(link) } } }
             }
             if !result.songs.isEmpty {
                 Menu {
@@ -944,22 +960,15 @@ private struct CandidateRow: View {
     let state: SongState
     let busy: Bool
     let saved: Bool
+    let sound: Player.State
+    let listen: () -> Void
     let keep: () -> Void
     let choose: () -> Void
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: Engine.valid(song.id) ? URL(string: "https://i.ytimg.com/vi/" + song.id + "/mqdefault.jpg") : nil) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Image(systemName: "music.note")
-                    .font(.system(size: 14, weight: .light))
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(width: 84, height: 48)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(.rect(cornerRadius: 10))
+            CoverButton(video: song.id, width: 84, height: 48, radius: 10, state: sound, label: "试听", action: listen)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
@@ -980,22 +989,10 @@ private struct CandidateRow: View {
             Spacer(minLength: 0)
 
             if let link = song.link {
-                Link(destination: link) {
-                    HStack(spacing: 3) {
-                        Text("试听")
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .help("在 YouTube 试听")
+                GhostIconButton(symbol: "arrow.up.right", help: "在 YouTube 打开", size: 11) { NSWorkspace.shared.open(link) }
+                    .opacity(hover ? 1 : 0)
             }
+            ListenButton(sound: sound, title: song.title, named: true, action: listen)
 
             if case .downloaded(let file) = state {
                 Text("已下载").font(.system(size: 12.5)).foregroundStyle(.secondary)
@@ -1029,6 +1026,83 @@ private struct CandidateRow: View {
         .contentShape(Rectangle())
         .background(hover ? Color.primary.opacity(0.055) : .clear, in: .rect(cornerRadius: 14))
         .onHover { hover = $0 }
+    }
+}
+
+/// Plays a version here, before anything is downloaded.
+private struct ListenButton: View {
+    let sound: Player.State
+    let title: String
+    /// With a word next to the symbol.
+    var named = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let on = sound == .playing || sound == .loading
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Group {
+                    if sound == .loading { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: on ? "pause.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold)) }
+                }
+                .frame(width: 12)
+                if named { Text(on ? "暂停" : "试听").font(.system(size: 12.5)) }
+            }
+            .foregroundStyle(sound != .idle ? trackAccent : hover ? .primary : .secondary)
+            .padding(.horizontal, 7)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hover = $0 }
+        .help(on ? "暂停" : "试听")
+        .accessibilityLabel((on ? "暂停 " : "试听 ") + title)
+    }
+}
+
+/// Which playlist the songs on screen go into as well.
+private struct DestinationMenu: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var library: TrackCollection
+
+    private var name: String? {
+        switch lib.destination {
+        case nil: nil
+        case .new(let name): name
+        case .playlist(let id): library.playlists.first { $0.id == id }?.name
+        }
+    }
+
+    var body: some View {
+        Menu {
+            choice("不加入歌单", nil)
+            Divider()
+            ForEach(library.playlists) { choice($0.name, .playlist($0.id)) }
+            if !library.playlists.isEmpty { Divider() }
+            choice("新建「\(lib.suggestedName)」", .new(lib.suggestedName))
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "music.note.list").font(.system(size: 12, weight: .semibold))
+                Text(name.map { "存进歌单 · " + $0 } ?? "存进歌单").font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(name == nil ? Color.secondary : trackAccent)
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .frame(maxWidth: 230, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .pointerStyle(.link)
+        .help("下载或记下的歌同时放进一个歌单")
+    }
+
+    private func choice(_ title: String, _ value: Downloader.Destination?) -> some View {
+        Toggle(title, isOn: Binding(get: { lib.destination == value }, set: { _ in lib.destination = value }))
     }
 }
 

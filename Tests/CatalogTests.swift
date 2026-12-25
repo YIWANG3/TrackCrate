@@ -510,4 +510,101 @@ func checkCatalogAccess() async throws {
     let sound = try Database(big.file.database).rows("PRAGMA integrity_check")
     precondition(sound.first?["integrity_check"] as? String == "ok" && saved.isSubset(of: big.items.map(\.id)))
     print("PASS: songs saved during a scan")
+
+    try await checkPlaylists()
+}
+
+@MainActor
+private func checkPlaylists() async throws {
+    let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let folder = temp.appendingPathComponent("BGM", isDirectory: true), place = temp.appendingPathComponent("lists.tccatalog")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: temp) }
+    for name in ["a", "b", "c"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name + ".mp3")) }
+    let library = TrackCollection(at: place, folder: folder)
+    await library.sync()
+    let wish = try library.add([Favorite(title: "wish")])
+    func id(_ title: String) -> UUID { library.items.first { $0.title == title }!.id }
+    func rows(_ sql: String) throws -> [Object] { try Database(CatalogFile(url: place).database).rows(sql) }
+    func reload() -> [Playlist] { TrackCollection(at: place, folder: folder).playlists }
+    func mirrored(_ list: UUID) throws -> [String] {
+        try rows("SELECT stem FROM collection_items JOIN assets USING (asset_id) WHERE collection_id='\(list.uuidString)' ORDER BY stem").map { $0["stem"] as! String }
+    }
+
+    func same(_ found: [String], _ wanted: [String]) { precondition(found == wanted, "\(found)") }
+
+    // Songs are listed once, in the user's order, whether they are downloaded or not.
+    let road = try library.makePlaylist("  Road  ", songs: [id("a"), wish])
+    try library.put([id("b"), id("a"), id("b")], in: road)
+    precondition(library.playlists[0].name == "Road" && library.playlists[0].songs == [id("a"), wish, id("b")] && reload() == library.playlists)
+    try same(mirrored(road), ["a", "b"]) // The songs that have a file.
+    try library.move([id("b")], before: id("a"), in: road)
+    precondition(library.playlists[0].songs == [id("b"), id("a"), wish])
+    try library.move([id("b"), id("a")], before: nil, in: road)
+    precondition(library.playlists[0].songs == [wish, id("b"), id("a")])
+    try library.move([wish, id("b")], before: wish, in: road)
+    precondition(library.playlists[0].songs == [wish, id("b"), id("a")] && reload() == library.playlists, "Dropped where they were")
+
+    // The window's lists.
+    library.scope = .playlist(road)
+    precondition(library.visible.map(\.title) == ["wish", "b", "a"])
+    library.filter = "b"
+    precondition(library.visible.map(\.title) == ["b"])
+    library.filter = ""
+    library.scope = .missing
+    precondition(library.visible.map(\.title) == ["wish"])
+
+    // Names, removal, and what happens to a song's place when it goes.
+    let second = try library.makePlaylist(), third = try library.makePlaylist()
+    precondition(library.playlists.map(\.name) == ["Road", "新歌单", "新歌单 2"])
+    try library.rename(second, to: "  ")
+    try library.rename(third, to: "Rain")
+    precondition(library.playlists.map(\.name) == ["Road", "新歌单", "Rain"])
+    library.scope = .playlist(second)
+    try library.removePlaylist(second)
+    precondition(library.scope == .all && reload().map(\.name) == ["Road", "Rain"] && library.items.count == 4)
+    try library.put([wish, id("c")], in: third)
+    library.selection = [id("a"), wish]
+    try library.remove([wish])
+    precondition(library.playlists.map(\.songs.count) == [2, 1] && reload() == library.playlists && library.selection == [id("a")])
+    precondition(!library.playlists.flatMap(\.songs).contains(wish))
+    do {
+        try library.put([id("a")], in: second)
+        preconditionFailure("The playlist is gone")
+    } catch { }
+
+    // A scan keeps them. A file that comes later is added for AfterFrame, one that goes is taken out.
+    let late = try library.add([Favorite(title: "late")])
+    try library.put([late], in: third)
+    try same(mirrored(third), ["c"])
+    let file = folder.appendingPathComponent("late.mp3")
+    try Data("late".utf8).write(to: file)
+    await library.sync([.init(file: file.canonical, item: late)])
+    precondition(library.scanProblem == nil && library.playlists[1].songs == [id("c"), late])
+    try same(mirrored(third), ["c", "late"])
+    try fm.removeItem(at: folder.appendingPathComponent("c.mp3"))
+    await library.sync()
+    precondition(library.scanProblem == nil && library.playlists[1].songs.count == 2 && reload() == library.playlists)
+    var other = library.items.first { $0.id == late }!
+    other.files = []
+    try library.edit(other)
+    let left = try mirrored(third)
+    precondition(!left.contains("late"))
+    let loose = try rows("PRAGMA foreign_key_check")
+    precondition(loose.isEmpty)
+
+    // Catalogs from before there were playlists open as they are, and get the table with the first playlist.
+    try Database(CatalogFile(url: place).database).run("DROP TABLE tc_playlist_tracks")
+    try Database(CatalogFile(url: place).database).run("DELETE FROM collections")
+    let old = TrackCollection(at: place, folder: folder)
+    precondition(old.problem == nil && old.playlists.isEmpty && old.items.count == library.items.count)
+    await old.sync()
+    var noted = old.items[0]
+    noted.note = "still works"
+    try old.edit(noted)
+    let tables = try rows("SELECT 1 FROM sqlite_master WHERE name='tc_playlist_tracks'")
+    precondition(old.scanProblem == nil && tables.isEmpty)
+    try old.makePlaylist("First", songs: [noted.id])
+    precondition(reload().map(\.name) == ["First"] && reload()[0].songs == [noted.id])
+    print("PASS: playlists keep their order, survive scans and removed songs, reach AfterFrame and older catalogs")
 }

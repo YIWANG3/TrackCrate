@@ -199,6 +199,13 @@ struct Favorite: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Songs the user put together. A song can be in several playlists, downloaded or not.
+struct Playlist: Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var name: String
+    var songs: [UUID] = []
+}
+
 /// The open catalog: its songs, downloaded or only saved, and the audio files found for them.
 @MainActor
 final class TrackCollection: ObservableObject {
@@ -209,12 +216,16 @@ final class TrackCollection: ObservableObject {
     @Published private(set) var recents: [CatalogFile] = []
     @Published private(set) var items: [Favorite] = [] { didSet { forgetDerived() } }
     @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { forgetDerived() } }
+    @Published private(set) var playlists: [Playlist] = []
     /// The catalog itself can't be read, so nothing may be written to it.
     @Published private(set) var problem: String?
     /// The music folder couldn't be scanned. Songs can still be saved.
     @Published private(set) var scanProblem: String?
     @Published private(set) var syncing = false
-    @Published var selection: UUID?
+    /// What the library window shows.
+    enum Scope: Hashable { case all, missing, playlist(UUID) }
+    @Published var scope = Scope.all
+    @Published var selection = Set<UUID>()
     @Published var filter = ""
     /// How many songs each known catalog had when it was last open, by path.
     private var sizes: [String: Int] = [:]
@@ -263,7 +274,10 @@ final class TrackCollection: ObservableObject {
         items = contents.items
         local = contents.local
         count()
-        if let selection, !items.contains(where: { $0.id == selection }) { self.selection = nil }
+        playlists = contents.playlists
+        let known = selection.intersection(items.map(\.id))
+        if known != selection { selection = known }
+        if case .playlist(let id) = scope, !playlists.contains(where: { $0.id == id }) { scope = .all }
     }
 
     private func forgetDerived() {
@@ -321,7 +335,8 @@ final class TrackCollection: ObservableObject {
         revision += 1
         problem = nil
         scanProblem = nil
-        selection = nil
+        selection = []
+        scope = .all
         filter = ""
         remember()
         show(contents)
@@ -404,6 +419,18 @@ final class TrackCollection: ObservableObject {
     /// The audio to play for a song, nil when it isn't downloaded or its file was gone at the last scan.
     func audio(_ item: Favorite) -> URL? { item.files?.first { local[$0] != nil } }
 
+    /// The song a file belongs to.
+    func item(for file: URL?) -> Favorite? {
+        guard let file else { return nil }
+        return items.first { $0.files?.contains(file) == true }
+    }
+
+    /// The YouTube video whose picture stands for a song.
+    func video(_ item: Favorite) -> String? {
+        item.recording.flatMap(Engine.videoID) ?? audio(item).flatMap { local[$0]?.link }.flatMap(Engine.videoID)
+            ?? item.sources.first { $0.seconds == nil }?.link.flatMap(Engine.videoID)
+    }
+
     /// There is no audio, or it is of another version than the one the song's link leads to now.
     func needsDownload(_ item: Favorite) -> Bool {
         guard let audio = audio(item) else { return true }
@@ -458,11 +485,87 @@ final class TrackCollection: ObservableObject {
         items = updated
         revision += 1
         count()
+        // The catalog has taken removed songs out of its playlists.
+        let known = Set(updated.map(\.id))
+        if playlists.contains(where: { !known.isSuperset(of: $0.songs) }) {
+            for index in playlists.indices { playlists[index].songs.removeAll { !known.contains($0) } }
+        }
+        if !known.isSuperset(of: selection) { selection.formIntersection(known) }
     }
 
-    func select(_ id: UUID?) {
+    // MARK: Playlists
+
+    /// The songs the library window lists.
+    var visible: [Favorite] {
+        let found = search(filter)
+        switch scope {
+        case .all: return found
+        case .missing: return found.filter { audio($0) == nil }
+        case .playlist(let id):
+            let songs = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+            return playlists.first { $0.id == id }?.songs.compactMap { songs[$0] } ?? []
+        }
+    }
+
+    private func save(_ updated: [Playlist]) throws {
+        if let problem { throw Failure(problem) }
+        guard updated != playlists else { return }
+        try prepare()
+        try file.save(updated)
+        playlists = updated
+        revision += 1
+    }
+
+    private func change(_ id: UUID, _ body: (inout Playlist) -> Void) throws {
+        var updated = playlists
+        guard let index = updated.firstIndex(where: { $0.id == id }) else { throw Failure("这个歌单已删除") }
+        body(&updated[index])
+        try save(updated)
+    }
+
+    @discardableResult
+    func makePlaylist(_ name: String = "", songs: [UUID] = []) throws -> UUID {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), base = name.isEmpty ? "新歌单" : String(name.prefix(80))
+        let taken = Set(playlists.map(\.name))
+        let list = Playlist(name: ([base] + (2...999).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base, songs: songs)
+        try save(playlists + [list])
+        return list.id
+    }
+
+    func rename(_ id: UUID, to name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { try change(id) { $0.name = String(name.prefix(80)) } }
+    }
+
+    /// The songs stay in the catalog.
+    func removePlaylist(_ id: UUID) throws {
+        try save(playlists.filter { $0.id != id })
+        if scope == .playlist(id) { scope = .all }
+    }
+
+    func put(_ songs: [UUID], in id: UUID) throws {
+        try change(id) { list in list.songs += songs.reduce(into: []) { if !list.songs.contains($1) && !$0.contains($1) { $0.append($1) } } }
+    }
+
+    func take(_ songs: Set<UUID>, from id: UUID) throws { try change(id) { $0.songs.removeAll(where: songs.contains) } }
+
+    /// Put songs of a playlist in front of another of its songs, or at the end.
+    func move(_ songs: Set<UUID>, before next: UUID?, in id: UUID) throws {
+        try change(id) { list in
+            let moved = list.songs.filter(songs.contains)
+            // Dropped on itself, they go in front of what follows them.
+            let target = next.flatMap { list.songs.firstIndex(of: $0) }.flatMap { list.songs[$0...].first { !songs.contains($0) } }
+            list.songs.removeAll(where: songs.contains)
+            list.songs.insert(contentsOf: moved, at: target.flatMap { list.songs.firstIndex(of: $0) } ?? list.songs.endIndex)
+        }
+    }
+
+    // MARK: Changing songs
+
+    func select(_ id: UUID) {
         filter = ""
-        selection = id
+        scope = .all
+        selection = [id]
     }
 
     @discardableResult
@@ -513,8 +616,11 @@ final class TrackCollection: ObservableObject {
         try commit(updated)
     }
 
-    func remove(_ id: UUID) throws {
-        try commit(items.filter { $0.id != id })
-        if selection == id { selection = items.first?.id }
+    func remove(_ id: UUID) throws { try remove([id]) }
+
+    func remove(_ ids: Set<UUID>) throws {
+        let next = visible.drop { !ids.contains($0.id) }.first { !ids.contains($0.id) } ?? visible.last { !ids.contains($0.id) }
+        try commit(items.filter { !ids.contains($0.id) })
+        if selection.isEmpty, let next { selection = [next.id] }
     }
 }

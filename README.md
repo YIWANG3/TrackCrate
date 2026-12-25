@@ -6,7 +6,7 @@ TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downl
 
 With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
 
-Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Playing Ogg Opus files needs `ffplay`, which Homebrew's FFmpeg includes. Codex or Claude Code is optional. Download only media you have permission to save.
+Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude Code is optional. Download only media you have permission to save.
 
 ## 搜索和下载
 
@@ -14,13 +14,16 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Playing Ogg Opus 
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 列出 YouTube 上最多 8 个版本。点某条的 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 列出 YouTube 上最多 8 个版本。点 **试听** 先在浮窗里听，点 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
 | 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。看过后点 **下载 n 首**，不想要的取消勾选，不对的点 **换版本**。 |
+| YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
 | YouTube 链接 | 下载 | 链接已经指明是哪一条，直接下载。 |
 
 - **Agent 核对**　歌单会把整批歌放进同一次请求。标着“待确认”的歌，Agent 不确定版本。单首歌默认不调用 Agent，需要时点 **请 Codex 推荐**。没有 Agent 也能用，歌单会先选搜索结果的第一条。
 - **更多条件 (⌘J)**　见下一节。收起后，按钮上会显示设了几个条件。
+- **试听**　不用先下载，声音直接从 YouTube 播放，底部的播放条可以拖进度。开始前要等几秒。右边的箭头在 YouTube 打开那条视频。
+- **存进歌单**　歌单和多首结果下面可以选一个歌单。下载或只记下的歌会按原来的顺序放进去。
 - **没下载成的歌**　原因写在那一行，勾选会保留，再点一次下载就是重试。
 - **只记下 (⌘D)**　把链接或勾选的歌记进曲库，标为“未下载”，来源和时间点一起保存。
 - **超过单批上限的歌单**　先勾选要找的歌，再搜索。上限在 **设置 → 通用** 里改。
@@ -34,12 +37,21 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Playing Ogg Opus 
 | --- | --- |
 | 找曲库里的歌 | 展开列表后，在同一个输入框输入歌名、歌手、专辑、年份、风格或备注。空格分隔的关键词要全部命中，兼容简繁体。没有完全匹配时列出最接近的几首。 |
 | 按来源回查 | 输入视频链接、BV 号、歌单里的时间点或视频标题。 |
-| 播放或暂停 | 点三角形或歌名。收起列表或切换曲库会停止播放。 |
+| 播放或暂停 | 点三角形或歌名，后面的歌会接着放。底部播放条、键盘上的播放键和菜单栏图标都能暂停。切换曲库会停止播放。 |
 | 下载记下的歌 | 点那一行的 **下载**。有 YouTube 链接就直接下载，没有就先搜索。 |
 | 找类似的歌 | 指向一首歌，点 ✦。 |
 | 改歌名和备注，关联文件 | 点曲库名 → **整理曲库…**。 |
-| 换一个版本 | 在整理窗口点 **更换版本**，回到浮窗选一个。浮窗会显示“给「歌名」换版本”，这时改关键词或条件再搜，选中的仍存进这首歌，点 × 取消。歌名、备注和来源不变，旧文件会保留。 |
+| 换一个版本 | 在整理窗口右键一首歌，点 **更换版本**，回到浮窗选一个。浮窗会显示“给「歌名」换版本”，这时改关键词或条件再搜，选中的仍存进这首歌，点 × 取消。歌名、备注和来源不变，旧文件会保留。 |
 | 移除一首歌 | 在整理窗口移除。音频文件会留在文件夹里，不会再自动加回曲库。 |
+
+### 曲库窗口
+
+点曲库名 → **整理曲库…**。左边是全部歌曲、未下载的歌和歌单，中间是歌曲，底部是播放条。这个窗口只管理曲库，找新歌在浮窗里。
+
+- **播放**　点封面或双击一首歌。歌单页有 **播放** 和 **随机播放**。
+- **排序**　点列名按歌名、艺人、专辑或时长排，点第三次恢复原来的顺序。
+- **歌单**　点 **＋** 新建。把歌拖到歌单上，或右键选 **加入歌单**。一首歌可以在多个歌单里，没下载的也可以。在歌单里拖动可以调整顺序，按 **Delete** 移出歌单，歌仍在曲库里。
+- **歌曲信息 (⌘I)**　显示版本、来源、文件和备注。备注直接在那里写，会自动保存。
 
 ### 文件放在哪里
 
@@ -74,14 +86,14 @@ Each call checks the selected CLI's login again. An unknown login, a detected al
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
-- Searching sends the song name to YouTube through `yt-dlp`. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube.
+- Searching sends the song name to YouTube through `yt-dlp`. Listening to a version streams it from YouTube, and the pictures of songs with a YouTube link come from `i.ytimg.com`. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube.
 - The panel shows the text going to the selected agent and asks before each request. Screenshots, audio, notes and links from the catalog are never part of it. It makes at most one per search. A playlist is searched first, then checked as a whole in that request. Input that needs an agent to read, such as prose or a link with a description, uses the request for that step, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 
 - `make test` runs offline catalog, subscription, matching, parser and download tests. `make -j4 test test-ui` runs everything in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
-- `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent Opus files.
+- `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
 - `make build` compiles and ad hoc signs `.build/TrackCrate.app`. Its version is the one in `Resources/Info.plist` and the commit it was built from, such as `0.1.0-0dc3c5d`. `-dirty` means that there were uncommitted changes.
 - `make release` builds an optimized universal app in `.build/release/`. It uses ad hoc signing by default. Set `SIGN_IDENTITY` to a Developer ID Application identity for distribution signing. Notarization is a separate step.
 
