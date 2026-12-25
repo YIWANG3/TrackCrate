@@ -21,9 +21,9 @@ let key = "ABC12345678"
 let fixture = temp.appendingPathComponent("Test ["+key+"].m4a")
 _ = try engine.run("ffmpeg",["-v","error","-f","lavfi","-i","anullsrc=d=0.5","-c:a","aac",
                              "-metadata","album=Blue Hour","-metadata","genre=Ambient","-metadata","artist=Guest",fixture.path])
-let first = try engine.archive(key,query:"Test")
+let first = try engine.archive(Video(.youtube,key)!,query:"Test")
 try fm.removeItem(at:fixture)
-let second = try engine.archive(key,query:"Test")
+let second = try engine.archive(Video(.youtube,key)!,query:"Test")
 precondition(first == second && fm.fileExists(atPath:second.path))
 print("PASS: audio extraction, validation and duplicate detection")
 
@@ -35,7 +35,7 @@ let readable: [(String,[String]?)] = [
     ("晴天、十年、海阔天空",nil), ("周杰伦的晴天和陈奕迅的十年",nil), ("昨天听到一首歌\n好像是周杰伦的",nil), ("歌名：晴天",nil),
     ("听听这首 https://youtu.be/ABC12345678",nil), ("看 BV12g4y137UA",nil), ("歌",nil), ("",nil)]
 for (text,expected) in readable { precondition(Engine.plainQueries(text) == expected,text) }
-precondition(Engine.links(" https://youtu.be/ABC12345678?t=3 \n\nhttps://www.youtube.com/watch?v=ABC12345679")! == ["ABC12345678","ABC12345679"])
+precondition(Engine.links(" https://youtu.be/ABC12345678?t=3 \n\nhttps://www.youtube.com/watch?v=ABC12345679")!.map(\.id) == ["ABC12345678","ABC12345679"])
 for text in ["", "晴天", "听 https://youtu.be/ABC12345678", "https://youtu.be/ABC12345678\n晴天", "https://example.com/ABC12345678"] { precondition(Engine.links(text) == nil,text) }
 let typed = try engine.interpret("Beyond 海阔天空")
 precondition(!typed.asked && typed.songs.map(\.query) == ["Beyond 海阔天空"] && typed.songs[0].browse == nil)
@@ -122,7 +122,7 @@ do {
 print("PASS: quota, refusal and a used request fall back to manual choices, cancellation stops the batch")
 
 let discovery = TrackMetadata.discovery(row: "02：31 Test 05:08", source: "B 站评论", video: "BV12g4y137UA", title: "Fixture playlist")
-for _ in 0..<2 { _ = try engine.archive(key, query: "Test", discovery: discovery) }
+for _ in 0..<2 { _ = try engine.archive(Video(.youtube, key)!, query: "Test", discovery: discovery) }
 let data = try Data(contentsOf: first.deletingLastPathComponent().appendingPathComponent("track.json"))
 let metadata = try JSONSerialization.jsonObject(with: data) as! Object
 let sources = metadata["discoveries"] as! [Object]

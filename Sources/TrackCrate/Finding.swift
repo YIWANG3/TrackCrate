@@ -29,6 +29,8 @@ struct SearchOptions: Equatable {
     var version = Version.any
     /// Leaves out compilations and hour-long loops.
     var short = false
+    /// Where to look for versions.
+    var sites = Set(Site.allCases)
     var references: [SavedReference] = []
     /// Where in the linked video the song is heard.
     var position = ""
@@ -36,15 +38,20 @@ struct SearchOptions: Equatable {
 
     /// How many conditions are set, for when they are folded away.
     func count(video: Bool) -> Int {
-        [version != .any, short, !references.isEmpty, video && !position.isEmpty, !evidence.isEmpty].count { $0 }
+        [version != .any, short, sites.count < Site.allCases.count, !references.isEmpty, video && !position.isEmpty, !evidence.isEmpty].count { $0 }
     }
 
-    /// The version and length stay for the next search, the rest was about this one.
+    /// The version, length and sites stay for the next search, the rest was about this one.
     mutating func forgetSong() {
-        self = SearchOptions(version: version, short: short)
+        self = SearchOptions(version: version, short: short, sites: sites)
     }
 
-    /// The words to search for. YouTube has no filter for versions.
+    /// Leave out a site or take it back. One always stays.
+    mutating func toggle(_ site: Site) {
+        if !sites.contains(site) { sites.insert(site) } else if sites.count > 1 { sites.remove(site) }
+    }
+
+    /// The words to search for. The sites have no filter for versions.
     func phrase(_ query: String) -> String {
         let chinese = query.range(of: #"\p{Han}"#, options: .regularExpression) != nil
         let word: String

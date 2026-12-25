@@ -264,7 +264,7 @@ struct CollectionView: View {
         let room = max(160, width - 170), shares = width >= 560 ? (0.5, 0.24, 0.26) : (0.6, 0.4, 0)
         return Table(of: LibraryEntry.self, selection: $library.selection, sortOrder: sorting) {
             TableColumn("歌名", value: \.title) { row in
-                TitleCell(row: row, video: library.video(row.item), state: player.state(of: source(row.item)), byline: width < 440) { model.play(row.item, in: items) }
+                TitleCell(row: row, picture: library.picture(row.item), state: player.state(of: source(row.item)), byline: width < 440) { model.play(row.item, in: items) }
             }
             .width(min: 110, ideal: room * shares.0)
             if width >= 440 {
@@ -345,7 +345,7 @@ struct CollectionView: View {
     /// The page of a playlist: its picture, its name, and what plays it.
     private func playlistHeader(_ playlist: Playlist, _ list: [LibraryEntry], width: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: 20) {
-            ListCover(videos: playlist.songs.lazy.compactMap { id in library.items.first { $0.id == id }.flatMap(library.video) }, side: width < 480 ? 116 : 148)
+            ListCover(pictures: playlist.songs.lazy.compactMap { id in library.items.first { $0.id == id }.flatMap(library.picture) }, side: width < 480 ? 116 : 148)
             VStack(alignment: .leading, spacing: 5) {
                 Text("歌单").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 Text(playlist.name).font(.system(size: 26, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7).help(playlist.name)
@@ -475,7 +475,7 @@ struct CollectionView: View {
         if let item = current {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    CoverButton(video: library.video(item), width: 236, height: 133, radius: 14, state: player.state(of: source(item)),
+                    CoverButton(picture: library.picture(item), width: 236, height: 133, radius: 14, state: player.state(of: source(item)),
                                 enabled: library.audio(item) != nil, label: "播放") { model.play(item, in: library.visible) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(.system(size: 16, weight: .semibold)).lineLimit(4).textSelection(.enabled)
@@ -670,7 +670,7 @@ private struct LibraryEntry: Identifiable {
 
 private struct TitleCell: View {
     let row: LibraryEntry
-    let video: String?
+    let picture: URL?
     let state: Player.State
     /// There is no room for a column with the artist.
     let byline: Bool
@@ -678,7 +678,7 @@ private struct TitleCell: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            CoverButton(video: video, width: 36, height: 36, radius: 6, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
+            CoverButton(picture: picture, width: 36, height: 36, radius: 6, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 13, weight: state == .idle ? .regular : .semibold))
                     .foregroundStyle(state == .idle ? Color.primary : trackAccent)
@@ -694,28 +694,28 @@ private struct TitleCell: View {
 
 /// The picture of a playlist, made of its first songs.
 private struct ListCover: View {
-    let videos: [String]
+    let pictures: [URL]
     let side: CGFloat
 
-    init(videos: some Sequence<String>, side: CGFloat) {
-        var shown = [String]()
-        for video in videos where !shown.contains(video) {
-            shown.append(video)
+    init(pictures: some Sequence<URL>, side: CGFloat) {
+        var shown = [URL]()
+        for picture in pictures where !shown.contains(picture) {
+            shown.append(picture)
             if shown.count == 4 { break }
         }
-        self.videos = shown
+        self.pictures = shown
         self.side = side
     }
 
     var body: some View {
         Group {
-            if videos.count == 4 {
+            if pictures.count == 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     ForEach([0, 2], id: \.self) { row in
-                        GridRow { ForEach(row..<row + 2, id: \.self) { picture(videos[$0], side / 2) } }
+                        GridRow { ForEach(row..<row + 2, id: \.self) { picture(pictures[$0], side / 2) } }
                     }
                 }
-            } else { picture(videos.first, side) }
+            } else { picture(pictures.first, side) }
         }
         .background(trackAccent.opacity(0.16))
         .clipShape(.rect(cornerRadius: 12))
@@ -723,8 +723,8 @@ private struct ListCover: View {
         .accessibilityHidden(true)
     }
 
-    private func picture(_ video: String?, _ side: CGFloat) -> some View {
-        Cover(video: video, glyph: "music.note.list", size: 40).frame(width: side, height: side).clipped()
+    private func picture(_ url: URL?, _ side: CGFloat) -> some View {
+        Cover(picture: url, glyph: "music.note.list", size: 40).frame(width: side, height: side).clipped()
     }
 }
 

@@ -238,6 +238,8 @@ struct PanelTests {
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }
+        checkLinks()
+        if model.tools.find("ffmpeg") != nil { try checkSites(settings: settings) }
         if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }
     }
 
@@ -260,12 +262,13 @@ struct PanelTests {
             if let other { converted.append(other) }
             return other
         }
-        player.resolve = { id in
-            asked.append(id)
-            if id == "SLOW" { try await Task.sleep(for: .seconds(5)) }
-            if id == "GONE" { throw Failure("offline") }
+        func video(_ id: String) -> Tune.Source { .video(Video(known: id, on: .youtube)) }
+        player.resolve = { video in
+            asked.append(video.id)
+            if video.id == "SLOW" { try await Task.sleep(for: .seconds(5)) }
+            if video.id == "GONE" { throw Failure("offline") }
             // The first address is refused, like YouTube does with some.
-            return [folder.appendingPathComponent("refused.m4a"), stream]
+            return [URLRequest(url: folder.appendingPathComponent("refused.m4a")), URLRequest(url: stream)]
         }
         func wait(_ label: String, _ limit: Double = 8, until done: () -> Bool) {
             let deadline = Date().addingTimeInterval(limit)
@@ -308,28 +311,28 @@ struct PanelTests {
         precondition(player.tune == a)
 
         // A version on YouTube: its address is asked for once, and the length comes from the search.
-        let video = Tune(source: .video("VIDEO"), title: "V", seconds: 12)
-        player.toggle(video)
+        let clip = Tune(source: video("VIDEO"), title: "V", seconds: 12)
+        player.toggle(clip)
         precondition(player.clock.length == 12 && player.tune?.isPreview == true)
-        wait("streaming") { player.state(of: video.source) == .playing && player.clock.time > 0 }
+        wait("streaming") { player.state(of: clip.source) == .playing && player.clock.time > 0 }
         precondition(player.clock.length == 12)
         player.seek(to: 11.5)
         wait("the end of the version") { player.tune == nil }
-        player.toggle(video)
-        wait("streaming again") { player.state(of: video.source) == .playing }
+        player.toggle(clip)
+        wait("streaming again") { player.state(of: clip.source) == .playing }
         precondition(asked == ["VIDEO"])
         player.stopPreview()
         precondition(player.tune == nil)
 
         // Choosing another one while the first is still being looked up.
-        player.toggle(Tune(source: .video("SLOW"), title: "S"))
+        player.toggle(Tune(source: video("SLOW"), title: "S"))
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         player.toggle()
-        precondition(player.state(of: .video("SLOW")) == .paused)
+        precondition(player.state(of: video("SLOW")) == .paused)
         player.toggle(a)
         player.stopPreview()
         wait("the other one") { player.state(of: a.source) == .playing }
-        player.toggle(Tune(source: .video("GONE"), title: "Lost"))
+        player.toggle(Tune(source: video("GONE"), title: "Lost"))
         wait("a reason") { player.error != nil }
         precondition(player.tune == nil && player.error == "Lost · offline")
         player.toggle(Tune(source: .file(folder.appendingPathComponent("missing.mp3")), title: "Gone"))

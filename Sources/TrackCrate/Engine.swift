@@ -15,8 +15,11 @@ struct Song: Identifiable, Equatable {
     let title: String
     let channel: String
     var duration: Double?
+    var site = Site.youtube
+    var picture: URL?
 
-    var link: URL? { URL(string: youtube + id) }
+    var video: Video { Video(known: id, on: site) }
+    var link: URL? { video.link }
 }
 /// One song of a download job, with the candidates its own search returned.
 struct SongMatch {
@@ -28,6 +31,8 @@ struct SongMatch {
     var checked = false
     var certain = false
     var failure: String?
+    /// Sites that gave no answer while others did, and why.
+    var missed = [String]()
 }
 enum TrackMetadata {
     static let fields = [
@@ -107,6 +112,8 @@ enum OCRRegion: String, CaseIterable, Identifiable {
 struct EngineConfig {
     /// Leave out videos that run longer, in seconds.
     var longest: Double?
+    /// Where to search for songs, as ticked by the user.
+    var sites: Set<Site> = [.youtube]
     var review: ((String, String) -> Bool)?
     var cliTimeout: Double = 150
     var ocrInterval: Int = 6
@@ -131,7 +138,7 @@ struct Engine {
     var config: EngineConfig = EngineConfig()
     let report: (String)->Void
     func run(_ tool: String, _ args: [String], input: String = "", timeout: Double = 150, executable: String? = nil,
-             environment: [String:String]? = nil, useErrorOutput: Bool = false, in folder: URL? = nil) throws -> String {
+             environment: [String:String]? = nil, useErrorOutput: Bool = false, partial: Bool = false, in folder: URL? = nil) throws -> String {
         try cancellation.check()
         guard let path = executable ?? tools.find(tool) else { throw Failure("未检测到 "+tool) }
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -176,8 +183,12 @@ struct Engine {
         }
         try cancellation.check()
         let output = try String(contentsOf:file("out"),encoding:.utf8)
-        guard task.terminationStatus == 0 else {
+        // A list can be read although something in it is gone.
+        guard task.terminationStatus == 0 || partial && !output.isEmpty else {
             let detail = (try? String(contentsOf:file("err"),encoding:.utf8)) ?? ""
+            if tool == "yt-dlp", ["geo-restricted","may be deleted","blocked from accessing","not available in your country"].contains(where:detail.contains) {
+                throw Failure("这条视频已经删除，或在你所在的地区不能看")
+            }
             throw Failure(tool+" · "+String((detail.isEmpty ? output : detail).suffix(450)))
         }
         if useErrorOutput {
@@ -229,11 +240,12 @@ struct Engine {
         }
         return queries.isEmpty ? nil : queries
     }
-    /// The videos of a note that consists of nothing but YouTube links.
-    static func links(_ note:String) -> [String]? {
-        let lines = note.components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
-        let ids = lines.compactMap{line in URL(string:line).flatMap{["http","https"].contains($0.scheme) ? videoID($0) : nil}}
-        return ids.isEmpty || ids.count != lines.count ? nil : ids
+    /// The videos of a note that consists of nothing but links. A single one to Bilibili isn't among them:
+    /// those videos often hold several songs, so its list is read first.
+    static func links(_ note:String) -> [Video]? {
+        let lines = ShortLink.bare(note).components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
+        let videos = lines.compactMap{line in URL(string:line).flatMap(Video.init)}
+        return videos.isEmpty || videos.count != lines.count || videos.count == 1 && videos[0].site == .bilibili ? nil : videos
     }
     /// The playlist a YouTube link leads to. One to a video inside a playlist is about that video.
     static func playlistID(_ note:String) -> String? {
@@ -259,9 +271,16 @@ struct Engine {
     }
     /// Where the sound of a video can be streamed from, to listen before downloading it. The likeliest to work comes first:
     /// YouTube often refuses the plain audio file to anything but its own player.
-    func streams(_ id:String) throws -> [URL] {
-        guard Self.valid(id) else {throw Failure("视频 ID 无效")}
-        let formats = try parse(run("yt-dlp",yt+["-J","--",youtube+id],timeout:40))["formats"] as? [Object] ?? []
+    func streams(_ video:Video) throws -> [URLRequest] {
+        if video.site == .tiktok {return [URLRequest(url:try sample(video))]}
+        let formats = try parse(run("yt-dlp",yt+["-J","--",video.link.absoluteString],timeout:40))["formats"] as? [Object] ?? []
+        if video.site == .bilibili {
+            // The smallest starts soonest. Its server wants to know which page plays it.
+            let files = formats.filter{$0["vcodec"] as? String == "none" && $0["ext"] as? String == "m4a"}
+            let list = files.compactMap{($0["url"] as? String).flatMap(URL.init(string:))}.filter{$0.scheme == "https"}
+            guard !list.isEmpty else {throw Failure("这个版本暂时不能试听")}
+            return list.map{Self.request($0,from:video)}
+        }
         func best(_ fits:(_ way:String,_ ext:String,_ video:Bool,_ sound:Bool) -> Bool) -> URL? {
             // From worst to best, and the original language after dubbed ones.
             formats.last {
@@ -272,7 +291,24 @@ struct Engine {
                      best{way,ext,video,_ in way == "https" && ext == "m4a" && !video},best{way,_,_,sound in way.hasPrefix("m3u8") && sound}]
         let list = found.compactMap{$0}.filter{$0.scheme == "https"}.reduce(into:[URL]()) {if !$0.contains($1) {$0.append($1)}}
         guard !list.isEmpty else {throw Failure("这个版本暂时不能试听")}
-        return list
+        return list.map{URLRequest(url:$0)}
+    }
+    static func request(_ file:URL, from video:Video) -> URLRequest {
+        var request = URLRequest(url:file)
+        request.setValue(video.site == .douyin ? "https://www.douyin.com/" : video.link.absoluteString,forHTTPHeaderField:"Referer")
+        request.setValue(browser,forHTTPHeaderField:"User-Agent")
+        return request
+    }
+    /// TikTok only hands out its short clips together with the cookies of the same visit, so the whole sound is fetched to listen to it.
+    private func sample(_ video:Video) throws -> URL {
+        let folder = fm.temporaryDirectory.appendingPathComponent("trackcrate-preview")
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        let name = UUID().uuidString
+        _ = try run("yt-dlp",yt+["--no-progress","-f","worstaudio[ext=m4a]/worstaudio/worst","-o",name+".%(ext)s","--",video.link.absoluteString],timeout:40,in:folder)
+        guard let file = try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent == name}) else {
+            throw Failure("这个版本暂时不能试听")
+        }
+        return file
     }
     /// The same sound in a container the system knows, next to nothing to wait for. Rare codecs are decoded instead.
     func playable(_ file:URL) throws -> URL {
@@ -305,7 +341,7 @@ struct Engine {
         /// The agent came up with these songs, the user didn't name them.
         var suggested = false
     }
-    /// The songs in the input, or songs that fit its description. Links to YouTube are taken as they are before this, see `links`.
+    /// The songs in the input, or songs that fit its description. Links are taken as they are before this, see `links`.
     /// `asking` is what the user chose, nil leaves it to the text. `clues` always need the agent.
     func interpret(_ note:String, asking:Bool? = nil, clues:Object = [:]) throws -> Reading {
         let address = #"(?i)https?://[^\s，。！？）<>]+"#
@@ -326,12 +362,14 @@ struct Engine {
                 var parts = URLComponents(string:"https://open.spotify.com/oembed")!
                 parts.queryItems = [URLQueryItem(name:"url",value:"https://open.spotify.com"+url.path)]
                 context["title"] = try parse(run("curl",["-fsS","--max-time","15",parts.url!.absoluteString]))["title"]
+            } else if let video = Video(url), video.site == .douyin {
+                context["title"] = try douyinTitle(video.id)
             } else {
                 let link:String
-                if let id = Self.videoID(url) { link = youtube+id }
-                else if ["www.bilibili.com","b23.tv","m.bilibili.com"].contains(url.host ?? "") {
+                if let video = Video(url) { link = video.link.absoluteString }
+                else if ["www.bilibili.com","m.bilibili.com"].contains(url.host ?? "") {
                     link = "https://"+(url.host ?? "")+url.path
-                } else { throw Failure("支持 YouTube、B 站视频及 Spotify 单曲链接") }
+                } else { throw Failure("支持 YouTube、B 站、抖音、TikTok 视频及 Spotify 单曲链接") }
                 let meta = try parse(run("yt-dlp",yt+["-J","--skip-download","--",link]))
                 for k in ["title","artist","track","description","uploader"] {
                     if let value = meta[k] as? String { context[k] = String(value.prefix(1800)) }
@@ -371,36 +409,73 @@ struct Engine {
     完全看不出要找什么时 songs 为空，在 question 里用一句中文问最有用的一点。
     仅返回 {"songs":[{"artist":"歌手","title":"歌名","version":"","reason":""}],"suggested":false,"question":""}
     """
-    private func search(_ query:String, limit:Int) throws -> [Song] {
+    private func searchYouTube(_ query:String) throws -> [Song] {
         let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch\(config.longest == nil ? 10 : 20):"+query]))
         var songs = [Song]()
-        for row in data["entries"] as? [Object] ?? [] where songs.count < limit {
+        for row in data["entries"] as? [Object] ?? [] {
             guard let id = row["id"] as? String, Self.valid(id),let title = row["title"] as? String,
                   row["live_status"] as? String != "is_live", !songs.contains(where:{$0.id == id}) else {continue}
             let channel = row["channel"] as? String ?? row["uploader"] as? String ?? ""
-            let duration = (row["duration"] as? NSNumber)?.doubleValue
-            if let longest = config.longest, let duration, duration > longest {continue}
-            songs.append(Song(id:id,title:title,channel:channel,duration:duration))
+            songs.append(Song(id:id,title:title,channel:channel,duration:(row["duration"] as? NSNumber)?.doubleValue))
         }
-        guard !songs.isEmpty else {throw Failure(config.longest == nil ? "未找到音源" : "没有 10 分钟以内的版本")}
         return songs
     }
 
-    /// Search YouTube for every song. A search that finds nothing only fails its own song.
+    /// Search every site that visitors can search, for every song. A search that finds nothing only fails its own song.
     func find(_ requests:[(query:String,browse:Bool?)], limit:Int) throws -> [SongMatch] {
+        let sites = Site.allCases.filter{$0.isOpen && config.sites.contains($0)}
+        guard !sites.isEmpty else {return requests.map{SongMatch(query:$0.query,browse:$0.browse)}}
+        let visitor = fm.temporaryDirectory.appendingPathComponent("trackcrate-"+UUID().uuidString)
+        defer {try? fm.removeItem(at:visitor)}
         var matches = [SongMatch]()
+        var closed = [Site:String]()
         for (index,request) in requests.enumerated() {
-            report("搜索 YouTube" + (requests.count > 1 ? " \(index+1) / \(requests.count)" : "") + " · " + request.query)
-            var match = SongMatch(query:request.query,browse:request.browse)
-            do {
-                match.songs = try search(request.query,limit:limit)
-            } catch {
-                try cancellation.check()
-                match.failure = error.localizedDescription
+            report("搜索 " + sites.map(\.name).joined(separator:"、") + (requests.count > 1 ? " \(index+1) / \(requests.count)" : "") + " · " + request.query)
+            let open = sites.filter{closed[$0] == nil}
+            // Different sites at the same time, the same site only once at a time.
+            let replies = Replies()
+            DispatchQueue.concurrentPerform(iterations:open.count) { turn in
+                let site = open[turn]
+                replies.add(site,Result{site == .bilibili ? try searchBilibili(request.query,visitor:visitor) : try searchYouTube(request.query)})
+            }
+            try cancellation.check()
+            var match = SongMatch(query:request.query,browse:request.browse), lists = [[Song]](), cut = false
+            for site in sites {
+                do {
+                    let all = try replies.all[site]?.get() ?? []
+                    let kept = all.filter{song in config.longest.map{(song.duration ?? 0) <= $0} ?? true}
+                    if kept.count < all.count && kept.isEmpty {cut = true}
+                    lists.append(kept)
+                    if let reason = closed[site] {match.missed.append(site.name + "：" + reason)}
+                } catch {
+                    match.missed.append(site.name + "：" + error.localizedDescription)
+                    // Asking on would only make it refuse for longer.
+                    if error.localizedDescription == Self.refused.message {closed[site] = Self.refused.message}
+                }
+            }
+            match.songs = Self.mixed(lists,limit:limit)
+            if match.songs.isEmpty {
+                match.failure = match.missed.first.map{sites.count == 1 ? String($0.dropFirst(sites[0].name.count + 1)) : $0} ?? (cut ? "没有 10 分钟以内的版本" : "未找到音源")
             }
             matches.append(match)
         }
         return matches
+    }
+
+    private final class Replies:@unchecked Sendable {
+        private let lock = NSLock()
+        private var known = [Site:Result<[Song],Error>]()
+        var all:[Site:Result<[Song],Error>] {lock.withLock{known}}
+        func add(_ site:Site,_ reply:Result<[Song],Error>) {lock.withLock{known[site] = reply}}
+    }
+
+    /// The best of every list first, then the second best. A short list leaves its room to the others.
+    static func mixed(_ lists:[[Song]], limit:Int) -> [Song] {
+        var songs = [Song]()
+        for rank in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where rank < list.count && songs.count < limit && !songs.contains(where:{$0.id == list[rank].id}) {songs.append(list[rank])}
+        }
+        return songs
     }
 
     /// Search every song first, then check the whole batch in one agent request.
@@ -419,7 +494,7 @@ struct Engine {
         var payload = [Object]()
         for (index,match) in found.enumerated() where !match.songs.isEmpty {
             var row:Object = ["id":"S\(index+1)","query":match.query,"candidates":match.songs.map{
-                ["id":$0.id,"title":$0.title,"channel":$0.channel,"duration":$0.duration ?? 0] as Object}]
+                ["id":$0.id,"title":$0.title,"channel":$0.channel,"duration":$0.duration ?? 0,"site":$0.site.name] as Object}]
             if let browse = match.browse {row["browse"] = browse}
             payload.append(row)
         }
@@ -456,10 +531,10 @@ struct Engine {
     browse 为 true，或 query 只有歌手、风格、场景，或只有歌名未写歌手时，certain 必须为 false，并推荐最多三首不同歌曲或不同歌手的版本。
     仅返回 {"songs":[{"id":"S1","picks":["候选ID"],"certain":true}]}
     """
-    func archive(_ key:String, query:String, bilibili:Bool = false, discovery: Object? = nil) throws -> URL {
-        guard (bilibili ? Bili.id(key) == key : Self.valid(key)) else {throw Failure("视频 ID 无效")}
+    /// `file` is where a video on Douyin is, which only its player says.
+    func archive(_ video:Video, query:String, file remote:URL? = nil, discovery: Object? = nil) throws -> URL {
+        let key = video.id, link = video.link.absoluteString
         try fm.createDirectory(at:root,withIntermediateDirectories:true)
-        let link = bilibili ? "https://www.bilibili.com/video/"+key+"/" : youtube+key
         let target = root.appendingPathComponent(key)
         if let file = try TrackMetadata.existingFile(in: target, discovery: discovery) { return file }
         for dir in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) where dir.lastPathComponent.hasSuffix("["+key+"]") {
@@ -480,11 +555,29 @@ struct Engine {
             meta["title"] = String(local.deletingPathExtension().lastPathComponent.dropLast(key.count + 2)).trimmingCharacters(in:.whitespaces)
         } else {
             report("正在下载 · "+query)
-            // yt-dlp fills in % and $ in an output path, so it gets the name only.
-            let data = try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o","source.%(ext)s","--",link],timeout:600,in:stage))
-            guard (bilibili || data["id"] as? String == key), let file = try fm.contentsOfDirectory(at:stage,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent=="source"}) else {throw Failure("音源下载不完整")}
+            var data = Object()
+            if video.site == .douyin {
+                guard let remote else {throw Failure("没有找到这条抖音视频的文件")}
+                data = ["id":key,"title":try douyinTitle(key)]
+                _ = try run("curl",["-fsS","--proto","=https","--max-time","300","-A",browser,"-e","https://www.douyin.com/","-o","source.mp4",remote.absoluteString],timeout:320,in:stage)
+            } else {
+                // yt-dlp fills in % and $ in an output path, so it gets the name only.
+                // Bilibili's servers refuse to send a whole file at once.
+                let parts = video.site == .bilibili ? ["--http-chunk-size","10M"] : []
+                data = try parse(run("yt-dlp",yt+parts+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o","source.%(ext)s","--",link],timeout:600,in:stage))
+            }
+            if video.site == .tiktok {
+                // The name of a clip's own sound says who posted it, not what is heard.
+                let own = #"(?i)^\s*(?:original sound|原声|原聲|sonido original|son original|som original|suara asli|オリジナル楽曲|оригинальный звук)"#
+                if (data["track"] as? String)?.range(of:own,options:.regularExpression) != nil || data["track"] == nil {
+                    for name in ["track","artist","artists","album"] {data[name] = nil}
+                }
+            }
+            if video.site == .tiktok || video.site == .douyin {data["title"] = (data["title"] as? String).map(Self.oneLine)}
+            guard (video.site == .bilibili || data["id"] as? String == key), let file = try fm.contentsOfDirectory(at:stage,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent=="source"}) else {throw Failure("音源下载不完整")}
             source = file
             for k in TrackMetadata.fields where !(data[k] is NSNull) { meta[k] = data[k] }
+            savePicture(of:video,data["thumbnail"] as? String,from:source,in:stage)
         }
         report("提取并校验音频 · "+query)
         let probeFields = "stream=codec_name,sample_rate,channels:format=duration,bit_rate:format_tags:stream_tags"
@@ -500,7 +593,7 @@ struct Engine {
             }
         }
         meta["schema_version"] = 2
-        meta["platform"] = bilibili ? "Bilibili" : "YouTube"
+        meta["platform"] = video.site == .bilibili ? "Bilibili" : video.site == .douyin ? "Douyin" : video.site.name
         meta["archived_at"] = ISO8601DateFormatter().string(from: Date())
         meta["sample_rate"] = stream["sample_rate"]
         meta["channels"] = stream["channels"]
@@ -533,4 +626,20 @@ struct Engine {
         try fm.moveItem(at:stage,to:final)
         return final.appendingPathComponent(name).resolvingSymlinksInPath()
     }
+
+    /// Pictures of videos on YouTube have a fixed address. The others are kept beside the song. It is fine without one.
+    private func savePicture(of video:Video, _ address:String?, from source:URL, in folder:URL) {
+        let args:[String], image = folder.appendingPathComponent(Self.picture)
+        if video.site == .douyin {
+            args = ["-ss","1","-i",source.path,"-frames:v","1"]
+        } else if video.site != .youtube, let link = address?.replacingOccurrences(of:"http://",with:"https://"), link.hasPrefix("https://") {
+            let raw = folder.appendingPathComponent("picture")
+            defer {try? fm.removeItem(at:raw)}
+            guard (try? run("curl",["-fsS","--proto","=https","--max-time","12","--max-filesize","8000000","-A",browser,"-o",raw.path,link],timeout:15)) != nil else {return}
+            _ = try? run("ffmpeg",["-nostdin","-v","error","-n","-protocol_whitelist","file","-i",raw.path,"-frames:v","1","-vf","scale='min(640,iw)':-2",image.path],timeout:15)
+            return
+        } else {return}
+        _ = try? run("ffmpeg",["-nostdin","-v","error","-n","-protocol_whitelist","file"]+args+["-vf","scale='min(640,iw)':-2",image.path],timeout:15)
+    }
+    static let picture = "cover.jpg"
 }

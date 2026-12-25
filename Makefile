@@ -43,23 +43,23 @@ run: build
 
 test-collection:
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/AppleCatalog.swift Tests/CollectionTests.swift Tests/CatalogTests.swift -o .build/collection-tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Sites.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/AppleCatalog.swift Tests/CollectionTests.swift Tests/CatalogTests.swift -o .build/collection-tests
 	.build/collection-tests
 
 test-finder:
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift -o .build/finder-tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Sites.swift Subscription.swift Bilibili.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift -o .build/finder-tests
 	.build/finder-tests
 
 # Opt in to a real catalog run. No media or model requests.
 test-catalog-live:
 	mkdir -p .build
-	swiftc $(FLAGS) -O $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift RecordingRanker.swift) Tests/AppleCatalog.swift Tests/CatalogBenchmark.swift -o .build/catalog-benchmark
+	swiftc $(FLAGS) -O $(addprefix Sources/TrackCrate/,Engine.swift Sites.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift RecordingRanker.swift) Tests/AppleCatalog.swift Tests/CatalogBenchmark.swift -o .build/catalog-benchmark
 	.build/catalog-benchmark
 
 test: test-collection test-finder
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/main.swift -o .build/tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Sites.swift Subscription.swift Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/main.swift -o .build/tests
 	.build/tests
 
 test-ui:

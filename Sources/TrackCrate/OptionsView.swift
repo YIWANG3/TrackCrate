@@ -15,7 +15,18 @@ struct OptionsView: View {
                     Chip("直接搜索", selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip("请 \(lib.agentName) 找", selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                    hint(lib.asksAgent ? "按描述列出歌曲，发送前会问你" : "用输入的文字搜 YouTube，不用 AI")
+                    hint(lib.asksAgent ? "按描述列出歌曲，发送前会问你" : "用输入的文字直接搜")
+                }
+            }
+            if lib.choosesSites {
+                row("来源") {
+                    ForEach(Site.allCases, id: \.self) { site in
+                        let reachable = site.isOpen || !lib.backend.isEmpty
+                        Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.options.toggle(site) }
+                            .disabled(!reachable)
+                            .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "要先安装并登录 Codex 或 Claude Code")
+                    }
+                    hint(lib.backend.isEmpty ? "抖音和 TikTok 要有 AI 客户端才能搜" : "抖音、TikTok 由 \(lib.agentName) 上网找")
                 }
             }
             row("版本") {

@@ -107,6 +107,10 @@ final class AppSettings: ObservableObject {
     @Published var cliTimeout: Double {
         didSet { defaults.set(cliTimeout, forKey: "cliTimeout") }
     }
+    /// Ask before the agent looks for a song on the web.
+    @Published var asksBeforeWeb: Bool {
+        didSet { defaults.set(asksBeforeWeb, forKey: "asksBeforeWeb") }
+    }
     @Published var ocrInterval: Int {
         didSet { defaults.set(ocrInterval, forKey: "ocrInterval") }
     }
@@ -126,6 +130,7 @@ final class AppSettings: ObservableObject {
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
         let savedTimeout = defaults.double(forKey: "cliTimeout")
         self.cliTimeout = savedTimeout > 0 ? savedTimeout : 150
+        self.asksBeforeWeb = defaults.object(forKey: "asksBeforeWeb") as? Bool ?? true
         let savedInterval = defaults.integer(forKey: "ocrInterval")
         self.ocrInterval = savedInterval > 0 ? savedInterval : 6
         let savedMinutes = defaults.integer(forKey: "ocrMaxMinutes")
@@ -388,6 +393,13 @@ struct SettingsView: View {
                             lib.test()
                         }
                     }
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "搜抖音和 TikTok 前先问我", subtitle: "这两家由所选客户端上网找，会用订阅额度，只发送歌名") {
+                    Toggle("", isOn: $settings.asksBeforeWeb).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .accessibilityLabel("搜抖音和 TikTok 前先问我")
                 }
 
                 SettingsRowDivider()

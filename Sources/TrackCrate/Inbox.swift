@@ -664,9 +664,10 @@ struct Inbox: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
-            .frame(height: min(275, CGFloat(result.songs.count) * 62 - 4))
+            .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
             .padding(.horizontal, 16)
             .padding(.bottom, 2)
+            if let search = lib.webSearch { webRow(search) }
         } else if !lib.playlist.isEmpty && !lib.working {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -708,6 +709,31 @@ struct Inbox: View {
     }
 
     /// Links and playlists can be noted as they are. A typed name first needs a version, see its "+".
+    @ViewBuilder
+    private func webRow(_ search: Downloader.WebSearch) -> some View {
+        let names = search.sites.map(\.name).joined(separator: "、")
+        HStack(spacing: 8) {
+            switch search.state {
+            case .searching:
+                ProgressView().controlSize(.small)
+                Text("\(lib.agentName) 正在搜\(names)，要十几秒")
+                Spacer(minLength: 0)
+                GhostButton("停止") { lib.stopWebSearch() }
+            case .found(let count):
+                Text(count == 0 ? "\(names)没有搜到这首歌" : "\(names)又找到 \(count) 个版本，排在后面")
+                Spacer(minLength: 0)
+            case .failed(let reason):
+                Text("\(names)：\(reason)").foregroundStyle(.orange).lineLimit(1).truncationMode(.tail).help(reason)
+                Spacer(minLength: 0)
+                GhostButton("再试") { lib.searchWeb() }.disabled(lib.working)
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .frame(height: 28)
+        .padding(.horizontal, 24)
+    }
+
     @ViewBuilder
     private var keepAction: some View {
         if listing || !lib.isPlaylistLink && (lib.isPlaylist || Discovery.from(lib.note) != nil) {
@@ -868,9 +894,9 @@ private enum SongState: Equatable {
 }
 
 private extension Song {
-    /// "陈奕迅 · 3:25"
+    /// "B 站 · 陈奕迅 · 3:25". Most are on YouTube, so only the others say where they are.
     var summary: String {
-        [channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        [site == .youtube ? "" : site.name, channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -928,7 +954,7 @@ private struct BatchRow: View {
             }
             if let song = result.picked {
                 ListenButton(sound: sound, title: song.title) { listen(song) }
-                    .contextMenu { if let link = song.link { Button("在 YouTube 打开") { NSWorkspace.shared.open(link) } } }
+                    .contextMenu { if let link = song.link { Button("在 \(song.site.name) 打开") { NSWorkspace.shared.open(link) } } }
             }
             if !result.songs.isEmpty {
                 Menu {
@@ -968,7 +994,7 @@ private struct CandidateRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CoverButton(video: song.id, width: 84, height: 48, radius: 10, state: sound, label: "试听", action: listen)
+            CoverButton(picture: song.picture ?? song.video.picture, width: 84, height: 48, radius: 10, state: sound, label: "试听", action: listen)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
@@ -989,7 +1015,7 @@ private struct CandidateRow: View {
             Spacer(minLength: 0)
 
             if let link = song.link {
-                GhostIconButton(symbol: "arrow.up.right", help: "在 YouTube 打开", size: 11) { NSWorkspace.shared.open(link) }
+                GhostIconButton(symbol: "arrow.up.right", help: "在 \(song.site.name) 打开", size: 11) { NSWorkspace.shared.open(link) }
                     .opacity(hover ? 1 : 0)
             }
             ListenButton(sound: sound, title: song.title, named: true, action: listen)

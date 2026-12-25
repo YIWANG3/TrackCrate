@@ -4,14 +4,13 @@ import MediaPlayer
 
 /// Something to listen to.
 struct Tune: Equatable {
-    /// A file of the catalog, or a version on YouTube that isn't downloaded.
-    enum Source: Hashable { case file(URL), video(String) }
+    /// A file of the catalog, or a version on one of the sites that isn't downloaded.
+    enum Source: Hashable { case file(URL), video(Video) }
     let source: Source
     let title: String
     var artist = ""
     var seconds: Double?
-    /// The YouTube video to take the picture from.
-    var video: String?
+    var picture: URL?
 
     var isPreview: Bool { if case .video = source { true } else { false } }
 }
@@ -30,8 +29,8 @@ struct Tune: Equatable {
     @Published private(set) var loading = false
     @Published private(set) var error: String?
     let clock = Clock()
-    /// Where a YouTube video can be streamed from, the likeliest to work first.
-    var resolve: (String) async throws -> [URL] = { _ in throw Failure("无法试听") }
+    /// Where a video can be streamed from, the likeliest to work first.
+    var resolve: (Video) async throws -> [URLRequest] = { _ in throw Failure("无法试听") }
     /// Puts a file in a container the system plays with exact times. nil when it can't.
     var convert: (URL) async -> URL? = { _ in nil }
 
@@ -45,7 +44,7 @@ struct Tune: Equatable {
     /// How long a file or stream may take to open.
     var patience = 12.0
     /// Links stay valid for some hours.
-    private var addresses = [String: (urls: [URL], found: Date)]()
+    private var addresses = [Video: (list: [URLRequest], found: Date)]()
     /// Tests make no sound and leave the media keys to the user's music.
     private let silent: Bool
 
@@ -165,9 +164,9 @@ struct Tune: Equatable {
         announce()
         opening = Task {
             do {
-                let url = try await address(of: tune)
+                let request = try await address(of: tune)
                 guard !Task.isCancelled else { return }
-                open(url, for: tune)
+                open(request, for: tune)
             } catch {
                 guard !Task.isCancelled else { return }
                 fail(error.localizedDescription)
@@ -175,32 +174,34 @@ struct Tune: Equatable {
         }
     }
 
-    private func address(of tune: Tune) async throws -> URL {
+    private func address(of tune: Tune) async throws -> URLRequest {
         switch tune.source {
-        case .video(let id):
-            if let known = addresses[id], known.found.timeIntervalSinceNow > -3 * 3600, let url = known.urls.first { return url }
-            let urls = try await resolve(id)
-            guard let url = urls.first else { throw Failure("这个版本暂时不能试听") }
-            addresses[id] = (urls, Date())
-            return url
+        case .video(let video):
+            if let known = addresses[video], known.found.timeIntervalSinceNow > -3 * 3600, let request = known.list.first { return request }
+            let list = try await resolve(video)
+            guard let request = list.first else { throw Failure("这个版本暂时不能试听") }
+            addresses[video] = (list, Date())
+            return request
         case .file(let file):
             guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure("本地文件已移除") }
             // The system only guesses the length of these, so the progress would be wrong.
-            guard ["opus", "ogg", "webm", "mka"].contains(file.pathExtension.lowercased()), let other = await convert(file) else { return file }
+            guard ["opus", "ogg", "webm", "mka"].contains(file.pathExtension.lowercased()), let other = await convert(file) else { return URLRequest(url: file) }
             if Task.isCancelled { try? FileManager.default.removeItem(at: other) } else { temporary = other }
-            return other
+            return URLRequest(url: other)
         }
     }
 
-    private func open(_ url: URL, for tune: Tune) {
-        let item = AVPlayerItem(url: url)
+    private func open(_ request: URLRequest, for tune: Tune) {
+        // Some servers only answer when they are told which page plays the file.
+        let headers = request.allHTTPHeaderFields ?? [:]
+        let item = AVPlayerItem(asset: AVURLAsset(url: request.url!, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]))
         watching = []
         opening = Task {
             try? await Task.sleep(for: .seconds(patience))
             if !Task.isCancelled, engine.currentItem === item, item.status != .readyToPlay { lose(tune) }
         }
         // Some of YouTube's audio files claim to be twice as long as they are.
-        if tune.isPreview, let seconds = tune.seconds { item.forwardPlaybackEndTime = CMTime(seconds: seconds, preferredTimescale: 600) }
+        if case .video(let video) = tune.source, video.site == .youtube, let seconds = tune.seconds { item.forwardPlaybackEndTime = CMTime(seconds: seconds, preferredTimescale: 600) }
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak item] status in
             guard let self, let item, self.engine.currentItem === item else { return }
             if status == .failed { self.lose(tune) }
@@ -228,15 +229,15 @@ struct Tune: Equatable {
     }
 
     private func lose(_ tune: Tune) {
-        if case .video(let id) = tune.source {
-            if clock.time < 1, let known = addresses[id], known.urls.count > 1 {
-                addresses[id] = (Array(known.urls.dropFirst()), known.found)
+        if case .video(let video) = tune.source {
+            if clock.time < 1, let known = addresses[video], known.list.count > 1 {
+                addresses[video] = (Array(known.list.dropFirst()), known.found)
                 loading = true
                 opening?.cancel()
-                return open(known.urls[1], for: tune)
+                return open(known.list[1], for: tune)
             }
             // The link may have run out. The next try asks for a new one.
-            addresses[id] = nil
+            addresses[video] = nil
         }
         fail(tune.isPreview ? "这个版本暂时不能试听" : "无法播放这个文件")
     }

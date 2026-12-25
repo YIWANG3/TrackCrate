@@ -32,7 +32,7 @@ struct FinderTests {
         }
         let env = try codex.environment(["HOME":"/tmp", "EXAMPLE_SECRET":"sensitive", "ANTHROPIC_API_KEY":"unused"], path: "/bin")
         precondition(env["HOME"] == "/tmp" && env["EXAMPLE_SECRET"] == nil && env["ANTHROPIC_API_KEY"] == nil)
-        precondition(codex.requestArguments.contains("forced_login_method=\"chatgpt\"") && !claude.requestArguments.contains("--bare"))
+        precondition(codex.requestArguments().contains("forced_login_method=\"chatgpt\"") && !claude.requestArguments().contains("--bare"))
         precondition(Subscription.requestError("quota exceeded").message.contains("额度"))
         print("PASS: only positive subscription status accepted, alternate billing blocked, no credentials forwarded")
 

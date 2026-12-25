@@ -20,15 +20,15 @@ struct SongNote: Shape {
     }
 }
 
-/// The picture of a song, taken from its video on YouTube.
+/// The picture of a song, taken from its video.
 struct Cover: View {
-    let video: String?
+    let picture: URL?
     /// Shown while there is no picture, instead of the note.
     var glyph: String?
     var size: CGFloat = 14
 
     var body: some View {
-        AsyncImage(url: video.flatMap { Engine.valid($0) ? URL(string: "https://i.ytimg.com/vi/\($0)/mqdefault.jpg") : nil }) { image in
+        AsyncImage(url: picture) { image in
             image.resizable().scaledToFill()
         } placeholder: {
             Group {
@@ -42,7 +42,7 @@ struct Cover: View {
 
 /// A picture that plays what it shows.
 struct CoverButton: View {
-    let video: String?
+    let picture: URL?
     let width: CGFloat
     let height: CGFloat
     var radius: CGFloat = 8
@@ -55,7 +55,7 @@ struct CoverButton: View {
     var body: some View {
         let shown = enabled && (hover || state != .idle), small = height < 60
         Button(action: action) {
-            Cover(video: video, size: small ? 14 : 30)
+            Cover(picture: picture, size: small ? 14 : 30)
                 .frame(width: width, height: height)
                 .background(Color.primary.opacity(0.06))
                 .overlay {
@@ -95,7 +95,7 @@ struct PlayerBar: View {
                 Spacer(minLength: 0)
             } else if let tune = player.tune {
                 if wide {
-                    Cover(video: tune.video).frame(width: 40, height: 40).background(Color.primary.opacity(0.06)).clipShape(.rect(cornerRadius: 8))
+                    Cover(picture: tune.picture).frame(width: 40, height: 40).background(Color.primary.opacity(0.06)).clipShape(.rect(cornerRadius: 8))
                     names(tune).frame(width: 170, alignment: .leading)
                     GhostIconButton(symbol: "backward.fill", help: "上一首", size: 13) { player.previous() }
                 }

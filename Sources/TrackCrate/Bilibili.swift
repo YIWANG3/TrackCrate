@@ -4,6 +4,10 @@ struct TrackList {
     let source: String
     let rows: [String]
     var videoTitle: String?
+    /// The video itself, when it isn't made of several parts.
+    var video: Song?
+    /// Why no songs could be read from it.
+    var problem: String?
     /// Why the agent can't check versions any more: reading the list took the job's request, or it failed.
     var spent: String?
 }
@@ -30,13 +34,26 @@ enum Bili {
         return rows
     }
 
+    /// Keeps the cookies every visitor gets until the app quits, apart from the user's own.
+    private static let session = URLSession(configuration:.ephemeral)
+
+    /// Bilibili refuses whoever hasn't opened the site before asking for something on it.
+    private static func visit() async throws {
+        let home = URL(string:"https://www.bilibili.com/")!
+        guard session.configuration.httpCookieStorage?.cookies(for:home)?.isEmpty != false else {return}
+        var req = URLRequest(url:home,timeoutInterval:8)
+        req.setValue(browser,forHTTPHeaderField:"User-Agent")
+        _ = try await session.data(for:req)
+    }
+
     static func request(_ path:String, bv:String) async throws -> Object {
         guard let url = URL(string:"https://api.bilibili.com/x/"+path) else {throw Failure("链接无效")}
         var req = URLRequest(url:url,timeoutInterval:10)
         req.setValue("https://www.bilibili.com/video/"+bv+"/",forHTTPHeaderField:"Referer")
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",forHTTPHeaderField:"User-Agent")
-        let (data,_) = try await URLSession.shared.data(for:req)
-        guard let json = try JSONSerialization.jsonObject(with:data) as? Object,
+        req.setValue(browser,forHTTPHeaderField:"User-Agent")
+        try await visit()
+        let (data,_) = try await session.data(for:req)
+        guard let json = try? JSONSerialization.jsonObject(with:data) as? Object,
               let value = json["data"] as? Object else {throw Failure("B 站未返回公开数据")}
         return value
     }
@@ -63,10 +80,27 @@ enum Bili {
 
     static func fetch(_ bv:String, engine:Engine) async throws -> TrackList {
         engine.report("正在查找简介、置顶评论和热门歌单…")
-        let view = try? await request("web-interface/view?bvid="+bv,bv:bv)
-        var list = try await extract(bv, view: view, engine: engine)
+        return try await fetch(bv, engine: engine, view: try? await request("web-interface/view?bvid="+bv,bv:bv))
+    }
+
+    static func fetch(_ bv: String, engine: Engine, view: Object?) async throws -> TrackList {
+        var list: TrackList
+        do { list = try await extract(bv, view: view, engine: engine) } catch {
+            try engine.cancellation.check()
+            // Without a song's name there is still the video that was asked for.
+            guard song(view, bv) != nil else { throw error }
+            list = TrackList(source: "视频标题", rows: [], problem: error.localizedDescription)
+        }
         if let title = view?["title"] as? String { list.videoTitle = title }
+        if let video = song(view, bv) { list.video = video }
         return list
+    }
+
+    static func song(_ view: Object?, _ bv: String) -> Song? {
+        guard let view, let title = view["title"] as? String, !title.isEmpty, (view["pages"] as? [Object] ?? []).count <= 1 else { return nil }
+        let picture = (view["pic"] as? String).flatMap { URL(string: $0.replacingOccurrences(of: "http://", with: "https://") + "@336w_190h_1c.jpg") }
+        return Song(id: bv, title: Engine.oneLine(title), channel: (view["owner"] as? Object)?["name"] as? String ?? "",
+                    duration: (view["duration"] as? NSNumber)?.doubleValue, site: .bilibili, picture: picture)
     }
 
     private static func extract(_ bv: String, view: Object?, engine: Engine) async throws -> TrackList {
@@ -105,7 +139,18 @@ enum Bili {
             let info = try await Task.detached {
                 try engine.parse(engine.run("yt-dlp",engine.yt+["-J","--skip-download","--","https://www.bilibili.com/video/"+bv+"/"]))
             }.value
-            return try await fromMetadata(info,engine:engine)
+            let title = info["title"] as? String ?? "", link = info["thumbnail"] as? String
+            let video = title.isEmpty ? nil : Song(id:bv,title:Engine.oneLine(title),channel:info["uploader"] as? String ?? "",duration:(info["duration"] as? NSNumber)?.doubleValue,
+                                                   site:.bilibili,picture:link.flatMap{URL(string:$0.replacingOccurrences(of:"http://",with:"https://"))})
+            do {
+                var list = try await fromMetadata(info,engine:engine)
+                list.video = video
+                return list
+            } catch {
+                try engine.cancellation.check()
+                guard let video else {throw error}
+                return TrackList(source:"视频标题",rows:[],videoTitle:title,video:video,problem:error.localizedDescription)
+            }
         }
         if !evidence.isEmpty || !title.isEmpty {
             engine.report("正在从简介和评论中识别曲目…")

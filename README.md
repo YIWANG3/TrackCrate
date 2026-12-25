@@ -14,15 +14,15 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude C
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 列出 YouTube 上最多 8 个版本。点 **试听** 先在浮窗里听，点 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，再请 Agent 上网找抖音和 TikTok 的，排在后面。点 **试听** 先在浮窗里听，点 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
 | 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
-| 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。看过后点 **下载 n 首**，不想要的取消勾选，不对的点 **换版本**。 |
+| 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。看过后点 **下载 n 首**，不想要的取消勾选，不对的点 **换版本**。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
-| YouTube 链接 | 下载 | 链接已经指明是哪一条，直接下载。 |
+| YouTube、抖音、TikTok 链接，包括 App 里分享出来的短链接和文字 | 下载 | 链接已经指明是哪一条，直接下载，不看 **来源** 里勾了哪些平台。 |
 
 - **Agent 核对**　歌单会把整批歌放进同一次请求。标着“待确认”的歌，Agent 不确定版本。单首歌默认不调用 Agent，需要时点 **请 Codex 推荐**。没有 Agent 也能用，歌单会先选搜索结果的第一条。
 - **更多条件 (⌘J)**　见下一节。收起后，按钮上会显示设了几个条件。
-- **试听**　不用先下载，声音直接从 YouTube 播放，底部的播放条可以拖进度。开始前要等几秒。右边的箭头在 YouTube 打开那条视频。
+- **试听**　不用先下载，声音直接从那个平台播放，底部的播放条可以拖进度。开始前要等几秒。右边的箭头打开原视频。
 - **存进歌单**　歌单和多首结果下面可以选一个歌单。下载或只记下的歌会按原来的顺序放进去。
 - **没下载成的歌**　原因写在那一行，勾选会保留，再点一次下载就是重试。
 - **只记下 (⌘D)**　把链接或勾选的歌记进曲库，标为“未下载”，来源和时间点一起保存。
@@ -38,7 +38,7 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude C
 | 找曲库里的歌 | 展开列表后，在同一个输入框输入歌名、歌手、专辑、年份、风格或备注。空格分隔的关键词要全部命中，兼容简繁体。没有完全匹配时列出最接近的几首。 |
 | 按来源回查 | 输入视频链接、BV 号、歌单里的时间点或视频标题。 |
 | 播放或暂停 | 点三角形或歌名，后面的歌会接着放。底部播放条、键盘上的播放键和菜单栏图标都能暂停。切换曲库会停止播放。 |
-| 下载记下的歌 | 点那一行的 **下载**。有 YouTube 链接就直接下载，没有就先搜索。 |
+| 下载记下的歌 | 点那一行的 **下载**。有版本的链接就直接下载，没有就先搜索。 |
 | 找类似的歌 | 指向一首歌，点 ✦。 |
 | 改歌名和备注，关联文件 | 点曲库名 → **整理曲库…**。 |
 | 换一个版本 | 在整理窗口右键一首歌，点 **更换版本**，回到浮窗选一个。浮窗会显示“给「歌名」换版本”，这时改关键词或条件再搜，选中的仍存进这首歌，点 × 取消。歌名、备注和来源不变，旧文件会保留。 |
@@ -67,14 +67,17 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude C
 
 | 条件 | 作用 |
 | --- | --- |
-| 找法 | **直接搜索** 用原话搜 YouTube，不用 AI。**请 Codex 找** 会读懂描述，再列出歌曲。不选时按输入自动决定：简单的歌名直接搜，成句的描述或一行多首歌请 Agent。主按钮会写明这次用哪一种。 |
+| 找法 | **直接搜索** 用原话去搜。**请 Codex 找** 会读懂描述，再列出歌曲。不选时按输入自动决定：简单的歌名直接搜，成句的描述或一行多首歌请 Agent。主按钮会写明这次用哪一种。 |
+| 来源 | YouTube、B 站、抖音和 TikTok，默认全选，会记住你的选择。YouTube 和 B 站直接搜。抖音和 TikTok 不让外人搜，由 Codex 或 Claude Code 上网找，要十几秒，用你的订阅额度，只在搜一首歌时用。贴链接时不用选。 |
 | 版本 | 原版、现场、伴奏或翻唱。会加进搜索词，标题标明是这个版本的排在前面，其他版本排在后面，不会删掉。 |
 | 10 分钟内 | 去掉合集、串烧和循环播放的长视频。 |
 | 像这首 | 从曲库选最多三首参考曲，请 Agent 推荐类似的歌。只发送歌手和歌名。 |
 | 时间点 | 输入视频链接后出现。填上听到歌的时间，例如 `03:42`，只找那一刻的歌。先读视频的简介、章节和评论，里面写了歌名就不用 Agent。点 **只记下** 时，时间点会一起保存。 |
 | 线索 | 粘贴画面文字、评论或歌单，也可以从截图识别文字。识别在本机完成，图片不会发送。 |
 
-- Agent 只负责报歌名，链接都来自 YouTube 搜索。搜到的标题里没有这首歌名时，会标上“待确认”，请先试听。
+- 按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，会标上“待确认”，请先试听。
+- Agent 上网找到的抖音和 TikTok 链接，会逐条到原平台核对，打不开的不列出来。它每次找到的可能不一样。
+- B 站搜得太频繁会暂时拒绝，状态栏会写明，其他平台的结果照常显示。
 - 这里不能听音识曲，只依据文字线索。
 
 ### Subscription access
@@ -86,8 +89,9 @@ Each call checks the selected CLI's login again. An unknown login, a detected al
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
-- Searching sends the song name to YouTube through `yt-dlp`. Listening to a version streams it from YouTube, and the pictures of songs with a YouTube link come from `i.ytimg.com`. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube.
-- The panel shows the text going to the selected agent and asks before each request. Screenshots, audio, notes and links from the catalog are never part of it. It makes at most one per search. A playlist is searched first, then checked as a whole in that request. Input that needs an agent to read, such as prose or a link with a description, uses the request for that step, so its versions are not checked. Media operations contact the relevant media providers.
+- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili, as an anonymous visitor. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
+- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube.
+- The panel shows the text going to the selected agent and asks before each request. Screenshots, audio, notes and links from the catalog are never part of it. It makes at most one per search, and a second one when it also looks for a single song on Douyin and TikTok. That one can be allowed for good, which **设置 → AI 与工具** takes back. A playlist is searched first, then checked as a whole in that request. Input that needs an agent to read, such as prose or a link with a description, uses the request for that step, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 

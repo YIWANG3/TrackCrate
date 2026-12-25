@@ -46,7 +46,7 @@ struct Discovery: Codable, Hashable, Sendable {
         let host = url.host?.lowercased() ?? ""
         var canonical = url
         var seconds: Int?
-        let youtubeID = Engine.videoID(url)
+        let youtubeID = Engine.videoID(url), clip = Video(url).flatMap { $0.site.isOpen ? nil : $0 }
         let biliID = ["www.bilibili.com", "m.bilibili.com", "bilibili.com"].contains(host)
             ? Bili.id(host + url.path) : nil
         if let id = youtubeID {
@@ -54,6 +54,8 @@ struct Discovery: Codable, Hashable, Sendable {
         } else if let id = biliID {
             let page = value("p").flatMap(Int.init).flatMap { $0 > 1 ? "?p=\($0)" : nil } ?? ""
             canonical = URL(string: "https://www.bilibili.com/video/\(id)/" + page)!
+        } else if let clip {
+            canonical = clip.link
         } else if host == "music.apple.com" || host == "open.spotify.com" {
             var clean = parts
             let kept = params.filter { !["uo", "at", "ct", "si", "itsct", "itscg", "ls"].contains($0.name) }
@@ -106,6 +108,8 @@ struct Discovery: Codable, Hashable, Sendable {
         case "www.bilibili.com", "b23.tv": return "哔哩哔哩"
         case "open.spotify.com": return "Spotify"
         case "music.apple.com": return "Apple Music"
+        case "www.douyin.com", "v.douyin.com": return "抖音"
+        case "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com": return "TikTok"
         default: return link?.host ?? (seconds == nil ? "找歌线索" : "粘贴的歌单")
         }
     }
@@ -130,7 +134,7 @@ struct Favorite: Identifiable, Equatable, Sendable {
     }
 
     static func bookmark(_ source: Discovery) -> Favorite {
-        let identifier = source.link.flatMap(Engine.videoID) ?? source.link?.lastPathComponent ?? ""
+        let identifier = source.link.flatMap(Video.init)?.id ?? source.link?.lastPathComponent ?? ""
         let fallback = [source.platform, identifier].filter { !$0.isEmpty && $0 != "/" }.joined(separator: " · ")
         let title = Bili.query(source.caption.replacingOccurrences(of: "：", with: ":"))
         return Favorite(title: title.isEmpty ? fallback : title, sources: [source])
@@ -425,16 +429,18 @@ final class TrackCollection: ObservableObject {
         return items.first { $0.files?.contains(file) == true }
     }
 
-    /// The YouTube video whose picture stands for a song.
-    func video(_ item: Favorite) -> String? {
-        item.recording.flatMap(Engine.videoID) ?? audio(item).flatMap { local[$0]?.link }.flatMap(Engine.videoID)
-            ?? item.sources.first { $0.seconds == nil }?.link.flatMap(Engine.videoID)
+    /// The picture that stands for a song: that of its video on YouTube, or the one saved with its file.
+    func picture(_ item: Favorite) -> URL? {
+        let file = audio(item)
+        if let picture = item.recording.flatMap(Video.init)?.picture ?? file.flatMap({ local[$0]?.link }).flatMap(Video.init)?.picture { return picture }
+        if let saved = file?.deletingLastPathComponent().appendingPathComponent(Engine.picture), fm.fileExists(atPath: saved.path) { return saved }
+        return item.sources.first { $0.seconds == nil }?.link.flatMap(Video.init)?.picture
     }
 
     /// There is no audio, or it is of another version than the one the song's link leads to now.
     func needsDownload(_ item: Favorite) -> Bool {
         guard let audio = audio(item) else { return true }
-        guard let link = item.recording, Engine.videoID(link) != nil, let origin = local[audio]?.link else { return false }
+        guard let link = item.recording, Video(link) != nil, let origin = local[audio]?.link else { return false }
         return !Discovery.sameRecording(link, origin)
     }
 
@@ -442,7 +448,7 @@ final class TrackCollection: ObservableObject {
     func search(_ input: String) -> [Favorite] {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return items }
-        let id = Bili.id(query) ?? URL(string: query).flatMap(Engine.videoID)
+        let id = Bili.id(query) ?? URL(string: query).flatMap(Video.init)?.id
         let terms = LocalTrack.normalize(id ?? query).split(whereSeparator: \.isWhitespace)
         return items.filter { item in
             let text = searchText(item)
