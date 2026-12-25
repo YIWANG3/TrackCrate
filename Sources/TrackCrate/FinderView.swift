@@ -75,14 +75,13 @@ struct FinderView: View {
                         }
                     if finder.input.intent != .memory {
                         HStack(spacing: 10) {
-                            TextField("来源链接或 BV 号（可选）", text: $finder.input.address)
+                            TextField("来源链接或 BV 号（可选）", text: $finder.input.address).panelField()
                             if finder.input.intent != .playlist {
                                 TextField("分:秒", text: $finder.input.position)
-                                    .monospacedDigit().frame(width: 84)
+                                    .monospacedDigit().panelField().frame(width: 84)
                                     .help("原视频中的时间点，例如 03:42 或 01:03:42")
                             }
                         }
-                        .textFieldStyle(.roundedBorder)
                         if finder.input.videoSource != nil {
                             SourcePreview(finder: finder, reading: reading)
                         }
@@ -111,6 +110,7 @@ struct FinderView: View {
                             HStack {
                                 Text("目录关键词").font(.callout).foregroundStyle(.secondary)
                                 TextField(finder.input.seeds.isEmpty ? (finder.input.defaultTerm.isEmpty ? "可留空，先整理线索" : finder.input.defaultTerm) : "留空时查参考艺人的其他作品", text: $finder.input.keywords)
+                                    .panelField()
                             }
                         }
                     } else {
@@ -173,7 +173,7 @@ struct FinderView: View {
                     Button("继续查") { finder.collect(from: library.items, extra: finder.decision.next) }
                         .disabled(finder.busy)
                 }
-                .padding(10).background(Color.accentColor.opacity(0.09), in: .rect(cornerRadius: 10))
+                .padding(10).background(trackAccent.opacity(0.09), in: .rect(cornerRadius: 10))
             }
             Divider()
             ScrollView {
@@ -210,7 +210,7 @@ struct FinderView: View {
                     Spacer()
                     if finder.allowAnalysis {
                         Button(finder.calls == 0 ? "交给 Agent 核对…" : "核对补查结果…") { review = true }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PanelButtonStyle(prominent: true))
                     } else {
                         Text(finder.calls == 0 ? "手动选择" : "已调用 \(finder.calls) 轮")
                             .font(.callout).foregroundStyle(.secondary)
@@ -345,7 +345,7 @@ private struct SourcePreview: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(finder.input.video == nil ? 0 : 10)
-        .background(Color.accentColor.opacity(finder.input.video == nil ? 0 : 0.07), in: .rect(cornerRadius: 10))
+        .background(trackAccent.opacity(finder.input.video == nil ? 0 : 0.07), in: .rect(cornerRadius: 10))
     }
 }
 
@@ -375,7 +375,7 @@ private struct ReferencePicker: View {
                 HStack {
                     Text(ref.display).font(.callout).lineLimit(1)
                     Spacer()
-                    GhostIconButton(symbol: "xmark.circle", help: "移除参考曲", size: 13) {
+                    CloseButton(help: "移除参考曲") {
                         finder.input.references.removeAll { $0 == ref }
                     }
                 }
@@ -404,7 +404,7 @@ private struct FinderFooter: ViewModifier {
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("查找候选") { finder.collect(from: library.items) }
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
+                        .buttonStyle(PanelButtonStyle(prominent: true)).keyboardShortcut(.return, modifiers: .command)
                         .disabled(reading)
                 }
             }
@@ -479,7 +479,7 @@ private struct AgentReview: View {
                                                 config: model.settings.engineConfig, report: { _ in }))
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PanelButtonStyle(prominent: true))
                 .disabled(model.backend.isEmpty || model.testing || model.working || model.check.isEmpty || !model.checkError.isEmpty || !finder.allowAnalysis)
             }
         }.padding(22).frame(width: 500)

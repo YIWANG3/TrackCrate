@@ -33,6 +33,36 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// Black or white over the usual background, for -1 (light) to 1 (dark) in the settings.
+/// The limits keep the text readable in both appearances.
+struct Shade {
+    let color: NSColor
+    let opacity: Double
+
+    init(depth: Double, dark: Bool) {
+        color = depth > 0 ? .black : .white
+        opacity = abs(depth) * (depth > 0 ? (dark ? 0.75 : 0.12) : (dark ? 0.18 : 0.8))
+    }
+}
+
+/// The glass of a panel, as light or dark as the user set it.
+private struct PanelGlass: ViewModifier {
+    let depth: Double
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let shade = Shade(depth: depth, dark: scheme == .dark)
+        content
+            .background(Color(nsColor: shade.color).opacity(shade.opacity), in: shape)
+            .glassEffect(.regular, in: shape)
+    }
+}
+
+extension View {
+    func panelGlass(depth: Double) -> some View { modifier(PanelGlass(depth: depth)) }
+}
+
 enum WindowMode: String, CaseIterable, Identifiable {
     case floating
     case notch
@@ -64,6 +94,10 @@ final class AppSettings: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance") }
     }
+    /// From -1, lighter than usual, to 1, darker.
+    @Published var depth: Double {
+        didSet { defaults.set(depth, forKey: "depth") }
+    }
     @Published var autoClearInput: Bool {
         didSet { defaults.set(autoClearInput, forKey: "autoClearInput") }
     }
@@ -86,6 +120,7 @@ final class AppSettings: ObservableObject {
     init() {
         self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        self.depth = min(1, max(-1, defaults.double(forKey: "depth")))
         self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
         let savedBatch = defaults.integer(forKey: "maxBatchSize")
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
@@ -159,14 +194,12 @@ struct SettingsView: View {
             .id(tab)
         }
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .panelGlass(depth: settings.depth)
     }
 
     private var header: some View {
         HStack {
-            GhostIconButton(symbol: "xmark.circle.fill", help: "关闭设置", size: 15) {
-                onClose()
-            }
+            Color.clear.frame(width: 28, height: 28)
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(SettingsTab.allCases) { item in
@@ -200,9 +233,9 @@ struct SettingsView: View {
             .padding(3)
             .background(Color.primary.opacity(0.05), in: .capsule)
             Spacer(minLength: 0)
-            Color.clear.frame(width: 28, height: 28)
+            CloseButton(help: "关闭设置", action: onClose)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .frame(height: 58)
         .background { WindowDragArea() }
     }
@@ -268,6 +301,22 @@ struct SettingsView: View {
                     .padding(2)
                     .background(Color.primary.opacity(0.05), in: .capsule)
                     .animation(.easeOut(duration: 0.14), value: settings.appearance)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "界面深浅", subtitle: settings.windowMode == .notch ? "中间是默认，刘海浮窗保持黑色" : "底色的深浅，中间是默认") {
+                    HStack(spacing: 8) {
+                        Text("浅")
+                        Slider(value: Binding(get: { settings.depth }, set: { settings.depth = abs($0) < 0.08 ? 0 : $0 }), in: -1...1)
+                            .controlSize(.small)
+                            .tint(trackAccent)
+                            .frame(width: 150)
+                            .accessibilityLabel("界面深浅")
+                        Text("深")
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                 }
 
                 SettingsRowDivider()

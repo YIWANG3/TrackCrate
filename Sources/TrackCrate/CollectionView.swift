@@ -49,7 +49,10 @@ struct CollectionView: View {
     @ObservedObject var search: CatalogSearch
     @ObservedObject var finder: FinderSession
     @ObservedObject var model: Downloader
+    @ObservedObject var settings: AppSettings
     let onInbox: () -> Void
+    let onSettings: () -> Void
+    let onClose: () -> Void
     @State private var failure: String?
     @State private var editItem: Favorite?
     @State private var deleting: Favorite?
@@ -60,35 +63,16 @@ struct CollectionView: View {
     private var visibleItems: [Favorite] { library.search(library.filter) }
 
     var body: some View {
-        HSplitView {
-            sidebar
-                .frame(minWidth: 224, idealWidth: 250, maxWidth: 280)
-                .background(.regularMaterial)
-            VStack(alignment: .leading, spacing: 0) {
-                if let problem = library.problem ?? library.scanProblem {
-                    HStack {
-                        Text(problem).foregroundStyle(.orange)
-                        Spacer()
-                        Button("重试") {
-                            library.load()
-                            Task { await library.sync() }
-                        }
-                    }.padding()
-                }
-                if let item = current {
-                    details(item)
-                } else if library.section == .finder {
-                    FinderView(finder: finder, library: library, model: model)
-                } else if library.section == .match {
-                    discover
-                } else {
-                    ContentUnavailableView(library.items.isEmpty ? "曲库里还没有歌" : "选一首歌查看详情", systemImage: "music.note.list",
-                        description: Text(library.items.isEmpty ? "在悬浮窗搜索歌名，或把音频放进音乐文件夹。" : "可以核对版本、来源和备注。"))
-                }
-            }
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        VStack(spacing: 0) {
+            header
+            Divider()
+            columns
         }
-        .frame(minHeight: 400)
+        .frame(minWidth: 680, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+        .panelGlass(depth: settings.depth)
+        .buttonStyle(PanelButtonStyle())
+        .tint(trackAccent)
         .alert("操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -115,6 +99,54 @@ struct CollectionView: View {
         }
     }
 
+    /// The same strip as on the floating panel.
+    private var header: some View {
+        HStack(spacing: 2) {
+            Brand()
+            Spacer(minLength: 0)
+            if library.syncing { ProgressView().controlSize(.small).padding(.trailing, 6) }
+            CatalogMenu(library: library, busy: model.working)
+            GhostIconButton(symbol: "folder", help: "在访达中打开音乐文件夹", action: model.reveal)
+            GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onSettings)
+            CloseButton(help: "关闭窗口 (⌘W)", action: onClose).keyboardShortcut("w")
+        }
+        .imageScale(.small)
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
+        .background { WindowDragArea() }
+    }
+
+    private var columns: some View {
+        HSplitView {
+            sidebar
+                .frame(minWidth: 224, idealWidth: 250, maxWidth: 280)
+                .background(Color.primary.opacity(0.03))
+            VStack(alignment: .leading, spacing: 0) {
+                if let problem = library.problem ?? library.scanProblem {
+                    HStack {
+                        Text(problem).foregroundStyle(.orange)
+                        Spacer()
+                        Button("重试") {
+                            library.load()
+                            Task { await library.sync() }
+                        }
+                    }.padding()
+                }
+                if let item = current {
+                    details(item)
+                } else if library.section == .finder {
+                    FinderView(finder: finder, library: library, model: model)
+                } else if library.section == .match {
+                    discover
+                } else {
+                    ContentUnavailableView(library.items.isEmpty ? "曲库里还没有歌" : "选一首歌查看详情", systemImage: "music.note.list",
+                        description: Text(library.items.isEmpty ? "在悬浮窗搜索歌名，或把音频放进音乐文件夹。" : "可以核对版本、来源和备注。"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
     private func startSearch(matching item: Favorite) {
         library.section = .match
         search.prepare([item.title, item.artist].joined(separator: " ").trimmingCharacters(in: .whitespaces), matching: item)
@@ -124,14 +156,6 @@ struct CollectionView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                CatalogMenu(library: library, busy: model.working)
-                Spacer(minLength: 0)
-                if library.syncing { ProgressView().controlSize(.small) }
-                GhostIconButton(symbol: "folder", help: "在访达中打开音乐文件夹", size: 13, action: model.reveal)
-            }
-            .padding(.leading, 12).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 8)
-
             Button {
                 library.selection = nil
                 library.section = .finder
@@ -144,12 +168,12 @@ struct CollectionView: View {
                     else { Text("⌘J").font(.caption).foregroundStyle(.secondary) }
                 }
                 .padding(.horizontal, 11).frame(height: 34)
-                .background(current == nil && library.section == .finder ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
+                .background(current == nil && library.section == .finder ? trackAccent.opacity(0.14) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).pointerStyle(.link)
             .keyboardShortcut("j", modifiers: .command)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 12).padding(.top, 12)
             Text(library.summary(library.file))
                 .monospacedDigit()
                 .font(.system(size: 12, weight: .semibold))
@@ -160,13 +184,12 @@ struct CollectionView: View {
                 TextField("筛选歌名、来源或备注", text: $library.filter)
                     .font(.system(size: 12)).textFieldStyle(.plain).focused($filterFocused)
                 if !library.filter.isEmpty {
-                    Button { library.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel("清空筛选")
+                    ClearButton(help: "清空筛选") { library.filter = "" }
                 }
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 9).frame(height: 28)
-            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 8))
+            .padding(.leading, 9).padding(.trailing, library.filter.isEmpty ? 9 : 0).frame(height: 28)
+            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
             .padding(.horizontal, 12).padding(.bottom, 8)
 
             let items = visibleItems
@@ -244,14 +267,14 @@ struct CollectionView: View {
                         .font(.system(size: 15)).textFieldStyle(.plain).focused($searchFocused)
                         .onSubmit { search.submit() }
                     if !search.query.isEmpty {
-                        GhostIconButton(symbol: "xmark.circle.fill", help: "清空搜索", size: 13) {
+                        ClearButton(help: "清空搜索") {
                             search.query = ""; searchFocused = true
                         }
                     }
                 }
                 .padding(.leading, 12).padding(.trailing, 4).frame(height: 36)
                 .background(Color.primary.opacity(0.055), in: .rect(cornerRadius: 11))
-                Button("搜索") { search.submit() }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("搜索") { search.submit() }.buttonStyle(PanelButtonStyle(prominent: true))
                     .disabled(search.busy || search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             HStack {
@@ -308,7 +331,7 @@ struct CollectionView: View {
                         search.prepare("")
                     } catch { failure = error.localizedDescription }
                 } label: {
-                    Text("关联").font(.callout).foregroundStyle(Color.accentColor)
+                    Text("关联").font(.callout).foregroundStyle(trackAccent)
                 }
                 .buttonStyle(.plain).pointerStyle(.link)
                 .help("把这个版本关联到「\(search.matching?.title ?? "")」")

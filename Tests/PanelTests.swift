@@ -138,11 +138,34 @@ struct PanelTests {
         _ = settle("catalog window")
         let window = NSApp.windows.first { $0.title == "TrackCrate · test" }!
         precondition(window.isVisible && !panel.isVisible)
+        // It looks like the floating panel, without staying in front of other apps.
+        precondition(window is LiquidPanel && window.level == .normal && !window.isOpaque)
         manager.reopen()
         precondition(!panel.isVisible)
-        window.close()
+        let closing = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                                       context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        precondition(window.performKeyEquivalent(with: closing))
         _ = settle("returned to inbox")
-        precondition(panel.isVisible)
+        precondition(!window.isVisible && panel.isVisible)
+
+        // Text stays readable at both ends of the shade setting, on the glass as it was measured over a dark desktop.
+        func luminance(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        for (dark, glass) in [(true, 23.0 / 255), (false, 133.0 / 255)] {
+            var last = 2.0
+            for depth in [-1, -0.5, 0, 0.5, 1] {
+                let shade = Shade(depth: depth, dark: dark)
+                let level = glass * (1 - shade.opacity) + (shade.color == .white ? shade.opacity : 0)
+                let contrast = dark ? 1.05 / (luminance(level) + 0.05) : (luminance(level) + 0.05) / 0.05
+                precondition(level < last && contrast >= 4.5, "\(dark) \(depth) \(contrast)")
+                precondition(depth != 0 || shade.opacity == 0)
+                last = level
+            }
+        }
+        let depth = settings.depth
+        settings.depth = 0.5
+        precondition(AppSettings().depth == 0.5)
+        settings.depth = depth
+        print("PASS: library window like the panel, closed with a shortcut, and a readable shade that is kept")
         model.note = "Fixture"
         model.results = [SongResult(query: "Fixture", songs: [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist - Topic")])]
         model.keep(model.results[0].songs[0])

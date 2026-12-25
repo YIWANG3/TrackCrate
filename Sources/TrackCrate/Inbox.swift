@@ -222,6 +222,85 @@ struct GhostIconButton: View {
     }
 }
 
+/// The name at the left end of a panel. Presses fall through to the drag area behind it.
+struct Brand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2.5) {
+                ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
+                    Capsule()
+                        .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
+                        .frame(width: 2.5, height: CGFloat(h))
+                }
+            }
+            .accessibilityHidden(true)
+
+            HStack(spacing: 0) {
+                Text("Track")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                Text("Crate")
+                    .font(.system(size: 15, weight: .regular, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The filled buttons of the library window, like 下载 in the floating panel.
+struct PanelButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.controlSize) private var size
+        @State private var hover = false
+
+        var body: some View {
+            let strength = (prominent ? 0.24 : 0.07) + (hover && isEnabled ? (prominent ? 0.1 : 0.04) : 0)
+            configuration.label
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(isEnabled ? .primary : .secondary)
+                .padding(.horizontal, size == .small ? 11 : 14)
+                .frame(height: size == .small ? 26 : 30)
+                .background((prominent ? trackAccent : Color.primary).opacity(strength), in: .capsule)
+                .contentShape(.capsule)
+                .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
+                .pointerStyle(isEnabled ? .link : .default)
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+extension View {
+    /// A one-line text field without the system's frame.
+    func panelField() -> some View {
+        textFieldStyle(.plain).padding(.horizontal, 11).frame(height: 30)
+            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+    }
+}
+
+/// Closes a panel, a list or a notice. It is at the right end of what it closes.
+struct CloseButton: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View { GhostIconButton(symbol: "xmark.circle", help: help, action: action).imageScale(.small) }
+}
+
+/// Empties a text field.
+struct ClearButton: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View { GhostIconButton(symbol: "xmark.circle.fill", help: help, size: 12, action: action) }
+}
+
 struct WhisperActionButton: View {
     let title: String
     var shortcutHint: String? = nil
@@ -334,7 +413,7 @@ struct Inbox: View {
                 content
             } else {
                 content
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .panelGlass(depth: settings.depth)
             }
         }
         .alert("操作没有完成", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
@@ -356,25 +435,7 @@ struct Inbox: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2.5) {
-                    ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
-                        Capsule()
-                            .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
-                            .frame(width: 2.5, height: CGFloat(h))
-                    }
-                }
-                .accessibilityHidden(true)
-
-                HStack(spacing: 0) {
-                    Text("Track")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    Text("Crate")
-                        .font(.system(size: 15, weight: .regular, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .allowsHitTesting(false)
+            Brand()
 
             Spacer(minLength: 0)
 
@@ -389,11 +450,11 @@ struct Inbox: View {
                 CatalogMenu(library: lib.collection, busy: lib.working) { wm.openCollection() }
 
                 GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onOpenSettings)
-                GhostIconButton(
-                    symbol: isNotchMode ? "chevron.up.circle" : "xmark.circle",
-                    help: isNotchMode ? "收起到顶部" : "隐藏窗口",
-                    action: onDismiss
-                )
+                if isNotchMode {
+                    GhostIconButton(symbol: "chevron.up.circle", help: "收起到顶部", action: onDismiss)
+                } else {
+                    CloseButton(help: "隐藏窗口", action: onDismiss)
+                }
             }
             .imageScale(.small)
         }
@@ -463,7 +524,7 @@ struct Inbox: View {
             }
 
             if !lib.note.isEmpty {
-                GhostIconButton(symbol: "xmark.circle.fill", help: "清空", size: 12) {
+                ClearButton(help: "清空") {
                     lib.note = ""
                     focused = true
                 }
@@ -510,10 +571,11 @@ struct Inbox: View {
                     .help("把这些候选交给 Agent 比较，发送前会先让你确认")
             }
             if !lib.working && !listing && !lib.status.isEmpty {
-                GhostButton("关闭") {
+                CloseButton(help: "关闭结果") {
                     lib.clear()
                     focused = true
                 }
+                .padding(.trailing, -2)
             }
         }
         .font(.system(size: 12))
@@ -917,9 +979,7 @@ private struct ErrorBanner: View {
                 .textSelection(.enabled)
                 .help(text)
             Spacer(minLength: 6)
-            GhostIconButton(symbol: "xmark", help: "关闭提示", size: 11.5) {
-                onDismiss()
-            }
+            CloseButton(help: "关闭提示", action: onDismiss)
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)

@@ -4,7 +4,7 @@ TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downl
 
 ## Try the Mac build
 
-With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**.
+With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
 
 Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Playing Ogg Opus files needs `ffplay`, which Homebrew's FFmpeg includes. Codex or Claude Code is optional. Download only media you have permission to save.
 

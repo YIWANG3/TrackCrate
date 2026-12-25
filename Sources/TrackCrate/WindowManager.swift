@@ -306,15 +306,23 @@ final class WindowManager: ObservableObject {
         if library.selection == nil && library.section == .songs { library.selection = library.items.first?.id }
         Task { await library.sync() }
         if collectionWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 540),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
+            // Looks like the other panels, but stays among the ordinary windows.
+            let window = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 830, height: 560))
+            window.isFloatingPanel = false
+            window.level = .normal
+            window.collectionBehavior = [.managed, .participatesInCycle]
             library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
-            window.contentMinSize = NSSize(width: 680, height: 400)
-            window.contentView = NSHostingView(rootView: CollectionView(library: library, search: catalog, finder: finder, model: downloader) { [weak self] in
-                self?.showMainWindow()
-            })
+            window.minSize = NSSize(width: 680, height: 400)
+            let host = PanelHost(rootView: CollectionView(
+                library: library, search: catalog, finder: finder, model: downloader, settings: settings,
+                onInbox: { [weak self] in self?.showMainWindow() },
+                onSettings: { [weak self] in self?.openSettings() },
+                onClose: { [weak self] in self?.collectionWindow?.close() }
+            ))
+            host.sizingOptions = []
+            host.wantsLayer = true
+            host.layer?.backgroundColor = NSColor.clear.cgColor
+            window.contentView = host
             window.center()
             window.setFrameAutosaveName("TrackCrateCollection")
             collectionWindow = window
@@ -342,7 +350,8 @@ final class WindowManager: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 500))
+        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 556))
+        panel.title = "TrackCrate 设置"
         panel.minSize = NSSize(width: 500, height: 420)
         panel.maxSize = NSSize(width: 720, height: 640)
         panel.level = .floating
