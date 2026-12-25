@@ -53,9 +53,10 @@
 
 `sources_json` 是数组，每项有 `caption`，以及可选的 `link` 和 `seconds`（来源视频里的秒数）。
 
-## AfterFrame 现在能读吗
+## 在 AfterFrame 里导入
 
-格式已经用 AfterFrame `46f9119d` 的外部图库代码验证过，能认出歌曲、路径和标签。正式版还需要在 AfterFrame 那边加两处：
+AfterFrame 从 [#767](https://github.com/YIWANG3/AfterFrame/pull/767) 起可以导入曲库，也就是 0.5.31 之后的版本。在 Mac 上点 **文件 → 从其他图库导入与同步…**，选 TrackCrate。
 
-1. `external/` 里加一个 `.tccatalog` 读取器，并让选择文件的窗口接受这个扩展名。
-2. `formats.py` 里加上 `.opus`。YouTube 下载的歌大多是这种格式。
+- 歌曲留在原处，标签一起导入。歌单成为合集，里面是已下载的歌。
+- 之后可以再次检查变化。`asset_id` 不变，移动过的歌还是同一个素材。
+- 备注、来源链接、没下载的歌和歌单内的顺序不导入。AfterFrame 不支持的格式（如 AIFF）会跳过。
