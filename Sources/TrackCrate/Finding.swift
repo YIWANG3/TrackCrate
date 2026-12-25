@@ -3,7 +3,7 @@ import Foundation
 enum FindIntent: String, CaseIterable {
     case identify = "找原曲"
     case similar = "找相似"
-    case memory = "找收藏"
+    case memory = "找曲库"
     case playlist = "核对歌单"
 }
 
@@ -166,7 +166,7 @@ struct SongClues: Equatable {
     }
     var validation: String? {
         if intent == .memory {
-            return question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请输入收藏关键词。" : nil
+            return question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请输入曲库关键词。" : nil
         }
         if !address.isEmpty && source == nil { return "请输入有效的网页链接或 BV 号。" }
         if intent != .playlist && !position.isEmpty && (position.wholeMatch(of: /(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d/) == nil) {
@@ -301,7 +301,7 @@ struct FindingDecision {
     只有 recordingDuration 是整首曲目的时长。视频可能剪辑过，不得把时间点或相邻片段的间隔与整首时长比较。
     不要把上一条或下一条的版本标签套用到当前片段。缺少版本标签时，只能说明曲名与艺人的关联，不得假定是原版、原唱或录音室版。中外文别名可结合艺人判断，证据有限时须写明。
     歌曲的发行年份不代表演出年份。如果时间轴冲突、无法确定场次、所要求的版本缺少证据，说明缺口并追问，避免猜测。
-    找收藏时只看给出的本地候选。找相似时参考曲目仅代表偏好，不要推荐同曲重发，注明依据和无法确认的特性。
+    找曲库时只看给出的本地候选。找相似时参考曲目仅代表偏好，不要推荐同曲重发，注明依据和无法确认的特性。
     若仅有同一艺人且不符合要求，可在 next 给出另一位艺人的一个具体曲名供目录补查。
     普通任务选零到三个，歌单任务每个 cue 最多选一条。有依据才选，写中文短理由并明确不确定之处。
     缺少候选则在 next 给一条用于检索目录的短关键词（曲名、艺人、版本），或在 question 给一条最有用的追问。

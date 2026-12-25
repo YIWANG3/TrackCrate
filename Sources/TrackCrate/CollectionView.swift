@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 private func copyAddress(_ url: URL) {
     NSPasteboard.general.clearContents()
@@ -56,9 +57,7 @@ struct CollectionView: View {
     @FocusState private var filterFocused: Bool
 
     private var current: Favorite? { library.items.first { $0.id == library.selection } }
-    private var visibleItems: [Favorite] {
-        library.filter.isEmpty ? library.items : library.items.filter { $0.matches(library.filter) }
-    }
+    private var visibleItems: [Favorite] { library.search(library.filter) }
 
     var body: some View {
         HSplitView {
@@ -66,21 +65,25 @@ struct CollectionView: View {
                 .frame(minWidth: 224, idealWidth: 250, maxWidth: 280)
                 .background(.regularMaterial)
             VStack(alignment: .leading, spacing: 0) {
-                if let problem = library.problem {
+                if let problem = library.problem ?? library.scanProblem {
                     HStack {
                         Text(problem).foregroundStyle(.orange)
                         Spacer()
-                        Button("重试") { library.load() }
+                        Button("重试") {
+                            library.load()
+                            Task { await library.sync() }
+                        }
                     }.padding()
                 }
                 if let item = current {
                     details(item)
-                } else if library.section == .archive {
-                    ArchiveView(library: library, settings: model.settings)
                 } else if library.section == .finder {
                     FinderView(finder: finder, library: library, model: model)
-                } else {
+                } else if library.section == .match {
                     discover
+                } else {
+                    ContentUnavailableView(library.items.isEmpty ? "曲库里还没有歌" : "选一首歌查看详情", systemImage: "music.note.list",
+                        description: Text(library.items.isEmpty ? "在悬浮窗搜索歌名，或把音频放进音乐文件夹。" : "可以核对版本、来源和备注。"))
                 }
             }
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -89,7 +92,7 @@ struct CollectionView: View {
         .alert("操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
-        .alert("移除这条收藏？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
+        .alert("从曲库移除这首歌？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
             Button("取消", role: .cancel) { }
             Button("移除", role: .destructive) {
                 do {
@@ -98,43 +101,29 @@ struct CollectionView: View {
                 } catch { failure = error.localizedDescription }
             }
         } message: { item in
-            Text("将移除「\(item.title)」的链接、来源和备注。已下载的文件会保留。")
+            Text("将移除「\(item.title)」的链接、来源和备注。已下载的文件会留在音乐文件夹里，不再加回曲库。")
         }
         .sheet(item: $editItem) { item in
             EditFavorite(draft: item, library: library)
         }
     }
 
-    private func startSearch(matching item: Favorite? = nil) {
-        let query = item.map { [$0.title, $0.artist].joined(separator: " ").trimmingCharacters(in: .whitespaces) } ?? ""
-        library.section = .catalog
-        search.prepare(query, matching: item)
+    private func startSearch(matching item: Favorite) {
+        library.section = .match
+        search.prepare([item.title, item.artist].joined(separator: " ").trimmingCharacters(in: .whitespaces), matching: item)
         library.selection = nil
         searchFocused = true
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if current == nil && library.section == .catalog && search.matching == nil {
-                    searchFocused = true
-                } else {
-                    startSearch()
-                }
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass")
-                    Text("搜歌").fontWeight(.medium)
-                    Spacer()
-                    Text("⌘K").font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 11).frame(height: 34)
-                .background(current == nil && library.section == .catalog ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                CatalogMenu(library: library, busy: model.working)
+                Spacer(minLength: 0)
+                if library.syncing { ProgressView().controlSize(.small) }
+                GhostIconButton(symbol: "folder", help: "在访达中打开音乐文件夹", size: 13, action: model.reveal)
             }
-            .buttonStyle(.plain).pointerStyle(.link)
-            .keyboardShortcut("k", modifiers: .command)
-            .padding(.horizontal, 12).padding(.top, 14)
+            .padding(.leading, 12).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 8)
 
             Button {
                 library.selection = nil
@@ -153,30 +142,12 @@ struct CollectionView: View {
             }
             .buttonStyle(.plain).pointerStyle(.link)
             .keyboardShortcut("j", modifiers: .command)
-            .padding(.horizontal, 12).padding(.top, 6)
-            Button {
-                library.selection = nil
-                library.section = .archive
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "externaldrive")
-                    Text("本地归档").fontWeight(.medium)
-                    Spacer()
-                }
-                .padding(.horizontal, 11).frame(height: 34)
-                .background(current == nil && library.section == .archive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).pointerStyle(.link)
-            .padding(.horizontal, 12).padding(.top, 6)
-            HStack {
-                Label("我的收藏", systemImage: "bookmark.fill")
-                Spacer()
-                Text("\(library.items.count)").monospacedDigit()
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 9)
+            .padding(.horizontal, 12)
+            Text(library.summary(library.file))
+                .monospacedDigit()
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 9)
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease")
                 TextField("筛选歌名、来源或备注", text: $library.filter)
@@ -194,12 +165,12 @@ struct CollectionView: View {
             let items = visibleItems
             if items.isEmpty {
                 VStack(spacing: 9) {
-                    Image(systemName: library.items.isEmpty ? "bookmark" : "magnifyingglass")
+                    Image(systemName: library.items.isEmpty ? "music.note.list" : "magnifyingglass")
                         .font(.title2)
-                    Text(library.items.isEmpty ? "还没有收藏" : "没有符合条件的收藏")
+                    Text(library.items.isEmpty ? "还没有歌" : "没有符合条件的歌")
                         .font(.callout)
                     if library.items.isEmpty {
-                        Text("搜索后点书签，或在悬浮窗粘贴链接。")
+                        Text("在悬浮窗搜索歌名，或粘贴链接。")
                             .font(.caption).multilineTextAlignment(.center)
                     }
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).padding()
@@ -219,7 +190,9 @@ struct CollectionView: View {
                                     .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 0)
-                            if let cue = item.sources.first?.seconds {
+                            if library.audio(item) == nil {
+                                Text(item.missingLabel).font(.caption).foregroundStyle(.tertiary)
+                            } else if let cue = item.sources.first?.seconds {
                                 Text(Discovery.clock(cue)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                             }
                         }
@@ -229,7 +202,7 @@ struct CollectionView: View {
                         .contextMenu {
                             if let url = item.primaryURL { Button("复制链接") { copyAddress(url) } }
                             Button("编辑…") { editItem = item }
-                            Button("移除收藏…", role: .destructive) { deleting = item }
+                            Button("移除…", role: .destructive) { deleting = item }
                         }
                     }
                 }
@@ -240,7 +213,7 @@ struct CollectionView: View {
             HStack {
                 GhostButton("悬浮窗", symbol: "rectangle.on.rectangle", action: onInbox)
                 Spacer()
-                GhostIconButton(symbol: "line.3.horizontal.decrease.circle", help: "筛选收藏 (⌘F)", size: 14) {
+                GhostIconButton(symbol: "line.3.horizontal.decrease.circle", help: "筛选歌曲 (⌘F)", size: 14) {
                     filterFocused = true
                 }.keyboardShortcut("f")
             }.padding(.horizontal, 12).padding(.vertical, 8)
@@ -289,7 +262,7 @@ struct CollectionView: View {
                 ContentUnavailableView {
                     Label(empty ? "找一个喜欢的版本" : "搜索未完成", systemImage: empty ? "music.magnifyingglass" : "magnifyingglass")
                 } description: {
-                    Text(empty ? "输入歌名或艺人，按回车查看曲目。\n收藏时只保存链接和曲目信息。" : search.message)
+                    Text(empty ? "输入歌名或艺人，按回车查看曲目。" : search.message)
                 }
             } else {
                 ScrollView {
@@ -309,8 +282,6 @@ struct CollectionView: View {
     @ViewBuilder
     private func resultRow(_ song: CatalogTrack) -> some View {
         if let url = song.link {
-            let existing = library.items.first(where: { $0.hasRecording(url) })
-            let matching = search.matching != nil
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.trackName).font(.system(size: 14, weight: .medium)).lineLimit(2)
@@ -325,22 +296,16 @@ struct CollectionView: View {
                 AddressActions(address: url)
                 Button {
                     do {
-                        if let existing, !matching { library.select(existing.id); return }
-                        let id = try library.add([song.favorite], replacing: search.matching?.id)
-                        if matching { library.select(id); search.prepare("") }
+                        library.select(try library.add([song.favorite], replacing: search.matching?.id))
+                        library.section = .songs
+                        search.prepare("")
                     } catch { failure = error.localizedDescription }
                 } label: {
-                    if matching {
-                        Text("关联").font(.callout).foregroundStyle(Color.accentColor)
-                    } else {
-                        Image(systemName: existing == nil ? "bookmark" : "bookmark.fill")
-                            .foregroundStyle(existing == nil ? Color.secondary : Color.accentColor)
-                            .frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
+                    Text("关联").font(.callout).foregroundStyle(Color.accentColor)
                 }
                 .buttonStyle(.plain).pointerStyle(.link)
-                .help(matching ? "将这个版本关联到来源" : existing == nil ? "收藏" : "已收藏，查看详情")
-                .accessibilityLabel((matching ? "关联 " : existing == nil ? "收藏 " : "查看收藏 ") + song.trackName)
+                .help("把这个版本关联到「\(search.matching?.title ?? "")」")
+                .accessibilityLabel("关联 " + song.trackName)
             }
             .padding(.vertical, 12)
         }
@@ -350,11 +315,11 @@ struct CollectionView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text(item.created.formatted(date: .abbreviated, time: .shortened) + " 收藏")
+                    Text(item.created.formatted(date: .abbreviated, time: .shortened) + " 加入")
                         .foregroundStyle(.secondary).font(.callout)
                     Spacer()
                     GhostIconButton(symbol: "square.and.pencil", help: "编辑曲目和备注") { editItem = item }
-                    GhostIconButton(symbol: "trash", help: "移除收藏") { deleting = item }
+                    GhostIconButton(symbol: "trash", help: "从曲库移除") { deleting = item }
                 }
                 HStack(spacing: 16) {
                     TrackGlyph(item: item, large: true)
@@ -447,7 +412,7 @@ private struct EditFavorite: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("编辑收藏").font(.headline)
+            Text("编辑歌曲").font(.headline)
             Form {
                 TextField("标题", text: $draft.title)
                 TextField("艺人", text: $draft.artist)
@@ -473,7 +438,7 @@ private struct EditFavorite: View {
                         if link.isEmpty { draft.recording = nil }
                         else if let url = Discovery.from(link)?.destination {
                             if library.items.contains(where: { $0.id != draft.id && $0.hasRecording(url) }) {
-                                error = "这个版本已收藏。请使用“搜索并关联”合并来源。"; return
+                                error = "这个版本已在曲库里。请使用“搜索并关联”合并来源。"; return
                             }
                             draft.recording = url
                         } else { error = "版本链接需要有效的网页地址"; return }
@@ -490,5 +455,62 @@ private struct EditFavorite: View {
             link = draft.recording?.absoluteString ?? ""
             sourceTime = draft.sources.first?.seconds.map(Discovery.clock) ?? ""
         }
+    }
+}
+
+private struct LocalFileRows: View {
+    let item: Favorite
+    let library: TrackCollection
+    @State private var issue = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("本地文件").font(.headline)
+                Spacer()
+                Button("关联文件…") { locate(nil) }
+            }
+            ForEach(item.files ?? [], id: \.self) { file in
+                HStack {
+                    let present = fm.fileExists(atPath: file.path)
+                    Image(systemName: present ? "waveform" : "exclamationmark.triangle")
+                    Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle).help(file.path)
+                    Spacer()
+                    if present {
+                        GhostIconButton(symbol: "folder", help: "在访达中显示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([file])
+                        }
+                    } else {
+                        Button("重新定位…") { locate(file) }
+                    }
+                    // A file inside the folder would come straight back with the next scan.
+                    if !present || !file.path.hasPrefix(library.folder.path + "/") {
+                        GhostIconButton(symbol: "minus.circle", help: "解除文件关联，保留原文件") {
+                            update((item.files ?? []).filter { $0 != file })
+                        }
+                    }
+                }
+            }
+            if !issue.isEmpty { Text(issue).font(.callout).foregroundStyle(.orange) }
+        }
+    }
+
+    private func locate(_ previous: URL?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        guard panel.runModal() == .OK, let url = panel.url?.canonical else { return }
+        var files = (item.files ?? []).filter { $0 != previous }
+        if !files.contains(url) { files.append(url) }
+        update(files)
+    }
+
+    private func update(_ files: [URL]) {
+        var updated = item
+        updated.files = files
+        do {
+            try library.edit(updated)
+            issue = ""
+            Task { await library.sync() }
+        } catch { issue = error.localizedDescription }
     }
 }

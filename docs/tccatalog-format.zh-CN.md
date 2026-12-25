@@ -1,0 +1,59 @@
+# .tccatalog 曲库格式
+
+一个曲库是一个 `名称.tccatalog` 文件夹，在访达里显示成单个文件。里面只有 `catalog.sqlite3`，音频留在音乐文件夹里。
+
+```
+音乐/
+├── 我的曲库.tccatalog/
+│   └── catalog.sqlite3
+└── BGM/                  ← 音乐文件夹，路径记在曲库里
+    └── 歌名 [ID]/
+        ├── 歌名 [ID].opus
+        └── track.json
+```
+
+音乐文件夹和曲库放在同一处时，记相对路径。两个一起搬到别的磁盘，歌仍能找到。
+
+## 给 AfterFrame 读取的部分
+
+下面这些表沿用 AfterFrame `.afcatalog` 的表名、列名和取值，对应它的 schema 17。TrackCrate 只写其中的音频。
+
+| 表 | 内容 |
+| --- | --- |
+| `catalog_info` | 一行，`schema_version` 为 17 |
+| `assets` | 每个音频文件一行，`asset_type` 为 `audio` |
+| `asset_files` | 文件路径，`role` 为 `primary` |
+| `image_lookup_registry` | 每个文件一行 `unmatched`，AfterFrame 的列表靠它显示素材 |
+| `asset_tags` | 文件里的风格标签，`source` 为 `file` |
+| `collections`、`collection_items` | 表已建好，目前是空的 |
+| `deleted_files` | 从曲库移除、但文件仍在的歌，扫描时不会再加回来 |
+
+- `fingerprint` 是文件前后各 64 KB、`head-tail` 和文件大小的 SHA-1。`asset_id` 是 `audio_` 加上 `指纹:路径` 的 SHA-1 前 24 位。两者都与 AfterFrame 自己算出来的相同。
+- `canonical_path` 是解析过符号链接的绝对路径。
+- `metadata_json` 有 `title`、`artist`、`album`、`duration`、`has_audio`、`file_size` 和 `modified_time`。`trackcrate` 一项是我们自己的扫描缓存，读取时忽略。
+- `stem_key` 等于 `normalized_stem`。AfterFrame 用它给照片配对 RAW，音频用不到。
+- `exists_on_disk` 为 0 表示最近一次扫描没找到这个文件。
+
+读取方要注意：
+
+- **只读**。TrackCrate 随时可能写入，请先复制 `catalog.sqlite3` 再打开。
+- 数据库用回滚日志，写入时短暂出现 `catalog.sqlite3-journal`，这时稍后重试。不使用 WAL。
+- `tc_info` 里的 `catalog_uuid` 是曲库的固定标识，改名或搬家都不变。
+- `format_version` 比自己认识的大时，不要读。
+
+## TrackCrate 自己的部分
+
+| 表 | 内容 |
+| --- | --- |
+| `tc_info` | `format_version`、`catalog_uuid`、`music_folder` |
+| `tc_tracks` | 每首歌一行：歌名、艺人、专辑、备注、版本链接、发现来源、排序和加入时间 |
+| `tc_track_files` | 歌和文件的对应关系。没有对应文件的歌就是“未下载” |
+
+`sources_json` 是数组，每项有 `caption`，以及可选的 `link` 和 `seconds`（来源视频里的秒数）。
+
+## AfterFrame 现在能读吗
+
+格式已经用 AfterFrame `46f9119d` 的外部图库代码验证过，能认出歌曲、路径和标签。正式版还需要在 AfterFrame 那边加两处：
+
+1. `external/` 里加一个 `.tccatalog` 读取器，并让选择文件的窗口接受这个扩展名。
+2. `formats.py` 里加上 `.opus`。YouTube 下载的歌大多是这种格式。

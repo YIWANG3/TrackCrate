@@ -5,20 +5,19 @@ struct PanelTests {
     @MainActor static func main() throws {
         _ = NSApplication.shared
         let settings = AppSettings()
-        let originalPath = settings.archivePath
         let originalMode = settings.windowMode
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
-            settings.archivePath = originalPath
             settings.windowMode = originalMode
             try? fm.removeItem(at: folder)
         }
-        settings.archivePath = folder.path
         settings.windowMode = .floating
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: temp) }
-        let collection = TrackCollection(file: temp.appendingPathComponent("test.json"))
+        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        let place = temp.appendingPathComponent("test.tccatalog")
+        let collection = TrackCollection(at: place, folder: folder)
         let model = Downloader(settings: settings, collection: collection)
         let manager = WindowManager(settings: settings, downloader: model)
         manager.setupMainWindow()
@@ -52,13 +51,13 @@ struct PanelTests {
         }
         print("opening local tracks", frames)
         precondition(model.note == "Local" && !model.working)
-        settings.archivePath = folder.appendingPathComponent("missing").path
-        precondition(settle("change archive folder", duration: 0.4) == noSongs)
-        settings.archivePath = folder.path
-        precondition(settle("return to archive", duration: 0.4) == full)
+        try collection.create(at: temp.appendingPathComponent("second"))
+        precondition(settle("another catalog", duration: 0.4) == noSongs && model.note == "Local")
+        try collection.open(place)
+        precondition(settle("return to the first", duration: 0.4) == full)
         model.note = "Local 12"
         precondition(settle("one match", duration: 0.4) == empty + 86)
-        model.note = "Not in this archive"
+        model.note = "Not in this catalog"
         precondition(settle("no match", duration: 0.4) == noSongs)
         model.note = "Local"
         precondition(settle("back to full list", duration: 0.4) == full)
@@ -126,13 +125,14 @@ struct PanelTests {
         model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=2"
         model.playlist = (0..<10).map { String(format: "%02d:12 Title %d", $0, $0) }
         model.selected = [0, 2, 4]
-        let id = model.bookmarkInput()
-        precondition(id != nil && model.bookmarkInput() == id && collection.items.count == 3)
+        model.bookmarkInput()
+        model.bookmarkInput()
+        precondition(model.collectionError.isEmpty && collection.items.count == 15)
         precondition(collection.items[1].primaryURL?.absoluteString.hasSuffix("?p=2&t=132") == true)
         manager.openFinder()
         _ = settle("smart search")
         precondition(collection.section == .finder && manager.finder.input.batch.count == 3)
-        let window = NSApp.windows.first { $0.title == "TrackCrate · 音乐收藏" }!
+        let window = NSApp.windows.first { $0.title == "TrackCrate · test" }!
         precondition(window.isVisible && !panel.isVisible)
         manager.reopen()
         precondition(!panel.isVisible)
@@ -142,9 +142,9 @@ struct PanelTests {
         model.note = ""
         model.choices = [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist")]
         model.bookmarkChoice(model.choices[0])
-        precondition(model.choices.isEmpty && collection.items.count == 4)
-        let reloaded = TrackCollection(file: temp.appendingPathComponent("test.json"))
-        precondition(reloaded.items.count == 4 && reloaded.items.first?.recording?.host == "www.youtube.com")
+        precondition(model.choices.isEmpty && collection.items.count == 16)
+        let reloaded = TrackCollection(at: place, folder: folder)
+        precondition(reloaded.items.count == 16 && reloaded.items.first?.recording?.host == "www.youtube.com")
         print("PASS: three selected cues, no duplicate, collection window, close and bookmark-only choice")
 
         if model.tools.find("ffplay") != nil && model.tools.find("ffmpeg") != nil {

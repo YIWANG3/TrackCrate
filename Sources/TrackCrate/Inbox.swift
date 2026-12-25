@@ -305,15 +305,13 @@ struct Inbox: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 12)
-            CatalogList(
-                folder: settings.archiveURL,
+            SongList(
+                library: lib.collection,
                 expanded: wm.localTracksExpanded,
                 maxRows: hasDrawer ? 3 : 5,
-                latestFile: lib.entries.first?.file,
                 query: lib.playlist.isEmpty ? lib.note : "",
                 openFolder: lib.reveal
             )
-            .id(settings.archiveURL)
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -334,7 +332,7 @@ struct Inbox: View {
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
-        .alert("无法收藏", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
+        .alert("没能存进曲库", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
             Button("好") { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
@@ -376,19 +374,14 @@ struct Inbox: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
-                GhostButton("收藏", symbol: "bookmark") { wm.openCollection() }
-                    .keyboardShortcut("l", modifiers: .command)
-                    .help("打开音乐收藏 (⌘L)")
-                GhostButton("Catalog", symbol: "music.note.list", expanded: wm.localTracksExpanded) {
+                GhostButton("歌曲", expanded: wm.localTracksExpanded) {
                     wm.localTracksExpanded.toggle()
                 }
-                .lineLimit(1)
-                .help((wm.localTracksExpanded ? "收起" : "查看") + " Catalog · " + settings.displayArchivePath)
-                .accessibilityLabel("Catalog 本地歌曲")
+                .fixedSize()
+                .keyboardShortcut("l", modifiers: .command)
+                .help((wm.localTracksExpanded ? "收起歌曲" : "查看曲库里的歌曲") + " (⌘L)")
                 .accessibilityValue(wm.localTracksExpanded ? "已展开" : "已收起")
-                .contextMenu {
-                    Button("在访达中打开", action: lib.reveal)
-                }
+                CatalogMenu(library: lib.collection, busy: lib.working) { wm.openCollection() }
 
                 GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onOpenSettings)
                 GhostIconButton(
@@ -455,7 +448,7 @@ struct Inbox: View {
                         .disabled(lib.working)
                         .accessibilityLabel("音乐描述、链接或歌单")
                     if lib.note.isEmpty {
-                        Text(wm.localTracksExpanded ? "输入歌名、歌手、专辑或标签，筛选本地歌曲…" : "粘贴视频链接、歌单，或直接描述想找的歌…")
+                        Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…" : "粘贴视频链接、歌单，或直接描述想找的歌…")
                             .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 5)
@@ -576,17 +569,10 @@ struct Inbox: View {
     private var collectAction: some View {
         let input = lib.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !lib.playlist.isEmpty || lib.isPlaylist || Discovery.from(input) != nil {
-            let title = !lib.playlist.isEmpty ? "收藏所选" : Bili.timedRows(input).count >= 3 ? "收藏歌单" : "收藏链接"
-            GhostButton(title, symbol: "bookmark.badge.plus") {
-                if lib.bookmarkInput() != nil { wm.openCollection() }
-            }
+            GhostButton("只记下", symbol: "plus") { lib.bookmarkInput() }
             .keyboardShortcut("d", modifiers: .command)
-            .help("收藏到本机，不下载音频 (⌘D)")
+            .help("记进曲库，标为未下载 (⌘D)")
             .disabled(!lib.playlist.isEmpty && lib.selected.isEmpty)
-        } else {
-            GhostButton("搜歌", symbol: "magnifyingglass") { wm.openCollection(query: lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                .keyboardShortcut("k", modifiers: .command)
-                .help("在 Apple 音乐目录搜索曲目 (⌘K)")
         }
     }
 
@@ -652,167 +638,6 @@ struct Inbox: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-    }
-}
-
-// Interpolate the layout itself so the host panel measures every intermediate height.
-private struct TrackReveal: ViewModifier, Animatable {
-    var height: CGFloat
-    var animatableData: CGFloat {
-        get { height }
-        set { height = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.frame(height: height.rounded(), alignment: .top).clipped()
-    }
-}
-
-private struct CatalogList: View {
-    let folder: URL
-    let expanded: Bool
-    let maxRows: Int
-    let latestFile: URL?
-    let query: String
-    let openFolder: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var player = LocalPlayer()
-    @State private var catalog = TrackCatalog()
-    @State private var message: String?
-
-    var body: some View {
-        let tracks = catalog.search(query)
-        let rows = min(tracks.count, maxRows)
-        let listHeight = CGFloat(rows) * 36
-        let height = listHeight + (rows == 0 ? 44 : 50)
-        VStack(spacing: 0) {
-            Divider().padding(.horizontal, 22)
-            HStack(spacing: 6) {
-                if let error = player.error {
-                    Text(error).lineLimit(1).foregroundStyle(.orange)
-                } else if catalog.tracks.isEmpty {
-                    Text(message ?? "正在读取本地歌曲…")
-                        .lineLimit(1)
-                } else if tracks.isEmpty {
-                    Text("未匹配到本地歌曲")
-                    Text("共 \(catalog.tracks.count) 首").foregroundStyle(.tertiary)
-                } else {
-                    Text("本地歌曲").fontWeight(.medium)
-                    Text(tracks.count == catalog.tracks.count ? "\(tracks.count) 首" : "\(tracks.count) / \(catalog.tracks.count) 首")
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-                GhostButton("在访达中打开", action: openFolder)
-            }
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 24)
-            .padding(.trailing, 18)
-            .frame(height: 38)
-            if !tracks.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(tracks) { track in
-                            LocalTrackRow(track: track, active: player.file == track.file, playing: player.playing) {
-                                player.toggle(track.file)
-                            }
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: listHeight)
-                .padding(.horizontal, 14)
-            }
-        }
-        .frame(height: height, alignment: .top)
-        .modifier(TrackReveal(height: expanded ? height : 0))
-        .opacity(expanded ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded ? height : 0)
-        .disabled(!expanded)
-        .allowsHitTesting(expanded)
-        .accessibilityHidden(!expanded)
-        .onChange(of: expanded) { _, open in if !open { player.stop() } }
-        .onChange(of: query) { _, _ in
-            if let file = player.file, !tracks.contains(where: { $0.file == file }) { player.stop() }
-        }
-        .onDisappear { player.stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in player.stop() }
-        .task(id: expanded ? (latestFile ?? folder) : nil) {
-            guard expanded else { return }
-            message = nil
-            do {
-                let songs = try await TrackCatalog.load(from: folder)
-                try Task.checkCancellation()
-                catalog = songs
-                message = "暂无本地歌曲"
-            } catch {
-                guard !Task.isCancelled else { return }
-                catalog = TrackCatalog()
-                message = (error as? CocoaError)?.code == .fileReadNoPermission
-                    ? "没有读取权限，请在设置中重新选择归档目录"
-                    : "无法读取归档目录"
-            }
-        }
-        .task(id: expanded && message == nil) {
-            guard expanded, message == nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled && message == nil {
-                message = "读取中，请检查是否有文件夹授权提示"
-            }
-        }
-    }
-}
-
-private struct LocalTrackRow: View {
-    let track: LocalTrack
-    let active: Bool
-    let playing: Bool
-    let toggle: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let pause = active && playing
-        HStack(spacing: 6) {
-            Button(action: toggle) {
-                HStack(spacing: 10) {
-                    Image(systemName: pause ? "pause.fill" : "play.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(active || hover ? trackAccent : Color.secondary)
-                        .frame(width: 16)
-                    Text(track.title)
-                        .font(.system(size: 13.5, weight: .medium))
-                    if let artist = track.artist, artist != track.title {
-                        Text(artist)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 140, alignment: .leading)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .lineLimit(1)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .accessibilityLabel((pause ? "暂停 " : "播放 ") + track.title)
-            .help([track.title, track.artist, track.album].compactMap { $0 }.joined(separator: " · "))
-
-            GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) {
-                NSWorkspace.shared.activateFileViewerSelecting([track.file])
-            }
-            .opacity(hover || active ? 1 : 0)
-            Text(track.duration ?? track.file.pathExtension.uppercased())
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-        .padding(.horizontal, 10)
-        .background(Color.primary.opacity(hover ? 0.065 : 0), in: .rect(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
     }
 }
 
@@ -911,7 +736,7 @@ private struct CandidateRow: View {
             .pointerStyle(.link)
             .help("在 YouTube 试听")
 
-            GhostIconButton(symbol: "bookmark", help: "只收藏链接，跳过下载", size: 14, action: bookmark)
+            GhostIconButton(symbol: "plus", help: "只记下，不下载", size: 14, action: bookmark)
 
             Button(action: choose) {
                 Text("下载")

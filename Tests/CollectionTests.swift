@@ -5,8 +5,9 @@ struct CollectionTests {
     @MainActor static func main() async throws {
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: temp) }
-        let file = temp.appending(path: "test.json")
-        let library = TrackCollection(file: file)
+        let place = temp.appendingPathComponent("test.tccatalog")
+        func reopen() -> TrackCollection { TrackCollection(at: place, folder: temp.appendingPathComponent("music")) }
+        let library = reopen()
         let source = Discovery.from("山谷航拍 https://youtu.be/ABC12345678?si=test&t=1h2m3s")!
         precondition(source.caption == "山谷航拍" && source.seconds == 3723)
         precondition(source.destination?.absoluteString == "https://www.youtube.com/watch?v=ABC12345678&t=3723")
@@ -25,7 +26,7 @@ struct CollectionTests {
         var edited = library.items[0]
         edited.note = "冬天 Drone"
         try library.edit(edited)
-        precondition(TrackCollection(file: file).items.first?.matches("iris 冬天 BV12g4 01:02:03") == true)
+        precondition(reopen().items.first?.matches("iris 冬天 BV12g4 01:02:03") == true)
         let standalone = try library.add([.bookmark(source)])
         let recording = Favorite(title: "Morning", artist: "Iris", recording: URL(string: "https://music.apple.com/us/song/morning/111")!)
         try library.add([recording], replacing: firstID)
@@ -39,18 +40,13 @@ struct CollectionTests {
         precondition(!recording.hasRecording(URL(string: "https://music.apple.com/us/album/morning/111")))
         precondition(!recording.hasRecording(URL(string: "https://music.apple.com/us/album/morning/111?i=112")))
         precondition(!recording.hasRecording(URL(string: "https://music.apple.com.example.com/us/song/morning/111")))
-        let saved = TrackCollection(file: file).items.first { $0.id == firstID }!
+        let saved = reopen().items.first { $0.id == firstID }!
         precondition(saved.sources.count == 2 && saved.note == edited.note && saved.recording == recording.recording)
         try library.remove(firstID)
-        precondition(TrackCollection(file: file).items.map(\.id) == [other.id])
-        let broken = Data("{broken".utf8)
-        try broken.write(to: file)
-        let protected = TrackCollection(file: file)
-        precondition(protected.problem != nil)
-        do { try protected.add([track]); preconditionFailure("A damaged collection was overwritten") } catch {}
-        let bytes = try Data(contentsOf: file)
-        precondition(bytes == broken)
-        print("PASS: playable source addresses, cue identity, merge, searchable notes, edit, reload, removal and corrupt file protection")
+        precondition(reopen().items.map(\.id) == [other.id])
+        print("PASS: playable source addresses, cue identity, merge, searchable notes, edit, reload and removal")
+
+        try await checkCatalogs()
 
         let url = try MusicCatalog.request(for: "C++ & 東京", country: "US").url!
         precondition(url.absoluteString.contains("C%2B%2B%20%26%20") && url.absoluteString.contains("entity=song"))

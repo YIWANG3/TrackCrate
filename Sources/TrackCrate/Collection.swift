@@ -3,7 +3,7 @@ import Combine
 
 /// A discovery can outlive the video it came from. Keep the original cue even
 /// when the user later picks a recording on a different service.
-struct Discovery: Codable, Hashable {
+struct Discovery: Codable, Hashable, Sendable {
     let link: URL?
     let seconds: Int?
     let caption: String
@@ -85,11 +85,13 @@ struct Discovery: Codable, Hashable {
         return items?.first(where: { $0.name == "i" })?.value.flatMap(Int64.init)
     }
 
+    static func recordingKey(_ url: URL) -> String {
+        appleSongID(url).map { "apple:\($0)" } ?? url.absoluteString
+    }
+
     static func sameRecording(_ a: URL?, _ b: URL?) -> Bool {
         guard let a, let b else { return false }
-        if a == b { return true }
-        guard let id = appleSongID(a) else { return false }
-        return id == appleSongID(b)
+        return recordingKey(a) == recordingKey(b)
     }
 
     var destination: URL? {
@@ -109,7 +111,7 @@ struct Discovery: Codable, Hashable {
     }
 }
 
-struct Favorite: Identifiable, Codable, Equatable {
+struct Favorite: Identifiable, Equatable, Sendable {
     var id = UUID()
     var title: String
     var artist = ""
@@ -121,6 +123,11 @@ struct Favorite: Identifiable, Codable, Equatable {
     var created = Date()
 
     var primaryURL: URL? { recording ?? sources.first?.destination }
+
+    /// The title only stands in for a link that nobody has named yet.
+    var isUntitled: Bool {
+        sources.first.map { title == Favorite.bookmark(Discovery(link: $0.link, seconds: nil, caption: "")).title } ?? false
+    }
 
     static func bookmark(_ source: Discovery) -> Favorite {
         let identifier = source.link.flatMap(Engine.videoID) ?? source.link?.lastPathComponent ?? ""
@@ -135,11 +142,15 @@ struct Favorite: Identifiable, Codable, Equatable {
         return Favorite(title: Bili.query(normalized), sources: [cue])
     }
 
-    func matches(_ filter: String) -> Bool {
+    var searchable: String {
         let values = [title, artist, album, note, recording?.absoluteString ?? ""] + sources.flatMap {
             [$0.caption, $0.platform, $0.destination?.absoluteString ?? "", $0.seconds.map(Discovery.clock) ?? ""]
         }
-        let haystack = values.joined(separator: " ")
+        return values.joined(separator: " ")
+    }
+
+    func matches(_ filter: String) -> Bool {
+        let haystack = searchable
         return filter.split(whereSeparator: \.isWhitespace).allSatisfy { haystack.localizedStandardContains(String($0)) }
     }
 
@@ -159,51 +170,240 @@ struct Favorite: Identifiable, Codable, Equatable {
             return cue.link != nil && (cue.seconds != nil || cue.caption.isEmpty || known.caption.isEmpty) || known.caption == cue.caption
         }
     }
+
+    /// Merge another record of the same song.
+    mutating func absorb(_ incoming: Favorite) {
+        if recording == nil, incoming.recording != nil {
+            recording = incoming.recording
+            title = incoming.title
+            artist = incoming.artist
+            album = incoming.album
+        }
+        for file in incoming.files ?? [] where !(files ?? []).contains(file) { files = (files ?? []) + [file] }
+        for source in incoming.sources where !sources.contains(source) && (source.link == nil || !hasRecording(source.link) || source.seconds != nil) {
+            sources.append(source)
+        }
+        if !incoming.note.isEmpty && incoming.note != note {
+            note = [note, incoming.note].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+    }
+
+    /// Take a file as this song's audio. What the user saved wins over the file's tags, except for
+    /// a title that only ever was a placeholder for a link.
+    mutating func receive(_ track: LocalTrack, from origin: Discovery?) {
+        if isUntitled { title = track.title }
+        if artist.isEmpty { artist = track.artist ?? "" }
+        if album.isEmpty { album = track.album ?? "" }
+        if recording == nil { recording = track.link }
+        absorb(Favorite(title: title, sources: origin.map { [$0] } ?? [], files: [track.file]))
+    }
 }
 
-enum CollectionSection { case catalog, finder, archive }
+enum CollectionSection { case songs, match, finder }
 
+/// The open catalog: its songs, downloaded or only saved, and the audio files found for them.
 @MainActor
 final class TrackCollection: ObservableObject {
-    nonisolated static var defaultFile: URL {
-        URL.applicationSupportDirectory.appending(path: "TrackCrate/collection.json")
-    }
-    private let file: URL
-    @Published private(set) var items: [Favorite] = []
+    /// Remembers the open catalog between launches. nil keeps a test away from the user's own.
+    private let defaults: UserDefaults?
+    @Published private(set) var file: CatalogFile
+    @Published private(set) var folder: URL
+    @Published private(set) var recents: [URL] = []
+    @Published private(set) var items: [Favorite] = [] { didSet { index = [:] } }
+    @Published private(set) var local: [URL: LocalTrack] = [:] { didSet { index = [:] } }
+    /// The catalog itself can't be read, so nothing may be written to it.
     @Published private(set) var problem: String?
-    @Published var section: CollectionSection = .catalog
+    /// The music folder couldn't be scanned. Songs can still be saved.
+    @Published private(set) var scanProblem: String?
+    @Published private(set) var syncing = false
+    @Published var section: CollectionSection = .songs
     @Published var selection: UUID?
     @Published var filter = ""
+    /// How many songs each known catalog had when it was last open, by path.
+    private var sizes: [String: Int] = [:]
+    private var index: [UUID: String] = [:]
+    private var revision = 0
+    private var work: Task<Void, Never>?
 
-    init(file: URL = TrackCollection.defaultFile) {
-        self.file = file
+    /// The user's catalog. The first song creates it, so nothing asks for access to the desktop earlier.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = (defaults.string(forKey: "archivePath") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder = saved.isEmpty ? music : URL(fileURLWithPath: (saved as NSString).expandingTildeInPath, isDirectory: true)
+        self.folder = folder
+        recents = (defaults.stringArray(forKey: "catalogs") ?? []).map { URL(fileURLWithPath: $0) }
+        let last = defaults.string(forKey: "catalog").map { URL(fileURLWithPath: $0) }
+        file = CatalogFile(url: last ?? folder.deletingLastPathComponent().appendingPathComponent("我的曲库.tccatalog"))
+        sizes = defaults.dictionary(forKey: "catalogSizes") as? [String: Int] ?? [:]
+    }
+
+    /// A catalog at a fixed place, created on the first write.
+    init(at url: URL, folder: URL) {
+        defaults = nil
+        file = CatalogFile(url: url)
+        self.folder = folder.canonical
         load()
     }
 
+    private var isNew: Bool { !file.exists && !recents.contains(file.url) }
+
     func load() {
         do {
-            if fm.fileExists(atPath: file.path) {
-                let rows = try JSONDecoder().decode([Favorite].self, from: Data(contentsOf: file))
-                guard Set(rows.map(\.id)).count == rows.count, rows.allSatisfy({ item in
-                    (item.files?.allSatisfy { $0.isFileURL } ?? true) &&
-                    (item.recording.map(Discovery.webURL) ?? true) &&
-                    item.sources.allSatisfy { $0.link.map(Discovery.webURL) ?? true }
-                }) else { throw Failure("收藏数据无效") }
-                items = rows
-            } else { items = [] }
+            if !isNew { show(try file.read()) }
             problem = nil
-        } catch {
-            problem = "无法读取收藏，原文件已保留。\(error.localizedDescription)"
+        } catch { problem = "无法读取曲库。" + error.localizedDescription }
+    }
+
+    private func show(_ contents: CatalogFile.Contents) {
+        folder = contents.folder
+        items = contents.items
+        local = contents.local
+        count()
+        if let selection, !items.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+
+    private func remember() {
+        recents = [file.url] + recents.filter { $0 != file.url }
+        defaults?.set(file.url.path, forKey: "catalog")
+        defaults?.set(recents.map(\.path), forKey: "catalogs")
+    }
+
+    private func count() {
+        guard recents.contains(file.url), sizes[file.url.path] != items.count else { return }
+        sizes[file.url.path] = items.count
+        defaults?.set(sizes, forKey: "catalogSizes")
+    }
+
+    // MARK: Catalogs
+
+    /// Every catalog the user has opened, the current one included.
+    var catalogs: [CatalogFile] {
+        (recents.contains(file.url) ? recents : [file.url] + recents).map(CatalogFile.init)
+    }
+
+    /// "42 首 · 6 首未下载". Only the open catalog is read, the others show their last count.
+    func summary(_ catalog: CatalogFile) -> String {
+        guard catalog == file else { return sizes[catalog.url.path].map { "\($0) 首" } ?? catalog.url.deletingLastPathComponent().tildePath }
+        let missing = items.count { audio($0) == nil }
+        return "\(items.count) 首" + (missing > 0 ? " · \(missing) 首未下载" : "")
+    }
+
+    func create(at url: URL) throws {
+        let url = url.pathExtension.lowercased() == CatalogFile.pathExtension ? url : url.appendingPathExtension(CatalogFile.pathExtension)
+        let place = url.deletingLastPathComponent(), name = url.deletingPathExtension().lastPathComponent
+        // Never take over a folder that happens to have the same name.
+        let folder = ([name, name + " 音乐"] + (2...99).map { "\(name) 音乐 \($0)" })
+            .map { place.appendingPathComponent($0, isDirectory: true) }.first { !fm.fileExists(atPath: $0.path) }
+        guard let folder else { throw Failure("请换一个曲库名称") }
+        try open(CatalogFile.create(at: url, folder: folder).url)
+    }
+
+    /// Switch only once the other catalog could be read.
+    func open(_ url: URL) throws {
+        let next = CatalogFile(url: url.canonical)
+        let contents = try next.read()
+        work?.cancel()
+        work = nil
+        syncing = false
+        file = next
+        revision += 1
+        problem = nil
+        scanProblem = nil
+        selection = nil
+        filter = ""
+        section = .songs
+        remember()
+        show(contents)
+    }
+
+    func forget(_ url: URL) {
+        recents.removeAll { $0 == url }
+        sizes[url.path] = nil
+        defaults?.set(recents.map(\.path), forKey: "catalogs")
+        defaults?.set(sizes, forKey: "catalogSizes")
+    }
+
+    func setFolder(_ url: URL) throws {
+        try prepare()
+        try file.setFolder(url)
+        folder = url.canonical
+        revision += 1
+    }
+
+    private func prepare() throws {
+        if let problem { throw Failure(problem) }
+        guard isNew else { return }
+        _ = try CatalogFile.create(at: file.url, folder: folder)
+        remember()
+    }
+
+    // MARK: Files
+
+    /// Look for new, changed and missing files, one scan at a time.
+    func sync(_ claims: [CatalogFile.Claim] = []) async {
+        let previous = work
+        let task = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            // An empty folder is no reason to create a catalog.
+            if problem != nil || isNew && claims.isEmpty && !fm.fileExists(atPath: folder.path) { return }
+            do {
+                try prepare()
+                let file = file, started = revision
+                syncing = true
+                var contents = try await Task.detached { try file.sync(claims: claims) }.value
+                guard !Task.isCancelled, file == self.file else { return }
+                if started != revision { contents = try file.read() }
+                show(contents)
+                scanProblem = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                scanProblem = (error as? CocoaError)?.code == .fileReadNoPermission
+                    ? "没有读取权限，请在系统设置里允许访问，或换一个音乐文件夹" : error.localizedDescription
+            }
+            syncing = false
+        }
+        work = task
+        await task.value
+    }
+
+    /// The file downloaded from a link.
+    func download(of link: URL?) -> URL? {
+        local.values.first { Discovery.sameRecording($0.link, link) }?.file
+    }
+
+    /// The audio to play for a song, nil when it isn't downloaded or its file is gone.
+    func audio(_ item: Favorite) -> URL? {
+        item.files?.first { local[$0] != nil } ?? item.files?.first { fm.fileExists(atPath: $0.path) }
+    }
+
+    /// Songs with every word somewhere in their names, notes, tags or sources.
+    func search(_ input: String) -> [Favorite] {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return items }
+        let id = Bili.id(query) ?? URL(string: query).flatMap(Engine.videoID)
+        let terms = LocalTrack.normalize(id ?? query).split(whereSeparator: \.isWhitespace)
+        return items.filter { item in
+            let text = index[item.id] ?? {
+                let files = (item.files ?? []).compactMap { local[$0]?.searchText }
+                let text = ([LocalTrack.normalize(item.searchable)] + files).joined(separator: " ")
+                index[item.id] = text
+                return text
+            }()
+            return terms.allSatisfy { text.contains($0) }
         }
     }
+
+    // MARK: Songs
 
     private func commit(_ updated: [Favorite]) throws {
         if let problem { throw Failure(problem) }
         guard updated != items else { return }
-        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(updated)
-        try data.write(to: file, options: .atomic)
+        try prepare()
+        try file.save(old: items, new: updated)
         items = updated
+        revision += 1
+        count()
     }
 
     func select(_ id: UUID?) {
@@ -213,9 +413,9 @@ final class TrackCollection: ObservableObject {
 
     @discardableResult
     func add(_ favorites: [Favorite], replacing oldID: UUID? = nil) throws -> UUID {
-        guard let first = favorites.first else { throw Failure("请选择要收藏的曲目") }
+        guard let first = favorites.first else { throw Failure("请先选择曲目") }
         if let oldID {
-            guard favorites.count == 1, items.contains(where: { $0.id == oldID }) else { throw Failure("原收藏已移除") }
+            guard favorites.count == 1, items.contains(where: { $0.id == oldID }) else { throw Failure("这首歌已从曲库移除") }
         }
         var updated = items
         var firstID = first.id
@@ -229,24 +429,8 @@ final class TrackCollection: ObservableObject {
                 incoming.note = previous.note
             }
             if let index = updated.firstIndex(where: { $0.includes(incoming) }) {
-                var existing = updated[index]
-                if existing.recording == nil, incoming.recording != nil {
-                    existing.recording = incoming.recording
-                    existing.title = incoming.title
-                    existing.artist = incoming.artist
-                    existing.album = incoming.album
-                }
-                for file in incoming.files ?? [] where !(existing.files ?? []).contains(file) {
-                    existing.files = (existing.files ?? []) + [file]
-                }
-                for source in incoming.sources where !existing.sources.contains(source) && (source.link == nil || !existing.hasRecording(source.link) || source.seconds != nil) {
-                    existing.sources.append(source)
-                }
-                if !incoming.note.isEmpty && incoming.note != existing.note {
-                    existing.note = [existing.note, incoming.note].filter { !$0.isEmpty }.joined(separator: "\n")
-                }
-                updated[index] = existing
-                firstID = existing.id
+                updated[index].absorb(incoming)
+                firstID = updated[index].id
             } else {
                 updated.insert(incoming, at: 0)
                 firstID = incoming.id

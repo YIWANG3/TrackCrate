@@ -61,9 +61,6 @@ final class AppSettings: ObservableObject {
     @Published var windowMode: WindowMode {
         didSet { defaults.set(windowMode.rawValue, forKey: "windowMode") }
     }
-    @Published var archivePath: String {
-        didSet { defaults.set(archivePath, forKey: "archivePath") }
-    }
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance") }
     }
@@ -91,7 +88,6 @@ final class AppSettings: ObservableObject {
 
     init() {
         self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
-        self.archivePath = defaults.string(forKey: "archivePath") ?? music.path
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
         let savedBatch = defaults.integer(forKey: "maxBatchSize")
@@ -106,20 +102,6 @@ final class AppSettings: ObservableObject {
         self.ocrRegion = OCRRegion(rawValue: defaults.string(forKey: "ocrRegion") ?? "") ?? .bottom
     }
 
-    var archiveURL: URL {
-        let trimmed = archivePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return music }
-        return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath, isDirectory: true)
-    }
-
-    var displayArchivePath: String {
-        let path = archiveURL.path
-        if path.hasPrefix(home.path) {
-            return "~" + path.dropFirst(home.path.count)
-        }
-        return path
-    }
-
     var engineConfig: EngineConfig {
         EngineConfig(
             cliTimeout: cliTimeout,
@@ -127,23 +109,6 @@ final class AppSettings: ObservableObject {
             ocrMaxMinutes: ocrMaxMinutes,
             ocrRegion: ocrRegion
         )
-    }
-
-    func chooseArchiveFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "选择音乐归档目录"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = archiveURL
-        if panel.runModal() == .OK, let url = panel.url {
-            archivePath = url.path
-        }
-    }
-
-    func resetArchiveFolder() {
-        archivePath = music.path
     }
 }
 
@@ -173,6 +138,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var lib: Downloader
+    @ObservedObject var library: TrackCollection
     @ObservedObject var settings: AppSettings
     let onClose: () -> Void
     @State private var tab: SettingsTab = .general
@@ -265,12 +231,9 @@ struct SettingsView: View {
 
             SettingsSectionLabel("偏好设置")
             SettingsCard {
-                SettingRow(title: "归档目录", subtitle: settings.displayArchivePath, monospacedSubtitle: true) {
+                SettingRow(title: "「\(library.file.name)」的音乐文件夹", subtitle: library.folder.tildePath, monospacedSubtitle: true) {
                     HStack(spacing: 6) {
-                        GhostButton("更改…") { settings.chooseArchiveFolder() }
-                        if settings.archiveURL.path != music.path {
-                            GhostButton("重置") { settings.resetArchiveFolder() }
-                        }
+                        GhostButton("更改…") { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
                         GhostIconButton(symbol: "folder.fill", help: "在访达中打开", size: 14) { lib.reveal() }
                     }
                 }

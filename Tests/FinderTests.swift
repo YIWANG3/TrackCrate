@@ -19,7 +19,7 @@ struct FinderTests {
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
-        let library = TrackCollection(file: temp.appendingPathComponent("library.json"))
+        let library = TrackCollection(at: temp.appendingPathComponent("library.tccatalog"), folder: temp.appendingPathComponent("music"))
         let engine = Engine(tools: Tools(), backend: "codex", root: temp, report: { _ in })
         let codex = Subscription.codex, claude = Subscription.claude
         let status = try codex.verify("Logged in using ChatGPT\n")
@@ -160,18 +160,5 @@ struct FinderTests {
         try denied.save(denied.options[0], to: library)
         precondition(library.items.count == 2)
         print("PASS: stale responses ignored, quota failure keeps manual actions")
-
-        for (folder, filename) in [("ok","missing.m4a"), ("bad","../unrelated.m4a")] {
-            let dir = temp.appendingPathComponent(folder)
-            try fm.createDirectory(at: dir, withIntermediateDirectories: false)
-            let raw = try JSONSerialization.data(withJSONObject: ["title":"Example","audio":filename,"url":candidates[0].link!.absoluteString])
-            try raw.write(to: dir.appendingPathComponent("track.json"))
-        }
-        let archive = try ArchiveIndex.scan(temp)
-        precondition(archive.rows.count == 1 && archive.invalid == 1)
-        try library.add(archive.rows)
-        try library.add(archive.rows)
-        precondition(library.items.count == 2 && library.items.first(where: { $0.recording == candidates[0].link })?.files?.count == 1)
-        print("PASS: opt-in archive merge, missing file reference, no paths outside the selected archive")
     }
 }

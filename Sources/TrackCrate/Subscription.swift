@@ -64,7 +64,7 @@ enum Subscription: String, CaseIterable {
 
     var unavailable: Failure {
         let target = self == .codex ? "Codex 的 ChatGPT 账号" : "Claude Code 的 Claude 订阅账号"
-        return Failure("无法确认订阅。请先登录\(target)，再重新检查。普通搜索和收藏仍可用。")
+        return Failure("无法确认订阅。请先登录\(target)，再重新检查。普通搜索和曲库仍可用。")
     }
 
     static func requestError(_ reason: String) -> Failure {

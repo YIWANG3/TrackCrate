@@ -300,24 +300,23 @@ final class WindowManager: ObservableObject {
         openCollection()
     }
 
-    func openCollection(query: String? = nil) {
+    /// Another catalog, unless a download is still going into the open one.
+    func openCatalog(_ url: URL) {
+        if downloader.working {
+            downloader.collectionError = "下载完成后再打开其他曲库。"
+        } else { CatalogPanels.open(url, in: downloader.collection) }
+    }
+
+    func openCollection() {
         let library = downloader.collection
-        if let query {
-            library.section = .catalog
-            library.select(nil)
-            catalog.prepare(query)
-            catalog.submit()
-        } else if library.selection != nil {
-            catalog.prepare("")
-        } else if library.section == .catalog && catalog.query.isEmpty {
-            library.selection = library.items.first?.id
-        }
+        if library.selection == nil && library.section == .songs { library.selection = library.items.first?.id }
+        Task { await library.sync() }
         if collectionWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 540),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.title = "TrackCrate · 音乐收藏"
+            library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
             window.contentMinSize = NSSize(width: 680, height: 400)
             window.contentView = NSHostingView(rootView: CollectionView(library: library, search: catalog, finder: finder, model: downloader) { [weak self] in
                 self?.showMainWindow()
@@ -356,7 +355,7 @@ final class WindowManager: ObservableObject {
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = PanelHost(
-            rootView: SettingsView(lib: downloader, settings: settings) { [weak self] in
+            rootView: SettingsView(lib: downloader, library: downloader.collection, settings: settings) { [weak self] in
                 self?.settingsPanel?.orderOut(nil)
             }
         )

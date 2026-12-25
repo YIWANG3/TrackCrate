@@ -92,7 +92,7 @@ final class CatalogSearch: ObservableObject {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         guard term.count <= 200, term.range(of: #"(?i)https?://"#, options: .regularExpression) == nil else {
-            message = "请输入歌名和艺人。视频链接可直接粘贴到悬浮窗收藏。"
+            message = "请输入歌名和艺人。视频链接请粘贴到悬浮窗。"
             return
         }
         busy = true

@@ -166,7 +166,7 @@ final class FinderSession: ObservableObject {
                 return
             }
             if snapshot.sourceOnly {
-                notice = local.isEmpty ? "这个时间点还没有记录。可以先存线索，或补充歌单、截图文字再查。" : "已找到收藏的来源。补充歌单或截图文字可以核对版本。"
+                notice = local.isEmpty ? "这个时间点还没有记录。可以先存线索，或补充歌单、截图文字再查。" : "曲库里有这个来源。补充歌单或截图文字可以核对版本。"
                 submitted = true
                 return
             }
@@ -251,9 +251,9 @@ final class FinderSession: ObservableObject {
                         self.visible.allSatisfy({ $0.fit.excluded || !$0.fit.warnings.isEmpty }) {
                 self.notice = "目录未能核实你要的版本。下方保留相关曲目供手动比较。"
             } else if similar && !snapshot.seeds.isEmpty && !self.options.isEmpty && self.notice.isEmpty {
-                self.notice = "已跳过收藏里的同名曲目。可请 Agent 对照参考曲筛选。"
+                self.notice = "已跳过曲库里的同名曲目。可请 Agent 对照参考曲筛选。"
             } else if self.options.isEmpty && self.notice.isEmpty {
-                self.notice = snapshot.intent == .memory ? "没有匹配的本地收藏，试试其他备注或关键词。" : "暂无候选，可请 Agent 根据线索整理搜索词。"
+                self.notice = snapshot.intent == .memory ? "曲库里没有匹配的歌，试试其他备注或关键词。" : "暂无候选，可请 Agent 根据线索整理搜索词。"
             }
         }
     }
@@ -326,7 +326,7 @@ final class FinderSession: ObservableObject {
 
     func save(_ option: FindingOption, to library: TrackCollection) throws {
         if option.local {
-            guard library.items.contains(where: { $0.id == option.track.id }) else { throw Failure("收藏已移除，请重新查找。") }
+            guard library.items.contains(where: { $0.id == option.track.id }) else { throw Failure("这首歌已从曲库移除，请重新查找。") }
             if !canLink(option) { library.select(option.track.id); return }
         }
         var item = option.track

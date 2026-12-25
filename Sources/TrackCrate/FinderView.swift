@@ -42,7 +42,7 @@ struct FinderView: View {
             Button("好") { errorText = "" }
         } message: { Text(errorText) }
         .sheet(isPresented: $review) {
-            AgentReview(finder: finder, model: model)
+            AgentReview(finder: finder, library: library, model: model)
         }
     }
 
@@ -105,7 +105,7 @@ struct FinderView: View {
                             Label(warning, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                         }
                         if finder.input.intent == .playlist {
-                            Text("每行一个时间点和曲名，先查本地收藏，再查目录。每批最多核对 8 首。")
+                            Text("每行一个时间点和曲名，先查曲库，再查 Apple 目录。每批最多核对 8 首。")
                                 .foregroundStyle(.secondary).font(.callout)
                         } else {
                             HStack {
@@ -114,7 +114,7 @@ struct FinderView: View {
                             }
                         }
                     } else {
-                        Label("只在本机收藏里找。可以输入项目名、画面描述或备注。", systemImage: "internaldrive")
+                        Label("只在曲库里找。可以输入项目名、画面描述或备注。", systemImage: "internaldrive")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }.padding(2)
@@ -234,7 +234,7 @@ struct FinderView: View {
                     Text(cue.caption).font(.caption).foregroundStyle(.tint).lineLimit(1)
                 }
                 Text(option.track.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
-                Text(option.metadata.isEmpty ? (option.local ? "我的收藏" : "Apple Music") : option.metadata)
+                Text(option.metadata.isEmpty ? (option.local ? "曲库" : "Apple Music") : option.metadata)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 if !option.fit.explanation.isEmpty || !option.fit.warnings.isEmpty {
                     HStack(spacing: 8) {
@@ -264,7 +264,7 @@ struct FinderView: View {
                     NSWorkspace.shared.open(link)
                 }
             }
-            Button(existing != nil ? "查看" : linking ? "关联" : option.local ? "查看" : "收藏") {
+            Button(existing != nil ? "查看" : linking ? "关联" : option.local ? "查看" : "记下") {
                 do {
                     if let id = existing { library.select(id) }
                     else { try finder.save(option, to: library) }
@@ -358,7 +358,7 @@ private struct ReferencePicker: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Menu {
-                    Button("常收藏的艺人（最多 3 位）") {
+                    Button("曲库里最多的艺人（最多 3 位）") {
                         finder.input.references = SavedReference.frequentArtists(in: library.items)
                     }
                     Divider()
@@ -366,9 +366,9 @@ private struct ReferencePicker: View {
                         Button(ref.display) { finder.input.references = [ref] }
                     }
                 } label: {
-                    Label("参考收藏", systemImage: "bookmark")
+                    Label("参考曲目", systemImage: "music.note")
                 }.fixedSize().disabled(saved.isEmpty)
-                Text(saved.isEmpty ? "收藏有艺人的曲目后可选" : "用艺人名查目录，跳过已收藏的同名曲")
+                Text(saved.isEmpty ? "曲库里有带艺人的曲目后可选" : "用艺人名查目录，跳过曲库里的同名曲")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(finder.input.seeds, id: \.self) { ref in
@@ -400,7 +400,7 @@ private struct FinderFooter: ViewModifier {
                     Spacer()
                     Button("停止") { finder.cancel() }
                 } else {
-                    Text(finder.input.intent == .memory ? "本地查询，不调用模型" : "只查收藏和 Apple 目录，暂不调用模型")
+                    Text(finder.input.intent == .memory ? "本地查询，不调用模型" : "只查曲库和 Apple 目录，暂不调用模型")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("查找候选") { finder.collect(from: library.items) }
@@ -414,6 +414,7 @@ private struct FinderFooter: ViewModifier {
 
 private struct AgentReview: View {
     @ObservedObject var finder: FinderSession
+    let library: TrackCollection
     @ObservedObject var model: Downloader
     @Environment(\.dismiss) private var dismiss
 
@@ -440,14 +441,14 @@ private struct AgentReview: View {
             Text("使用本机订阅，没有 API 回退。请在服务商账户中核对额外付费设置。原链接、图片和本地文件不会发送。")
                 .font(.callout).foregroundStyle(.secondary)
             if finder.candidates.contains(where: { $0.local }) {
-                Toggle("包含下方收藏的备注", isOn: $finder.sendingNotes)
+                Toggle("包含下方曲库歌曲的备注", isOn: $finder.sendingNotes)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     let payload = finder.payload()
                     ForEach(["intent", "request", "videoPosition", "evidence", "keywords", "references"], id: \.self) { key in
                         if let text = payload[key] as? String, !text.isEmpty {
-                            if key == "references" { Text("参考收藏").font(.caption).foregroundStyle(.secondary) }
+                            if key == "references" { Text("参考曲目").font(.caption).foregroundStyle(.secondary) }
                             Text((key == "videoPosition" ? "视频位置 · " : key == "keywords" ? "目录关键词 · " : "") + text)
                                 .textSelection(.enabled)
                         }
@@ -474,7 +475,7 @@ private struct AgentReview: View {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("发送并核对") {
-                    finder.analyze(with: Engine(tools: model.tools, backend: model.backend, root: model.settings.archiveURL,
+                    finder.analyze(with: Engine(tools: model.tools, backend: model.backend, root: library.folder,
                                                 config: model.settings.engineConfig, report: { _ in }))
                     dismiss()
                 }

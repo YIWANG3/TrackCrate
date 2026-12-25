@@ -97,14 +97,14 @@ struct Entry: Identifiable {
         let track = Favorite(title: song.title, artist: song.channel, recording: URL(string: youtube + song.id),
                              sources: candidateOrigin.map { [$0] } ?? [])
         do {
-            let id = try collection.add([track])
-            collection.select(id)
+            try collection.add([track])
             finishChoice(.bookmark)
         } catch { collectionError = error.localizedDescription }
     }
 
-    func bookmarkInput() -> UUID? {
-        guard !working else { return nil }
+    /// Save a link, or the chosen songs of a playlist, without downloading.
+    func bookmarkInput() {
+        guard !working else { return }
         let tracks: [Favorite]
         if !playlist.isEmpty {
             let origin = Discovery.from(note)
@@ -120,17 +120,14 @@ struct Entry: Identifiable {
             }
         }
         do {
-            let id = try collection.add(tracks)
-            collection.select(id)
-            return id
-        } catch {
-            collectionError = error.localizedDescription
-            return nil
-        }
+            try collection.add(tracks)
+            entries = []
+            status = "已把 \(tracks.count) 首记进「\(collection.file.name)」"
+        } catch { collectionError = error.localizedDescription }
     }
 
     func reveal() {
-        let dir = settings.archiveURL
+        let dir = collection.folder
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             NSWorkspace.shared.open(dir)
@@ -145,7 +142,7 @@ struct Entry: Identifiable {
         let engine = Engine(
             tools: tools,
             backend: backend,
-            root: settings.archiveURL,
+            root: collection.folder,
             config: settings.engineConfig,
             report: { _ in }
         )
@@ -183,7 +180,7 @@ struct Entry: Identifiable {
         let engine = Engine(
             tools: tools,
             backend: backend,
-            root: settings.archiveURL,
+            root: collection.folder,
             config: config
         ) { message in
             DispatchQueue.main.async {
@@ -264,6 +261,8 @@ struct Entry: Identifiable {
                     if stopAfterCurrent { return }
                     current = index + 1
                     let query = item["query"] as? String ?? item["id"] as? String ?? ""
+                    let source = item["id"] == nil ? Discovery.from(input) : nil
+                    let origin = (item["cue"] as? String).flatMap { Favorite.cue($0, from: source).sources.first } ?? source
                     do {
                         status = "处理第 \(index + 1) / \(items.count) 首 · " + query
                         let key: String
@@ -278,12 +277,7 @@ struct Entry: Identifiable {
                             } else {
                                 candidateTitle = query
                                 status = matchProblem.isEmpty ? "选择音源" : "未经 Agent 核对 · " + matchProblem
-                                let origin = Discovery.from(input)
-                                if let cue = item["cue"] as? String {
-                                    candidateOrigin = Favorite.cue(cue, from: origin).sources.first
-                                } else {
-                                    candidateOrigin = origin
-                                }
+                                candidateOrigin = origin
                                 let chosen: Selection = await withCheckedContinuation { continuation in
                                     pending = continuation
                                     choices = songs
@@ -298,6 +292,7 @@ struct Entry: Identifiable {
                         let url = try await Task.detached {
                             try engine.archive(key, query: query, bilibili: original, discovery: item["discovery"] as? Object)
                         }.value
+                        await collection.sync([CatalogFile.Claim(file: url.canonical, origin: origin)])
                         entries.removeAll { $0.file == url }
                         entries.insert(Entry(text: url.lastPathComponent, file: url, failed: false), at: 0)
                         saved += 1
@@ -308,7 +303,7 @@ struct Entry: Identifiable {
                     }
                 }
                 status = (saved == 0 && bookmarked > 0 ? "" : "已下载 \(saved) 首")
-                    + (bookmarked > 0 ? (saved > 0 ? "  ·  " : "") + "已收藏 \(bookmarked) 首" : "")
+                    + (bookmarked > 0 ? (saved > 0 ? "  ·  " : "") + "已记下 \(bookmarked) 首" : "")
                     + (skipped > 0 ? "  ·  跳过 \(skipped) 首" : "")
                     + (errors > 0 ? "  ·  失败 \(errors) 首" : "")
                 if autoClear && !stopAfterCurrent && errors == 0 && skipped == 0 {
@@ -329,6 +324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         windowManager?.setupMainWindow()
+        windowManager?.downloader.collection.load()
+    }
+
+    /// A catalog opened from the Finder.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let manager = windowManager, let url = urls.first(where: { $0.pathExtension == CatalogFile.pathExtension }) else { return }
+        manager.openCatalog(url)
+        manager.showMainWindow()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -366,10 +369,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Button("智能找歌") {
                 windowManager.openFinder()
             }
-            Button("音乐收藏") {
+            Button("整理曲库") {
                 windowManager.openCollection()
             }
-            Button("打开下载目录") {
+            Button("打开音乐文件夹") {
                 downloader.reveal()
             }
             Divider()
