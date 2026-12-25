@@ -7,6 +7,10 @@ ASSETS_CAR := $(APP)/Contents/Resources/Assets.car
 FLAGS := -enable-bare-slash-regex -module-cache-path .build/cache
 SIGN_IDENTITY ?= -
 MACOS_MIN := $(shell plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
+# 0.1.0-0dc3c5d: the version in Info.plist and the commit it is built from, with -dirty for uncommitted changes.
+VERSION = $(shell plutil -extract CFBundleShortVersionString raw Resources/Info.plist)$(addprefix -,$(shell git describe --always --dirty --abbrev=7 --exclude '*' 2>/dev/null))
+# Counts up, so macOS opens catalogs with the newest copy of the app.
+BUILD_NUMBER = $(or $(shell git rev-list --count HEAD 2>/dev/null),1)
 .DEFAULT_GOAL := build
 .PHONY: build run test test-collection test-finder test-ui test-catalog-live release
 
@@ -24,6 +28,8 @@ else
 	swiftc $(FLAGS) $(SOURCES) -o $(BINARY)
 endif
 	cp Resources/Info.plist $(APP)/Contents/
+	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist
+	plutil -replace CFBundleVersion -string "$(BUILD_NUMBER)" $(APP)/Contents/Info.plist
 	cp Resources/TrackCrate.icns $(APP)/Contents/Resources/
 	cp -R Resources/Playlists $(APP)/Contents/Resources/
 	codesign --force --sign "$(SIGN_IDENTITY)" $(if $(filter-out -,$(SIGN_IDENTITY)),--options runtime --timestamp) $(APP)
