@@ -15,6 +15,46 @@ struct Song: Identifiable {
     let title: String
     let channel: String
 }
+enum TrackMetadata {
+    static let fields = [
+        "title", "artist", "artists", "track", "album", "album_artist", "album_artists",
+        "track_number", "disc_number", "composer", "genre", "genres", "tags", "categories",
+        "release_date", "release_year", "language", "channel", "channel_id", "uploader",
+        "upload_date", "isrc", "year", "tempo", "track number"
+    ]
+
+    static func discovery(row: String, source: String, video: String?, title: String?) -> Object {
+        var result: Object = ["source": source, "query": Bili.query(row)]
+        result["video_id"] = video
+        result["video_title"] = title
+        let stamps = row.replacingOccurrences(of: "：", with: ":")
+            .matches(of: /(?:\d{1,2}:)?\d{1,3}:[0-5]\d/).map { String($0.output) }
+        if !stamps.isEmpty { result["timestamps"] = stamps }
+        return result
+    }
+
+    // Keep distinct playlist appearances when the same recording is found again.
+    static func existingFile(in dir: URL, discovery: Object?) throws -> URL? {
+        let sidecar = dir.appendingPathComponent("track.json")
+        guard (try? dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              (try? sidecar.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let data = try? Data(contentsOf: sidecar),
+              var metadata = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let name = metadata["audio"] as? String, !name.contains("/") else { return nil }
+        let file = dir.appendingPathComponent(name)
+        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        if let discovery {
+            var sources = metadata["discoveries"] as? [Object] ?? []
+            if !sources.contains(where: { NSDictionary(dictionary: $0).isEqual(to: discovery) }) {
+                sources.append(discovery)
+                metadata["discoveries"] = sources
+                try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: sidecar, options: .atomic)
+            }
+        }
+        return file.resolvingSymlinksInPath()
+    }
+}
 struct Tools {
     var dirs = ["/opt/homebrew/bin","/usr/local/bin",home.path+"/.local/bin",home.path+"/.bun/bin",
                 home.path+"/.volta/bin","/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
@@ -215,22 +255,14 @@ struct Engine {
         }
         return (Array(songs.prefix(3)),!browse && reply?["certain"] as? Bool == true)
     }
-    func archive(_ key:String, query:String, bilibili:Bool = false) throws -> URL {
+    func archive(_ key:String, query:String, bilibili:Bool = false, discovery: Object? = nil) throws -> URL {
         guard (bilibili ? Bili.id(key) == key : Self.valid(key)) else {throw Failure("视频 ID 无效")}
         try fm.createDirectory(at:root,withIntermediateDirectories:true)
         let link = bilibili ? "https://www.bilibili.com/video/"+key+"/" : youtube+key
         let target = root.appendingPathComponent(key)
-        if let bytes = try? Data(contentsOf:target.appendingPathComponent("track.json")),
-           let item = try? JSONSerialization.jsonObject(with:bytes) as? Object,
-           let name = item["audio"] as? String, fm.fileExists(atPath:target.appendingPathComponent(name).path) {
-            return target.appendingPathComponent(name).resolvingSymlinksInPath()
-        }
+        if let file = try TrackMetadata.existingFile(in: target, discovery: discovery) { return file }
         for dir in try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) where dir.lastPathComponent.hasSuffix("["+key+"]") {
-            if let bytes = try? Data(contentsOf:dir.appendingPathComponent("track.json")),
-               let item = try? JSONSerialization.jsonObject(with:bytes) as? Object,
-               let name = item["audio"] as? String, fm.fileExists(atPath:dir.appendingPathComponent(name).path) {
-                return dir.appendingPathComponent(name).resolvingSymlinksInPath()
-            }
+            if let file = try TrackMetadata.existingFile(in: dir, discovery: discovery) { return file }
         }
         let stage = root.appendingPathComponent(".work-"+UUID().uuidString)
         try fm.createDirectory(at:stage,withIntermediateDirectories:true)
@@ -246,11 +278,27 @@ struct Engine {
             let data = try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o",stage.path+"/source.%(ext)s","--",link],timeout:600))
             guard (bilibili || data["id"] as? String == key), let file = try fm.contentsOfDirectory(at:stage,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent=="source"}) else {throw Failure("音源下载不完整")}
             source = file
-            for k in ["title","artist","track","channel","upload_date"] {meta[k]=data[k]}
+            for k in TrackMetadata.fields where !(data[k] is NSNull) { meta[k] = data[k] }
         }
         report("提取并校验音频 · "+query)
-        let info = try parse(run("ffprobe",["-v","error","-select_streams","a:0","-show_entries","stream=codec_name:format=duration","-of","json",source.path]))
-        guard let codec = (info["streams"] as? [Object])?.first?["codec_name"] as? String else {throw Failure("文件没有音轨")}
+        let probeFields = "stream=codec_name,sample_rate,channels:format=duration,bit_rate:format_tags:stream_tags"
+        let info = try parse(run("ffprobe",["-v","error","-select_streams","a:0","-show_entries",probeFields,"-of","json",source.path]))
+        guard let stream = (info["streams"] as? [Object])?.first, let codec = stream["codec_name"] as? String else {throw Failure("文件没有音轨")}
+        let format = info["format"] as? Object
+        let tagKeys = ["title":"track", "artist":"artist", "album":"album", "album_artist":"album_artist",
+                       "genre":"genre", "composer":"composer", "date":"release_date", "track":"track_number",
+                       "disc":"disc_number", "isrc":"isrc", "bpm":"tempo", "language":"language"]
+        for tags in [format?["tags"], stream["tags"]].compactMap({ $0 as? Object }) {
+            for (name, value) in tags {
+                if let field = tagKeys[name.lowercased()], meta[field] == nil { meta[field] = value }
+            }
+        }
+        meta["schema_version"] = 2
+        meta["platform"] = bilibili ? "Bilibili" : "YouTube"
+        meta["archived_at"] = ISO8601DateFormatter().string(from: Date())
+        meta["sample_rate"] = stream["sample_rate"]
+        meta["channels"] = stream["channels"]
+        if let discovery { meta["discoveries"] = [discovery] }
         let ext = ["opus":"opus","aac":"m4a","mp3":"mp3","flac":"flac"][codec] ?? "mka"
         var title = meta["title"] as? String ?? key
         if let artist = meta["artist"] as? String, let track = meta["track"] as? String {title=artist+" - "+track}
@@ -260,7 +308,7 @@ struct Engine {
         _ = try run("ffmpeg",["-nostdin","-v","error","-n","-i",source.path,"-map","0:a:0","-c:a","copy",audio.path])
         _ = try run("ffmpeg",["-v","error","-nostdin","-xerror","-i",audio.path,"-f","null","-"],timeout:300)
         if source.deletingLastPathComponent().resolvingSymlinksInPath().path == stage.resolvingSymlinksInPath().path {try fm.removeItem(at:source)}
-        meta["duration"] = (info["format"] as? Object)?["duration"]
+        meta["duration"] = format?["duration"]
         meta["audio"]=name
         meta["codec"]=codec
         meta["id"]=key

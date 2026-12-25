@@ -120,10 +120,6 @@ final class AppSettings: ObservableObject {
         return path
     }
 
-    var archiveFolderName: String {
-        archiveURL.lastPathComponent.isEmpty ? "BGM" : archiveURL.lastPathComponent
-    }
-
     var engineConfig: EngineConfig {
         EngineConfig(
             cliTimeout: cliTimeout,
