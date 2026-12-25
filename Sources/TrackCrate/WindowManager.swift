@@ -33,6 +33,34 @@ final class LiquidPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     }
 
+    /// Where a window can still be dragged by its header: below the menu bar, on a screen that is there.
+    /// The system only looks after windows with a title bar.
+    static func reachable(_ frame: NSRect, in areas: [NSRect]) -> NSRect {
+        func shared(_ area: NSRect) -> CGFloat {
+            let part = area.intersection(frame)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        guard let area = areas.max(by: { shared($0) < shared($1) }) else { return frame }
+        var frame = frame
+        let grip: CGFloat = 120, header: CGFloat = 54
+        frame.origin.x = min(max(frame.minX, area.minX + grip - frame.width), area.maxX - grip)
+        frame.origin.y = min(max(frame.maxY, area.minY + header), area.maxY) - frame.height
+        return frame
+    }
+
+    func bringWithinReach() {
+        let place = Self.reachable(frame, in: NSScreen.screens.map(\.visibleFrame))
+        if place != frame { setFrame(place, display: true) }
+    }
+}
+
+/// Runs a dialog with the notch panel below it. That panel is above everything else, dialogs too.
+@MainActor func inFront(_ dialog: () -> NSApplication.ModalResponse) -> NSApplication.ModalResponse {
+    let panels = NSApp.windows.filter { $0 is LiquidPanel && $0.level > .floating }
+    let levels = panels.map(\.level)
+    for panel in panels { panel.level = .floating }
+    defer { for (panel, level) in zip(panels, levels) { panel.level = level } }
+    return dialog()
 }
 
 private final class PanelHost<Content: View>: NSHostingView<Content> {
@@ -141,9 +169,12 @@ final class WindowManager: ObservableObject {
 
     @Published var notchExpanded = false
     @Published var localTracksExpanded = false
+    @Published var optionsExpanded = false
     @Published var notchGeometry = NotchGeometry.current()
     private var mainPanel: LiquidPanel?
     private var settingsPanel: LiquidPanel?
+    private var collectionWindow: LiquidPanel?
+    private var restoreInbox = false
     private var cancellables = Set<AnyCancellable>()
     private var retractTask: Task<Void, Never>?
     private var globalMouseMonitor: Any?
@@ -170,6 +201,12 @@ final class WindowManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        downloader.collection.$file
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak downloader] _ in downloader?.catalogChanged() }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -177,6 +214,19 @@ final class WindowManager: ObservableObject {
                 self.notchGeometry = NotchGeometry.current()
                 if self.settings.windowMode == .notch {
                     self.positionNotchCanvas()
+                }
+                self.collectionWindow?.bringWithinReach()
+                self.settingsPanel?.bringWithinReach()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)
+            .debounce(for: .milliseconds(200), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                Task {
+                    while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(for: .milliseconds(100)) }
+                    self?.collectionWindow?.bringWithinReach()
+                    self?.settingsPanel?.bringWithinReach()
                 }
             }
             .store(in: &cancellables)
@@ -210,7 +260,17 @@ final class WindowManager: ObservableObject {
         showMainWindow()
     }
 
+    func reopen() {
+        if let window = collectionWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            showMainWindow()
+        }
+    }
+
     func showMainWindow() {
+        // From here on the user opens and closes it.
+        restoreInbox = false
         if mainPanel == nil {
             setupMainWindow()
             return
@@ -228,6 +288,7 @@ final class WindowManager: ObservableObject {
     }
 
     func hideMainWindow() {
+        downloader.player.stopPreview()
         if settings.windowMode == .notch {
             collapseNotch()
         } else {
@@ -253,7 +314,9 @@ final class WindowManager: ObservableObject {
     func collapseNotch() {
         guard settings.windowMode == .notch, let panel = mainPanel else { return }
         retractTask?.cancel()
+        downloader.player.stopPreview()
         localTracksExpanded = false
+        optionsExpanded = false
         if notchExpanded {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                 notchExpanded = false
@@ -271,20 +334,78 @@ final class WindowManager: ObservableObject {
         panel.orderFrontRegardless()
     }
 
+    /// Another catalog, unless a download is still going into the open one.
+    func openCatalog(_ url: URL) {
+        if downloader.working {
+            downloader.collectionError = "下载完成后再打开其他曲库。"
+        } else { CatalogPanels.open(url, in: downloader.collection) }
+    }
+
+    func openCollection() {
+        let library = downloader.collection
+        if library.selection.isEmpty, let first = library.visible.first { library.selection = [first.id] }
+        Task { await library.sync() }
+        if collectionWindow == nil {
+            // Looks like the other panels, but stays among the ordinary windows.
+            let window = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640))
+            window.isFloatingPanel = false
+            window.level = .normal
+            window.collectionBehavior = [.managed, .participatesInCycle]
+            library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
+            window.minSize = NSSize(width: 720, height: 420)
+            let host = PanelHost(rootView: CollectionView(
+                library: library, model: downloader, player: downloader.player, settings: settings,
+                onInbox: { [weak self] in self?.showMainWindow() },
+                onSimilar: { [weak self] song in
+                    guard let self else { return }
+                    self.downloader.similar(to: song)
+                    self.optionsExpanded = true
+                    self.showMainWindow()
+                },
+                onSettings: { [weak self] in self?.openSettings() },
+                onClose: { [weak self] in self?.collectionWindow?.close() }
+            ))
+            host.sizingOptions = []
+            host.wantsLayer = true
+            host.layer?.backgroundColor = NSColor.clear.cgColor
+            window.contentView = host
+            window.center()
+            window.setFrameAutosaveName("TrackCrateCollection")
+            collectionWindow = window
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    try? library.saveDrafts()
+                    if self.restoreInbox { self.showMainWindow() }
+                    self.restoreInbox = false
+                }
+                .store(in: &cancellables)
+        }
+        if !downloader.working && mainPanel?.isVisible == true {
+            restoreInbox = settings.windowMode == .floating
+            hideMainWindow()
+        }
+        applyAppearance(settings.appearance)
+        collectionWindow?.bringWithinReach()
+        collectionWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func openSettings() {
         if let existing = settingsPanel {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 500))
+        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 556))
+        panel.title = "TrackCrate 设置"
         panel.minSize = NSSize(width: 500, height: 420)
         panel.maxSize = NSSize(width: 720, height: 640)
         panel.level = .floating
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = PanelHost(
-            rootView: SettingsView(lib: downloader, settings: settings) { [weak self] in
+            rootView: SettingsView(lib: downloader, library: downloader.collection, settings: settings) { [weak self] in
                 self?.settingsPanel?.orderOut(nil)
             }
         )
@@ -307,6 +428,7 @@ final class WindowManager: ObservableObject {
         case .dark: nsAppearance = NSAppearance(named: .darkAqua)
         }
         settingsPanel?.appearance = nsAppearance
+        collectionWindow?.appearance = nsAppearance
         if settings.windowMode == .floating {
             mainPanel?.appearance = nsAppearance
         } else {
@@ -320,21 +442,18 @@ final class WindowManager: ObservableObject {
         if hovering {
             expandNotch()
         } else {
-            let shouldStayOpen = !downloader.choices.isEmpty
-                || !downloader.playlist.isEmpty
-                || !downloader.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            guard !shouldStayOpen else { return }
+            guard !holdsNotchOpen else { return }
             retractTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled, let self else { return }
-                let stillClean = self.downloader.choices.isEmpty
-                    && self.downloader.playlist.isEmpty
-                    && self.downloader.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if stillClean {
-                    self.collapseNotch()
-                }
+                if !self.holdsNotchOpen { self.collapseNotch() }
             }
         }
+    }
+
+    /// The user has something in the panel that shouldn't go when the pointer leaves it.
+    private var holdsNotchOpen: Bool {
+        optionsExpanded || downloader.isReady || !downloader.results.isEmpty || downloader.entries.contains(where: \.failed)
     }
 
     private func startNotchMouseMonitors() {
@@ -374,6 +493,8 @@ final class WindowManager: ObservableObject {
 
     func applyWindowMode(_ mode: WindowMode, reposition: Bool) {
         guard let panel = mainPanel else { return }
+        // It is shown below, or folds away. Closing the library changes nothing about that.
+        restoreInbox = false
         panel.isMovable = mode == .floating
         retractTask?.cancel()
         localTracksExpanded = false
@@ -397,6 +518,8 @@ final class WindowManager: ObservableObject {
             panel.orderFrontRegardless()
             applyAppearance(settings.appearance)
         case .notch:
+            // The panel folds away, and with it what stops the sound.
+            downloader.player.stopPreview()
             notchGeometry = NotchGeometry.current()
             panel.minSize = .zero
             panel.styleMask.remove(.resizable)

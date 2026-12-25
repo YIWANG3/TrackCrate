@@ -33,6 +33,36 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// Black or white over the usual background, for -1 (light) to 1 (dark) in the settings.
+/// The limits keep the text readable in both appearances.
+struct Shade {
+    let color: NSColor
+    let opacity: Double
+
+    init(depth: Double, dark: Bool) {
+        color = depth > 0 ? .black : .white
+        opacity = abs(depth) * (depth > 0 ? (dark ? 0.75 : 0.12) : (dark ? 0.18 : 0.8))
+    }
+}
+
+/// The glass of a panel, as light or dark as the user set it.
+private struct PanelGlass: ViewModifier {
+    let depth: Double
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let shade = Shade(depth: depth, dark: scheme == .dark)
+        content
+            .background(Color(nsColor: shade.color).opacity(shade.opacity), in: shape)
+            .glassEffect(.regular, in: shape)
+    }
+}
+
+extension View {
+    func panelGlass(depth: Double) -> some View { modifier(PanelGlass(depth: depth)) }
+}
+
 enum WindowMode: String, CaseIterable, Identifiable {
     case floating
     case notch
@@ -61,11 +91,12 @@ final class AppSettings: ObservableObject {
     @Published var windowMode: WindowMode {
         didSet { defaults.set(windowMode.rawValue, forKey: "windowMode") }
     }
-    @Published var archivePath: String {
-        didSet { defaults.set(archivePath, forKey: "archivePath") }
-    }
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "appearance") }
+    }
+    /// From -1, lighter than usual, to 1, darker.
+    @Published var depth: Double {
+        didSet { defaults.set(depth, forKey: "depth") }
     }
     @Published var autoClearInput: Bool {
         didSet { defaults.set(autoClearInput, forKey: "autoClearInput") }
@@ -76,8 +107,9 @@ final class AppSettings: ObservableObject {
     @Published var cliTimeout: Double {
         didSet { defaults.set(cliTimeout, forKey: "cliTimeout") }
     }
-    @Published var alwaysConfirmMatch: Bool {
-        didSet { defaults.set(alwaysConfirmMatch, forKey: "alwaysConfirmMatch") }
+    /// Ask before the agent looks for a song on the web.
+    @Published var asksBeforeWeb: Bool {
+        didSet { defaults.set(asksBeforeWeb, forKey: "asksBeforeWeb") }
     }
     @Published var ocrInterval: Int {
         didSet { defaults.set(ocrInterval, forKey: "ocrInterval") }
@@ -91,33 +123,19 @@ final class AppSettings: ObservableObject {
 
     init() {
         self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
-        self.archivePath = defaults.string(forKey: "archivePath") ?? music.path
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        self.depth = min(1, max(-1, defaults.double(forKey: "depth")))
         self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
         let savedBatch = defaults.integer(forKey: "maxBatchSize")
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
         let savedTimeout = defaults.double(forKey: "cliTimeout")
         self.cliTimeout = savedTimeout > 0 ? savedTimeout : 150
-        self.alwaysConfirmMatch = defaults.bool(forKey: "alwaysConfirmMatch")
+        self.asksBeforeWeb = defaults.object(forKey: "asksBeforeWeb") as? Bool ?? true
         let savedInterval = defaults.integer(forKey: "ocrInterval")
         self.ocrInterval = savedInterval > 0 ? savedInterval : 6
         let savedMinutes = defaults.integer(forKey: "ocrMaxMinutes")
         self.ocrMaxMinutes = savedMinutes > 0 ? savedMinutes : 60
         self.ocrRegion = OCRRegion(rawValue: defaults.string(forKey: "ocrRegion") ?? "") ?? .bottom
-    }
-
-    var archiveURL: URL {
-        let trimmed = archivePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return music }
-        return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath, isDirectory: true)
-    }
-
-    var displayArchivePath: String {
-        let path = archiveURL.path
-        if path.hasPrefix(home.path) {
-            return "~" + path.dropFirst(home.path.count)
-        }
-        return path
     }
 
     var engineConfig: EngineConfig {
@@ -127,23 +145,6 @@ final class AppSettings: ObservableObject {
             ocrMaxMinutes: ocrMaxMinutes,
             ocrRegion: ocrRegion
         )
-    }
-
-    func chooseArchiveFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "选择音乐归档目录"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = archiveURL
-        if panel.runModal() == .OK, let url = panel.url {
-            archivePath = url.path
-        }
-    }
-
-    func resetArchiveFolder() {
-        archivePath = music.path
     }
 }
 
@@ -173,6 +174,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var lib: Downloader
+    @ObservedObject var library: TrackCollection
     @ObservedObject var settings: AppSettings
     let onClose: () -> Void
     @State private var tab: SettingsTab = .general
@@ -197,14 +199,12 @@ struct SettingsView: View {
             .id(tab)
         }
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .panelGlass(depth: settings.depth)
     }
 
     private var header: some View {
         HStack {
-            GhostIconButton(symbol: "xmark.circle.fill", help: "关闭设置", size: 15) {
-                onClose()
-            }
+            Color.clear.frame(width: 28, height: 28)
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(SettingsTab.allCases) { item in
@@ -238,9 +238,9 @@ struct SettingsView: View {
             .padding(3)
             .background(Color.primary.opacity(0.05), in: .capsule)
             Spacer(minLength: 0)
-            Color.clear.frame(width: 28, height: 28)
+            CloseButton(help: "关闭设置", action: onClose)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .frame(height: 58)
         .background { WindowDragArea() }
     }
@@ -265,12 +265,9 @@ struct SettingsView: View {
 
             SettingsSectionLabel("偏好设置")
             SettingsCard {
-                SettingRow(title: "归档目录", subtitle: settings.displayArchivePath, monospacedSubtitle: true) {
+                SettingRow(title: "「\(library.file.name)」的音乐文件夹", subtitle: library.folder.tildePath, monospacedSubtitle: true) {
                     HStack(spacing: 6) {
-                        GhostButton("更改…") { settings.chooseArchiveFolder() }
-                        if settings.archiveURL.path != music.path {
-                            GhostButton("重置") { settings.resetArchiveFolder() }
-                        }
+                        GhostButton("更改…") { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
                         GhostIconButton(symbol: "folder.fill", help: "在访达中打开", size: 14) { lib.reveal() }
                     }
                 }
@@ -313,7 +310,23 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "单次批量上限", subtitle: "单次最多连续处理的曲目数") {
+                SettingRow(title: "界面深浅", subtitle: settings.windowMode == .notch ? "中间是默认，刘海浮窗保持黑色" : "底色的深浅，中间是默认") {
+                    HStack(spacing: 8) {
+                        Text("浅")
+                        Slider(value: Binding(get: { settings.depth }, set: { settings.depth = abs($0) < 0.08 ? 0 : $0 }), in: -1...1)
+                            .controlSize(.small)
+                            .tint(trackAccent)
+                            .frame(width: 150)
+                            .accessibilityLabel("界面深浅")
+                        Text("深")
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "单次批量上限", subtitle: "一次最多搜索和下载的歌曲数") {
                     Menu {
                         ForEach([10, 20, 30, 50, 100], id: \.self) { count in
                             Button("\(count) 首") { settings.maxBatchSize = count }
@@ -334,7 +347,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "完成后自动清空输入", subtitle: "全部成功且无跳过时清空输入框") {
+                SettingRow(title: "完成后自动清空输入", subtitle: "没有剩下的歌要下载时清空输入框") {
                     Toggle("", isOn: $settings.autoClearInput)
                         .labelsHidden()
                         .toggleStyle(.switch)
@@ -350,9 +363,9 @@ struct SettingsView: View {
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("AI 引擎")
+            SettingsSectionLabel("订阅登录")
             SettingsCard {
-                SettingRow(title: "默认 CLI 后端", subtitle: "用于解析自然语言、核对版本与 OCR 整理") {
+                SettingRow(title: "本机 Agent", subtitle: "只检查登录方式，不发送模型请求") {
                     HStack(spacing: 8) {
                         Menu {
                             ForEach(lib.tools.backends, id: \.self) { name in
@@ -374,12 +387,19 @@ struct SettingsView: View {
                         .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
 
                         WhisperActionButton(
-                            title: lib.check.isEmpty ? "测试连接" : lib.check,
+                            title: lib.check.isEmpty ? "检查登录" : lib.check,
                             enabled: !lib.testing && !lib.working && !lib.backend.isEmpty
                         ) {
                             lib.test()
                         }
                     }
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: "搜抖音和 TikTok 前先问我", subtitle: "这两家由所选客户端上网找，会用订阅额度，只发送歌名") {
+                    Toggle("", isOn: $settings.asksBeforeWeb).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .accessibilityLabel("搜抖音和 TikTok 前先问我")
                 }
 
                 SettingsRowDivider()
@@ -404,6 +424,8 @@ struct SettingsView: View {
                 }
             }
 
+            Text("仅使用官方客户端的订阅登录。无法确认时会停止，不会自动切换到 API。若不希望消耗额外点数，请在服务商账户中关闭超额付费。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lib.check.isEmpty && !lib.checkError.isEmpty {
                 Text(lib.checkError)
                     .font(.caption)
@@ -421,7 +443,7 @@ struct SettingsView: View {
             }
 
             SettingsCard {
-                let allTools = ["codex", "claude", "gemini", "yt-dlp", "ffmpeg", "ffprobe"]
+                let allTools = ["codex", "claude", "yt-dlp", "ffmpeg", "ffprobe"]
                 ForEach(Array(allTools.enumerated()), id: \.element) { idx, tool in
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {
@@ -453,18 +475,6 @@ struct SettingsView: View {
 
     private var downloadTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("音源匹配")
-            SettingsCard {
-                SettingRow(title: "始终人工确认候选音源", subtitle: "开启后每首都会展示候选列表供试听选择") {
-                    Toggle("", isOn: $settings.alwaysConfirmMatch)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(trackAccent)
-                        .pointerStyle(.link)
-                }
-            }
-
             SettingsSectionLabel("B 站画面 OCR 识曲")
             SettingsCard {
                 SettingRow(title: "抽帧间隔", subtitle: "间隔越短越不易漏歌名卡片，耗时略增") {

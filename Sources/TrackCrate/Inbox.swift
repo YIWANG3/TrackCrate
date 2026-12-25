@@ -26,6 +26,7 @@ struct MainPanelRoot: View {
             } else {
                 Inbox(
                     lib: lib,
+                    player: lib.player,
                     settings: settings,
                     isNotchMode: false,
                     notchHeight: wm.notchGeometry.notchHeight,
@@ -61,6 +62,7 @@ private struct NotchContainer: View {
             if expanded {
                 Inbox(
                     lib: lib,
+                    player: lib.player,
                     settings: settings,
                     isNotchMode: true,
                     notchHeight: geo.notchHeight,
@@ -222,6 +224,101 @@ struct GhostIconButton: View {
     }
 }
 
+/// The name at the left end of a panel. Presses fall through to the drag area behind it.
+struct Brand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2.5) {
+                ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
+                    Capsule()
+                        .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
+                        .frame(width: 2.5, height: CGFloat(h))
+                }
+            }
+            .accessibilityHidden(true)
+
+            HStack(spacing: 0) {
+                Text("Track")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                Text("Crate")
+                    .font(.system(size: 15, weight: .regular, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The filled buttons of the library window, like 下载 in the floating panel.
+struct PanelButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.controlSize) private var size
+        @State private var hover = false
+
+        var body: some View {
+            let strength = (prominent ? 0.24 : 0.07) + (hover && isEnabled ? (prominent ? 0.1 : 0.04) : 0)
+            configuration.label
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(isEnabled ? .primary : .secondary)
+                .padding(.horizontal, size == .small ? 11 : 14)
+                .frame(height: size == .small ? 26 : 30)
+                .background((prominent ? trackAccent : Color.primary).opacity(strength), in: .capsule)
+                .contentShape(.capsule)
+                .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
+                .pointerStyle(isEnabled ? .link : .default)
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+extension View {
+    /// A one-line text field without the system's frame.
+    func panelField() -> some View {
+        textFieldStyle(.plain).padding(.horizontal, 11).frame(height: 30)
+            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+    }
+}
+
+/// A text field whose prompt can't be taken for text. On the panel's glass the system draws prompts as bright as text.
+struct PromptField: View {
+    let prompt: String
+    @Binding var text: String
+    var axis = Axis.horizontal
+
+    var body: some View {
+        TextField("", text: $text, axis: axis)
+            .textFieldStyle(.plain)
+            .background(alignment: .topLeading) {
+                if text.isEmpty { Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+            .accessibilityLabel(prompt)
+    }
+}
+
+/// Closes a panel, a list or a notice. It is at the right end of what it closes.
+struct CloseButton: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View { GhostIconButton(symbol: "xmark.circle", help: help, action: action).imageScale(.small) }
+}
+
+/// Empties a text field.
+struct ClearButton: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View { GhostIconButton(symbol: "xmark.circle.fill", help: help, size: 12, action: action) }
+}
+
 struct WhisperActionButton: View {
     let title: String
     var shortcutHint: String? = nil
@@ -261,6 +358,7 @@ struct WhisperActionButton: View {
 
 struct Inbox: View {
     @ObservedObject var lib: Downloader
+    @ObservedObject var player: Player
     @ObservedObject var settings: AppSettings
     let isNotchMode: Bool
     var notchHeight: CGFloat = 32
@@ -271,13 +369,17 @@ struct Inbox: View {
     @State private var editingLink = false
 
     private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    /// Songs to tick are on screen, instead of the text they came from.
+    private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
     private var canSubmit: Bool {
-        !lib.testing && !lib.working && !lib.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (lib.playlist.isEmpty || (!lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize)) && (lib.tools.missing.isEmpty || (lib.isPlaylist && lib.playlist.isEmpty))
+        guard !lib.testing, !lib.working, !lib.reading, lib.isReady else { return false }
+        if listing { return lib.tools.missing.isEmpty && !lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize }
+        // A playlist can be read and noted without them.
+        return lib.tools.missing.isEmpty || lib.isPlaylist && !lib.hasClues && lib.options.references.isEmpty
     }
 
     var body: some View {
-        let hasDrawer = !lib.choices.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
+        let hasDrawer = !lib.results.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
         let content = VStack(spacing: 0) {
             header
             editor
@@ -285,8 +387,20 @@ struct Inbox: View {
                 .padding(.trailing, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 3)
+            if let target = lib.target {
+                TargetChip(target: target) { lib.dropTarget() }
+                    .disabled(lib.working)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 5)
+            }
+            if wm.optionsExpanded && !listing {
+                OptionsView(lib: lib, library: lib.collection)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+            }
             if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
-                if lib.entries.count == 1 && lib.entries[0].failed && lib.choices.isEmpty && lib.playlist.isEmpty && !lib.working {
+                if lib.entries.count == 1 && lib.entries[0].failed && lib.results.isEmpty && lib.playlist.isEmpty && !lib.working {
                     ErrorBanner(text: lib.entries[0].text) {
                         lib.entries = []
                         lib.status = ""
@@ -305,15 +419,26 @@ struct Inbox: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 12)
-            CatalogList(
-                folder: settings.archiveURL,
+            SongList(
+                library: lib.collection,
                 expanded: wm.localTracksExpanded,
                 maxRows: hasDrawer ? 3 : 5,
-                latestFile: lib.entries.first?.file,
-                query: lib.playlist.isEmpty ? lib.note : "",
-                openFolder: lib.reveal
+                query: listing || !wm.localTracksExpanded ? "" : lib.note,
+                busy: lib.working || lib.testing || !lib.tools.missing.isEmpty,
+                download: lib.fetch,
+                similar: { song in
+                    lib.similar(to: song)
+                    wm.localTracksExpanded = false
+                    wm.optionsExpanded = true
+                },
+                play: lib.play,
+                openFolder: lib.reveal,
+                player: player
             )
-            .id(settings.archiveURL)
+            if player.tune != nil || player.error != nil {
+                Divider().padding(.horizontal, 22)
+                PlayerBar(player: player).padding(.leading, 20).padding(.trailing, 16).frame(height: 44)
+            }
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -331,14 +456,17 @@ struct Inbox: View {
                 content
             } else {
                 content
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .panelGlass(depth: settings.depth)
             }
         }
+        .alert("操作没有完成", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
+            Button("好") { lib.collectionError = "" }
+        } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
         .onExitCommand(perform: wm.localTracksExpanded ? { wm.localTracksExpanded = false } : nil)
         .onChange(of: lib.working) { _, busy in
             if busy { editingLink = false }
-            focused = !busy && lib.playlist.isEmpty
+            focused = !busy && !listing
         }
         .onChange(of: lib.note) { _, note in
             if note.isEmpty { editingLink = false }
@@ -350,46 +478,26 @@ struct Inbox: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2.5) {
-                    ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
-                        Capsule()
-                            .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
-                            .frame(width: 2.5, height: CGFloat(h))
-                    }
-                }
-                .accessibilityHidden(true)
-
-                HStack(spacing: 0) {
-                    Text("Track")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    Text("Crate")
-                        .font(.system(size: 15, weight: .regular, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .allowsHitTesting(false)
+            Brand()
 
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
-                GhostButton("Catalog", symbol: "music.note.list", expanded: wm.localTracksExpanded) {
+                GhostButton("歌曲", expanded: wm.localTracksExpanded) {
                     wm.localTracksExpanded.toggle()
                 }
-                .lineLimit(1)
-                .help((wm.localTracksExpanded ? "收起" : "查看") + " Catalog · " + settings.displayArchivePath)
-                .accessibilityLabel("Catalog 本地歌曲")
+                .fixedSize()
+                .keyboardShortcut("l", modifiers: .command)
+                .help((wm.localTracksExpanded ? "收起歌曲" : "查看曲库里的歌曲") + " (⌘L)")
                 .accessibilityValue(wm.localTracksExpanded ? "已展开" : "已收起")
-                .contextMenu {
-                    Button("在访达中打开", action: lib.reveal)
-                }
+                CatalogMenu(library: lib.collection, busy: lib.working) { wm.openCollection() }
 
                 GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onOpenSettings)
-                GhostIconButton(
-                    symbol: isNotchMode ? "chevron.up.circle" : "xmark.circle",
-                    help: isNotchMode ? "收起到顶部" : "隐藏窗口",
-                    action: onDismiss
-                )
+                if isNotchMode {
+                    GhostIconButton(symbol: "chevron.up.circle", help: "收起到顶部", action: onDismiss)
+                } else {
+                    CloseButton(help: "隐藏窗口", action: onDismiss)
+                }
             }
             .imageScale(.small)
         }
@@ -401,11 +509,9 @@ struct Inbox: View {
 
     private var editor: some View {
         HStack(alignment: .top, spacing: 10) {
-            if !lib.playlist.isEmpty {
+            if listing {
                 GhostButton("编辑原文", symbol: "pencil") {
-                    lib.playlist = []
-                    lib.selected = []
-                    lib.status = ""
+                    lib.clear()
                     editingLink = true
                 }
                 Spacer()
@@ -449,7 +555,8 @@ struct Inbox: View {
                         .disabled(lib.working)
                         .accessibilityLabel("音乐描述、链接或歌单")
                     if lib.note.isEmpty {
-                        Text(wm.localTracksExpanded ? "输入歌名、歌手、专辑或标签，筛选本地歌曲…" : "粘贴视频链接、歌单，或直接描述想找的歌…")
+                        Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…"
+                             : lib.options.references.isEmpty ? "输入歌名、描述，或粘贴链接、歌单…" : "可以补充想要的感觉，例如更安静一点…")
                             .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 5)
@@ -461,8 +568,9 @@ struct Inbox: View {
             }
 
             if !lib.note.isEmpty {
-                GhostIconButton(symbol: "xmark.circle.fill", help: "清空", size: 12) {
+                ClearButton(help: "清空") {
                     lib.note = ""
+                    lib.forget()
                     focused = true
                 }
             }
@@ -472,17 +580,17 @@ struct Inbox: View {
 
     private var statusRow: some View {
         HStack(spacing: 8) {
-            if lib.working && lib.choices.isEmpty {
+            if lib.working {
                 ProgressView().controlSize(.small)
             }
             if !lib.tools.missing.isEmpty && lib.status.isEmpty {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.orange)
-                Text("缺少 " + lib.tools.missing.joined(separator: "、"))
+                Text("搜索和下载需要 " + lib.tools.missing.joined(separator: "、"))
                     .foregroundStyle(.orange)
             } else if !lib.status.isEmpty {
-                Text(lib.choices.isEmpty ? lib.status : "选择音源 · " + lib.candidateTitle)
+                Text(lib.status)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -494,22 +602,27 @@ struct Inbox: View {
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
             }
-            if !lib.playlist.isEmpty && !lib.working {
-                Text("\(lib.selected.count) / \(min(settings.maxBatchSize, lib.playlist.count))").monospacedDigit().foregroundStyle(.secondary)
+            if listing && !lib.working {
                 let cap = settings.maxBatchSize
-                GhostButton(lib.selected.isEmpty ? (lib.playlist.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
-                    lib.selected = lib.selected.isEmpty ? Set(lib.playlist.indices.prefix(cap)) : []
+                let choices = lib.isBatch ? lib.results.indices.filter { lib.results[$0].pick != nil } : Array(lib.playlist.indices)
+                if !lib.choosesOne {
+                    Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
+                    GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
+                        lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
+                    }
                 }
             }
-            if !lib.choices.isEmpty {
-                GhostButton("跳过") { lib.select(nil) }
+            if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
+                GhostButton("请 \(labels[lib.backend] ?? lib.backend) 推荐", symbol: "sparkles") { lib.recommend() }
+                    .fixedSize()
+                    .help("把这些候选交给 Agent 比较，发送前会先让你确认")
             }
-            if !lib.working && lib.playlist.isEmpty && !lib.status.isEmpty {
-                GhostButton("关闭") {
-                    lib.entries = []
-                    lib.status = ""
+            if !lib.working && !listing && !lib.status.isEmpty {
+                CloseButton(help: "关闭结果") {
+                    lib.clear()
                     focused = true
                 }
+                .padding(.trailing, -2)
             }
         }
         .font(.system(size: 12))
@@ -517,26 +630,50 @@ struct Inbox: View {
 
     @ViewBuilder
     private var results: some View {
-        if !lib.choices.isEmpty {
-            VStack(spacing: 4) {
-                ForEach(Array(lib.choices.enumerated()), id: \.element.id) { index, song in
-                    CandidateRow(song: song, recommended: index == 0) {
-                        lib.select(song)
+        if lib.isBatch {
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(lib.results.enumerated()), id: \.element.id) { index, result in
+                        BatchRow(result: result, selected: lib.selected.contains(index),
+                                 full: lib.selected.count >= settings.maxBatchSize, state: state(result.picked),
+                                 sound: result.picked.map(lib.sound) ?? .idle, listen: lib.listen) {
+                            lib.toggle(index)
+                        } choose: {
+                            lib.choose($0, at: index)
+                        }
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(310, CGFloat(lib.results.count) * 46 - 2))
+            .disabled(lib.working)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 2)
+        } else if let result = lib.results.first {
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
+                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing,
+                                     saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
+                            lib.keep(song)
+                        } choose: {
+                            lib.download(song)
+                        }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // Half a row shows that there is more.
+            .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
             .padding(.horizontal, 16)
             .padding(.bottom, 2)
+            if let search = lib.webSearch { webRow(search) }
         } else if !lib.playlist.isEmpty && !lib.working {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(lib.playlist.indices, id: \.self) { index in
                         PlaylistRow(line: lib.playlist[index], selected: lib.selected.contains(index)) {
-                            if lib.selected.contains(index) {
-                                lib.selected.remove(index)
-                            } else if lib.selected.count < settings.maxBatchSize {
-                                lib.selected.insert(index)
-                            }
+                            lib.toggle(index)
                         }
                         .disabled(!lib.selected.contains(index) && lib.selected.count >= settings.maxBatchSize)
                     }
@@ -564,6 +701,68 @@ struct Inbox: View {
         }
     }
 
+    private func state(_ song: Song?) -> SongState {
+        guard let song else { return .idle }
+        if lib.active == song.id { return .downloading }
+        if let reason = lib.failures[song.id] { return .failed(reason) }
+        return lib.collection.download(of: song.link).map(SongState.downloaded) ?? .idle
+    }
+
+    /// Links and playlists can be noted as they are. A typed name first needs a version, see its "+".
+    @ViewBuilder
+    private func webRow(_ search: Downloader.WebSearch) -> some View {
+        let names = search.sites.map(\.name).joined(separator: "、")
+        HStack(spacing: 8) {
+            switch search.state {
+            case .searching:
+                ProgressView().controlSize(.small)
+                Text("\(lib.agentName) 正在搜\(names)，要十几秒")
+                Spacer(minLength: 0)
+                GhostButton("停止") { lib.giveUpWebSearch() }
+            case .found(let count):
+                Text(count == 0 ? "\(names)没有搜到这首歌" : "\(names)又找到 \(count) 个版本，排在后面")
+                Spacer(minLength: 0)
+            case .failed(let reason):
+                Text("\(names)：\(reason)").foregroundStyle(.orange).lineLimit(1).truncationMode(.tail).help(reason)
+                Spacer(minLength: 0)
+                GhostButton("再试") { lib.searchWeb() }.disabled(lib.working)
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .frame(height: 28)
+        .padding(.horizontal, 24)
+    }
+
+    @ViewBuilder
+    private var keepAction: some View {
+        if listing || !lib.isPlaylistLink && (lib.isPlaylist || Discovery.from(lib.note) != nil) {
+            GhostButton("只记下", symbol: "plus") { lib.keepInput() }
+                .keyboardShortcut("d", modifiers: .command)
+                .help("记进曲库，标为未下载 (⌘D)")
+                .disabled(listing && lib.selected.isEmpty)
+        }
+    }
+
+    @ViewBuilder
+    private var videoActions: some View {
+        if bv != nil {
+            Menu {
+                Button("画面识别") { lib.readPlaylist(frames: true) }
+                Button("下载原音轨") { lib.downloadVideo() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .frame(width: 28)
+            .accessibilityLabel("视频操作")
+            .help("画面识别与原音轨")
+            .disabled(lib.testing || !lib.tools.missing.isEmpty)
+        }
+    }
+
     private var footerActions: some View {
         HStack(spacing: 6) {
             Menu {
@@ -577,7 +776,7 @@ struct Inbox: View {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text(labels[lib.backend] ?? "仅链接")
+                    Text(labels[lib.backend] ?? "选择订阅")
                         .font(.system(size: 12.5))
                 }
                 .foregroundStyle(.secondary)
@@ -589,28 +788,30 @@ struct Inbox: View {
             .pointerStyle(lib.testing || lib.working || lib.tools.backends.isEmpty ? .default : .link)
             .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
 
+            if listing && !lib.choosesOne {
+                DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)
+            }
+            if !listing {
+                let count = lib.options.count(video: lib.hasVideo)
+                GhostButton(count > 0 && !wm.optionsExpanded ? "更多条件 · \(count)" : "更多条件", expanded: wm.optionsExpanded) {
+                    wm.optionsExpanded.toggle()
+                }
+                .fixedSize()
+                .keyboardShortcut("j", modifiers: .command)
+                .help((wm.optionsExpanded ? "收起条件" : "选版本、按参考曲或线索找歌") + " (⌘J)")
+                .accessibilityValue(wm.optionsExpanded ? "已展开" : "已收起")
+            }
+
             Spacer()
 
             if lib.working {
-                GhostButton(lib.stopAfterCurrent ? "正在停止…" : "停止任务", symbol: "stop.circle.fill") {
+                GhostButton(lib.stopping ? "正在停止…" : "停止任务", symbol: "stop.circle.fill") {
                     lib.stop()
                 }
-                .disabled(lib.stopAfterCurrent)
+                .disabled(lib.stopping)
             } else {
-                if bv != nil {
-                    GhostButton("画面识别", symbol: "viewfinder.circle.fill") {
-                        lib.submit(frames: true)
-                    }
-                    .help("本地抽帧识别前 \(settings.ocrMaxMinutes) 分钟的曲名")
-                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
-
-                    GhostButton("原音轨", symbol: "waveform.circle.fill") {
-                        lib.submit(original: true)
-                    }
-                    .help("直接保存原视频音轨，不分曲")
-                    .disabled(lib.testing || !lib.tools.missing.isEmpty)
-                }
-
+                keepAction
+                videoActions
                 WhisperActionButton(title: lib.action, shortcutHint: "⌘↩", enabled: canSubmit) {
                     lib.submit()
                 }
@@ -620,164 +821,24 @@ struct Inbox: View {
     }
 }
 
-// Interpolate the layout itself so the host panel measures every intermediate height.
-private struct TrackReveal: ViewModifier, Animatable {
-    var height: CGFloat
-    var animatableData: CGFloat {
-        get { height }
-        set { height = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.frame(height: height.rounded(), alignment: .top).clipped()
-    }
-}
-
-private struct CatalogList: View {
-    let folder: URL
-    let expanded: Bool
-    let maxRows: Int
-    let latestFile: URL?
-    let query: String
-    let openFolder: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var player = LocalPlayer()
-    @State private var catalog = TrackCatalog()
-    @State private var message: String?
+/// Which song of the catalog the search is for.
+private struct TargetChip: View {
+    let target: Downloader.Target
+    let drop: () -> Void
 
     var body: some View {
-        let tracks = catalog.search(query)
-        let rows = min(tracks.count, maxRows)
-        let listHeight = CGFloat(rows) * 36
-        let height = listHeight + (rows == 0 ? 44 : 50)
-        VStack(spacing: 0) {
-            Divider().padding(.horizontal, 22)
-            HStack(spacing: 6) {
-                if let error = player.error {
-                    Text(error).lineLimit(1).foregroundStyle(.orange)
-                } else if catalog.tracks.isEmpty {
-                    Text(message ?? "正在读取本地歌曲…")
-                        .lineLimit(1)
-                } else if tracks.isEmpty {
-                    Text("未匹配到本地歌曲")
-                    Text("共 \(catalog.tracks.count) 首").foregroundStyle(.tertiary)
-                } else {
-                    Text("本地歌曲").fontWeight(.medium)
-                    Text(tracks.count == catalog.tracks.count ? "\(tracks.count) 首" : "\(tracks.count) / \(catalog.tracks.count) 首")
-                        .foregroundStyle(.tertiary)
+        HStack(spacing: 0) {
+            Button(action: drop) {
+                HStack(spacing: 5) {
+                    Text(target.replacing ? "给「\(target.title)」换版本" : "给「\(target.title)」找音源").lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                 }
-                Spacer()
-                GhostButton("在访达中打开", action: openFolder)
             }
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 24)
-            .padding(.trailing, 18)
-            .frame(height: 38)
-            if !tracks.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(tracks) { track in
-                            LocalTrackRow(track: track, active: player.file == track.file, playing: player.playing) {
-                                player.toggle(track.file)
-                            }
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: listHeight)
-                .padding(.horizontal, 14)
-            }
+            .buttonStyle(ChipStyle(selected: true))
+            .help("选中的版本会存进这首歌。点一下取消，之后搜到的会存成新歌")
+            .accessibilityLabel("不再给「\(target.title)」找")
+            Spacer(minLength: 0)
         }
-        .frame(height: height, alignment: .top)
-        .modifier(TrackReveal(height: expanded ? height : 0))
-        .opacity(expanded ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded ? height : 0)
-        .disabled(!expanded)
-        .allowsHitTesting(expanded)
-        .accessibilityHidden(!expanded)
-        .onChange(of: expanded) { _, open in if !open { player.stop() } }
-        .onChange(of: query) { _, _ in
-            if let file = player.file, !tracks.contains(where: { $0.file == file }) { player.stop() }
-        }
-        .onDisappear { player.stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in player.stop() }
-        .task(id: expanded ? (latestFile ?? folder) : nil) {
-            guard expanded else { return }
-            message = nil
-            do {
-                let songs = try await TrackCatalog.load(from: folder)
-                try Task.checkCancellation()
-                catalog = songs
-                message = "暂无本地歌曲"
-            } catch {
-                guard !Task.isCancelled else { return }
-                catalog = TrackCatalog()
-                message = (error as? CocoaError)?.code == .fileReadNoPermission
-                    ? "没有读取权限，请在设置中重新选择归档目录"
-                    : "无法读取归档目录"
-            }
-        }
-        .task(id: expanded && message == nil) {
-            guard expanded, message == nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled && message == nil {
-                message = "读取中，请检查是否有文件夹授权提示"
-            }
-        }
-    }
-}
-
-private struct LocalTrackRow: View {
-    let track: LocalTrack
-    let active: Bool
-    let playing: Bool
-    let toggle: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let pause = active && playing
-        HStack(spacing: 6) {
-            Button(action: toggle) {
-                HStack(spacing: 10) {
-                    Image(systemName: pause ? "pause.fill" : "play.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(active || hover ? trackAccent : Color.secondary)
-                        .frame(width: 16)
-                    Text(track.title)
-                        .font(.system(size: 13.5, weight: .medium))
-                    if let artist = track.artist, artist != track.title {
-                        Text(artist)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 140, alignment: .leading)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .lineLimit(1)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .accessibilityLabel((pause ? "暂停 " : "播放 ") + track.title)
-            .help([track.title, track.artist, track.album].compactMap { $0 }.joined(separator: " · "))
-
-            GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) {
-                NSWorkspace.shared.activateFileViewerSelecting([track.file])
-            }
-            .opacity(hover || active ? 1 : 0)
-            Text(track.duration ?? track.file.pathExtension.uppercased())
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-        .padding(.horizontal, 10)
-        .background(Color.primary.opacity(hover ? 0.065 : 0), in: .rect(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
     }
 }
 
@@ -827,71 +888,250 @@ private struct PlaylistRow: View {
     }
 }
 
+/// What has happened to a version on this Mac.
+private enum SongState: Equatable {
+    case idle, downloading, downloaded(URL), failed(String)
+}
+
+private extension Song {
+    /// "B 站 · 陈奕迅 · 3:25". Most are on YouTube, so only the others say where they are.
+    var summary: String {
+        [site == .youtube ? "" : site.name, channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// One song of a batch, with the version that will be downloaded.
+private struct BatchRow: View {
+    let result: SongResult
+    let selected: Bool
+    let full: Bool
+    let state: SongState
+    let sound: Player.State
+    let listen: (Song) -> Void
+    let toggle: () -> Void
+    let choose: (Song) -> Void
+    @State private var hover = false
+
+    private var detail: (text: String, color: Color) {
+        if case .failed(let reason) = state { return (reason, .orange) }
+        if let song = result.picked { return (result.reason.isEmpty ? song.title + " · " + song.summary : result.reason, .secondary) }
+        return (result.failure ?? "没有合适的版本，可以在右边另选", .orange)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: toggle) {
+                HStack(spacing: 11) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular, design: .rounded))
+                        .foregroundStyle(selected ? trackAccent : Color.secondary.opacity(hover ? 0.8 : 0.45))
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(result.query)
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(detail.text)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(detail.color)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(result.pick == nil || full && !selected)
+            .help([result.reason, result.picked.map { $0.title + " · " + $0.summary } ?? detail.text].filter { !$0.isEmpty }.joined(separator: "\n"))
+            .accessibilityValue(selected ? "已选" : "未选")
+
+            switch state {
+            case .downloading: ProgressView().controlSize(.small)
+            case .downloaded: Text("已下载").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            default:
+                if result.recommended && !result.certain {
+                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.orange).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
+                }
+            }
+            if let song = result.picked {
+                ListenButton(sound: sound, title: song.title) { listen(song) }
+                    .contextMenu { if let link = song.link { Button("在 \(song.site.name) 打开") { NSWorkspace.shared.open(link) } } }
+            }
+            if !result.songs.isEmpty {
+                Menu {
+                    ForEach(result.songs) { song in
+                        Toggle(isOn: Binding(get: { song.id == result.pick }, set: { _ in choose(song) })) {
+                            Text(song.title)
+                            Text(song.summary)
+                        }
+                    }
+                } label: {
+                    Text("换版本").font(.system(size: 12))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("换版本 " + result.query)
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(Color.primary.opacity(hover ? 0.065 : selected ? 0.035 : 0), in: .rect(cornerRadius: 10))
+        .onHover { hover = $0 }
+    }
+}
+
+/// One version of the song that was searched for.
 private struct CandidateRow: View {
     let song: Song
     let recommended: Bool
+    let state: SongState
+    let busy: Bool
+    /// Tools that a download needs and that aren't there.
+    let missing: [String]
+    let saved: Bool
+    let sound: Player.State
+    let listen: () -> Void
+    let keep: () -> Void
     let choose: () -> Void
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: Engine.valid(song.id) ? URL(string: "https://i.ytimg.com/vi/" + song.id + "/mqdefault.jpg") : nil) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Image(systemName: "music.note")
-                    .font(.system(size: 14, weight: .light))
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(width: 84, height: 48)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(.rect(cornerRadius: 10))
+            CoverButton(picture: song.picture ?? song.video.picture, width: 84, height: 48, radius: 10, state: sound, label: "试听", action: listen)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 13.5, weight: .medium))
-                    .lineLimit(1)
                     .help(song.title)
-                Text(song.channel + (recommended ? " · 推荐" : ""))
-                    .foregroundStyle(.secondary)
+                if case .failed(let reason) = state {
+                    Text(reason).foregroundStyle(.orange).font(.system(size: 11.5)).help(reason)
+                } else {
+                    HStack(spacing: 6) {
+                        if recommended { Text("推荐").foregroundStyle(trackAccent) }
+                        Text(song.summary).foregroundStyle(.secondary)
+                    }
                     .font(.system(size: 11.5))
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Link(destination: URL(string: youtube + song.id)!) {
-                HStack(spacing: 3) {
-                    Text("试听")
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 10, weight: .semibold))
                 }
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: 28)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .help("在 YouTube 试听")
+            .lineLimit(1)
 
-            Button(action: choose) {
-                Text("下载")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 54, height: 30)
-                    .background(trackAccent.opacity(0.24), in: Capsule())
-                    .contentShape(Rectangle())
+            Spacer(minLength: 0)
+
+            if let link = song.link {
+                GhostIconButton(symbol: "arrow.up.right", help: "在 \(song.site.name) 打开", size: 11) { NSWorkspace.shared.open(link) }
+                    .opacity(hover ? 1 : 0)
             }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .accessibilityLabel("下载 " + song.title)
+            ListenButton(sound: sound, title: song.title, named: true, action: listen)
+
+            if case .downloaded(let file) = state {
+                Text("已下载").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                GhostIconButton(symbol: "folder", help: "在访达中显示", size: 13) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
+            } else {
+                GhostIconButton(symbol: saved ? "checkmark" : "plus", help: saved ? "已记进曲库" : "只记下，不下载", size: 14, action: keep)
+                    .disabled(saved || busy)
+                let busy = busy || !missing.isEmpty
+                Button(action: choose) {
+                    Group {
+                        if state == .downloading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("下载").font(.system(size: 12.5, weight: .medium))
+                        }
+                    }
+                    .foregroundStyle(busy ? Color.secondary : Color.primary)
+                    .frame(width: 54, height: 30)
+                    .background(trackAccent.opacity(busy ? 0.1 : 0.24), in: Capsule())
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(busy ? .default : .link)
+                .disabled(busy)
+                .accessibilityLabel("下载 " + song.title)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .background(hover ? Color.primary.opacity(0.055) : .clear, in: .rect(cornerRadius: 14))
         .onHover { hover = $0 }
+    }
+}
+
+/// Plays a version here, before anything is downloaded.
+private struct ListenButton: View {
+    let sound: Player.State
+    let title: String
+    /// With a word next to the symbol.
+    var named = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let on = sound == .playing || sound == .loading
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Group {
+                    if sound == .loading { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: on ? "pause.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold)) }
+                }
+                .frame(width: 12)
+                if named { Text(on ? "暂停" : "试听").font(.system(size: 12.5)) }
+            }
+            .foregroundStyle(sound != .idle ? trackAccent : hover ? .primary : .secondary)
+            .padding(.horizontal, 7)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hover = $0 }
+        .help(on ? "暂停" : "试听")
+        .accessibilityLabel((on ? "暂停 " : "试听 ") + title)
+    }
+}
+
+/// Which playlist the songs on screen go into as well.
+private struct DestinationMenu: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var library: TrackCollection
+
+    private var name: String? {
+        switch lib.destination {
+        case nil: nil
+        case .new(let name): name
+        case .playlist(let id): library.playlists.first { $0.id == id }?.name
+        }
+    }
+
+    var body: some View {
+        Menu {
+            choice("不加入歌单", nil)
+            Divider()
+            ForEach(library.playlists) { choice($0.name, .playlist($0.id)) }
+            if !library.playlists.isEmpty { Divider() }
+            choice("新建「\(lib.suggestedName)」", .new(lib.suggestedName))
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "music.note.list").font(.system(size: 12, weight: .semibold))
+                Text(name.map { "存进歌单 · " + $0 } ?? "存进歌单").font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(name == nil ? Color.secondary : trackAccent)
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .frame(maxWidth: 230, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .pointerStyle(.link)
+        .help("下载或记下的歌同时放进一个歌单")
+    }
+
+    private func choice(_ title: String, _ value: Downloader.Destination?) -> some View {
+        Toggle(title, isOn: Binding(get: { lib.destination == value }, set: { _ in lib.destination = value }))
     }
 }
 
@@ -911,9 +1151,7 @@ private struct ErrorBanner: View {
                 .textSelection(.enabled)
                 .help(text)
             Spacer(minLength: 6)
-            GhostIconButton(symbol: "xmark", help: "关闭提示", size: 11.5) {
-                onDismiss()
-            }
+            CloseButton(help: "关闭提示", action: onDismiss)
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
