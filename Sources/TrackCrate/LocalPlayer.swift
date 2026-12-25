@@ -28,12 +28,13 @@ final class LocalPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         do {
-            if let player = try? AVAudioPlayer(contentsOf: url) {
+            // Opening is not enough. macOS 27 opens Ogg Opus but then refuses to play it.
+            if let player = try? AVAudioPlayer(contentsOf: url), player.prepareToPlay() {
                 player.delegate = self
                 native = player
                 guard player.play() else { fail(); return }
             } else {
-                // Core Audio does not open Ogg Opus. Stream it directly from disk,
+                // Core Audio cannot play this file. Stream it directly from disk,
                 // without converting the archive or launching a player window.
                 guard let path = Tools().find("ffplay") else {
                     error = "此格式需要 ffplay 才能播放"
