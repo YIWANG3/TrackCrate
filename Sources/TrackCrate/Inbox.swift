@@ -292,14 +292,48 @@ struct PromptField: View {
     let prompt: String
     @Binding var text: String
     var axis = Axis.horizontal
+    @State private var composing = false
 
     var body: some View {
         TextField("", text: $text, axis: axis)
             .textFieldStyle(.plain)
+            .background { CompositionReader(composing: $composing) }
             .background(alignment: .topLeading) {
-                if text.isEmpty { Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+                if text.isEmpty && !composing { Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
             }
             .accessibilityLabel(prompt)
+    }
+}
+
+/// Background for a text field that says whether an input method is composing in it.
+/// The field's binding stays empty until that text is committed, so a prompt would be drawn under it.
+struct CompositionReader: NSViewRepresentable {
+    @Binding var composing: Bool
+
+    func makeNSView(context: Context) -> Reader { Reader() }
+    func updateNSView(_ reader: Reader, context: Context) {
+        reader.changed = { if composing != $0 { composing = $0 } }
+    }
+
+    final class Reader: NSView {
+        var changed: (Bool) -> Void = { _ in }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            // Unlike a change of the text, this is sent for every key while composing.
+            NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
+                                                   name: NSTextView.didChangeSelectionNotification, object: nil)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        @objc private func selectionChanged(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView, let window, editor.window === window else { return }
+            let place = editor.convert(editor.visibleRect, to: self)
+            guard bounds.contains(NSPoint(x: place.midX, y: place.midY)) else { return }
+            // Text that is deleted again still counts as marked while this is sent.
+            changed(editor.hasMarkedText() && !editor.string.isEmpty)
+        }
     }
 }
 
@@ -367,6 +401,7 @@ struct Inbox: View {
     @EnvironmentObject private var wm: WindowManager
     @FocusState private var focused: Bool
     @State private var editingLink = false
+    @State private var composing = false
 
     private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
     /// Songs to tick are on screen, instead of the text they came from.
@@ -554,7 +589,8 @@ struct Inbox: View {
                         .lineSpacing(4)
                         .disabled(lib.working)
                         .accessibilityLabel("音乐描述、链接或歌单")
-                    if lib.note.isEmpty {
+                        .background { CompositionReader(composing: $composing) }
+                    if lib.note.isEmpty && !composing {
                         Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…"
                              : lib.options.references.isEmpty ? "输入歌名、描述，或粘贴链接、歌单…" : "可以补充想要的感觉，例如更安静一点…")
                             .font(.system(size: 16, weight: .regular))

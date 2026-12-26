@@ -110,6 +110,44 @@ struct PanelTests {
         model.note = ""
         let cleared = settle("cleared")
         precondition(multiline > empty && cleared == empty)
+
+        // The prompt goes with the first key of an input method, before there is any text, and comes back when that is deleted.
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        /// What is drawn in a field, right of the first letters.
+        func drawn(_ field: NSView) -> Bool {
+            let root = panel.contentView!, all = field.convert(field.bounds, to: root)
+            let area = NSRect(x: all.minX + 40, y: all.minY, width: 80, height: all.height)
+            let image = root.bitmapImageRepForCachingDisplay(in: area)!
+            root.cacheDisplay(in: area, to: image)
+            let shades = (0..<image.pixelsHigh).flatMap { y in (0..<image.pixelsWide).map { image.colorAt(x: $0, y: y)!.alphaComponent } }
+            return shades.max()! - shades.min()! > 0.1
+        }
+        func compose(in field: NSView, _ name: String, text: () -> String) {
+            panel.makeFirstResponder(field)
+            _ = settle(name)
+            let editor = panel.firstResponder as! NSTextView, end = NSRange(location: NSNotFound, length: 0)
+            precondition(drawn(field), "\(name) has a prompt")
+            for (typed, prompt) in [("z", false), ("zai", false), ("", true), ("z", false)] {
+                editor.setMarkedText(typed, selectedRange: NSRange(location: typed.count, length: 0), replacementRange: end)
+                _ = settle("\(name) composing \(typed)")
+                precondition(editor.string == typed && editor.hasMarkedText() == !typed.isEmpty && text().isEmpty, "Composing goes on")
+                precondition(drawn(field) == prompt, "\(name) \(typed)")
+            }
+            editor.insertText("在", replacementRange: end)
+            _ = settle("\(name) committed")
+            precondition(text() == "在" && !drawn(field))
+            editor.selectAll(nil)
+            editor.insertText("", replacementRange: editor.selectedRange())
+            _ = settle("\(name) deleted")
+            precondition(text().isEmpty && drawn(field))
+        }
+        compose(in: views(panel.contentView!).first { $0 is NSTextView }!, "input") { model.note }
+        manager.optionsExpanded = true
+        _ = settle("conditions for composing")
+        compose(in: views(panel.contentView!).first { $0 is NSTextField }!, "clues") { model.options.evidence }
+        manager.optionsExpanded = false
+        precondition(settle("composed") == empty)
+        print("PASS: prompts make room for an input method")
         settings.windowMode = .notch
         let collapsed = settle("collapsed")
         manager.expandNotch()

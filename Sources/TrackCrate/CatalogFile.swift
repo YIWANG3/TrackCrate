@@ -274,9 +274,9 @@ struct CatalogFile: Equatable, Sendable {
     func read() throws -> Contents {
         // Understanding the rows takes longer than getting them, and a save would wait for it.
         let (folder, songs, assets, playlists) = try use { db in
-            (try folder(db), try songs(db),
+            (try self.folder(db), try self.songs(db),
              try db.rows("SELECT canonical_path, metadata_json FROM assets WHERE asset_type='audio' AND exists_on_disk=1"),
-             try playlists(db))
+             try self.playlists(db))
         }
         let tracks = assets.compactMap { row in
             (row["canonical_path"] as? String).flatMap { LocalTrack(path: $0, metadata: row["metadata_json"] as? String ?? "") }
