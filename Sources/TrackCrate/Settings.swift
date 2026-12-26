@@ -443,16 +443,25 @@ struct SettingsView: View {
             }
 
             SettingsCard {
-                let allTools = ["codex", "claude", "yt-dlp", "ffmpeg", "ffprobe"]
+                let allTools = ["codex", "claude", "yt-dlp", "bili", "ffmpeg", "ffprobe"]
                 ForEach(Array(allTools.enumerated()), id: \.element) { idx, tool in
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {
                         Circle()
                             .fill(path == nil ? Color.secondary.opacity(0.32) : Color.mint)
                             .frame(width: 7, height: 7)
-                        Text(labels[tool] ?? tool)
+                        Text(tool == "bili" ? "bili-cli" : labels[tool] ?? tool)
                             .font(.system(size: 12.5, weight: .medium))
                             .frame(width: 90, alignment: .leading)
+                        if tool == "bili" {
+                            Button("复制安装命令") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("uv tool install --python 3.13 --with bilibili-api-python==17.1.4 --with aiohttp==3.14.3 'bilibili-cli @ https://github.com/jackwener/bilibili-cli/archive/0bb2470d44fb26b794d4e160411f36ea7c07d832.zip'", forType: .string)
+                            }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                            .help("在终端中用 uv 安装或更新支持分段下载的 bilibili-cli")
+                        }
                         Spacer()
                         Text(path ?? "未检测到")
                             .font(.system(size: 11.5, design: .monospaced))
@@ -463,6 +472,10 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
+                    if tool == "bili" && path == nil {
+                        Text("B 站搜索和下载需要 bilibili-cli。复制命令到终端，用 uv 安装后点重新检测。")
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.horizontal, 14).padding(.bottom, 9)
+                    }
                     if idx < allTools.count - 1 {
                         SettingsRowDivider()
                     }

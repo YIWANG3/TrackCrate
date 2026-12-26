@@ -188,35 +188,6 @@ let browser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1
 extension Engine {
     // MARK: Bilibili
 
-    /// The videos Bilibili's own search page lists. It takes one request, from a visitor who has opened the site.
-    func searchBilibili(_ query: String, visitor: URL) throws -> [Song] {
-        let common = ["-sS", "--connect-timeout", "3", "--max-time", "8", "--retry", "1", "-A", browser, "-e", "https://www.bilibili.com/", "-b", visitor.path]
-        if !fm.fileExists(atPath: visitor.path) {
-            _ = try load(common + ["-c", visitor.path, "-o", "/dev/null", "https://www.bilibili.com/"])
-        }
-        var parts = URLComponents(string: "https://api.bilibili.com/x/web-interface/search/type")!
-        parts.queryItems = [URLQueryItem(name: "search_type", value: "video"), URLQueryItem(name: "page", value: "1"), URLQueryItem(name: "keyword", value: query)]
-        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        let reply = try load(common + [parts.url!.absoluteString])
-        // Too many searches are answered with a page, a code or a riddle instead of results.
-        guard let data = try? parse(reply), data["code"] as? Int == 0, let page = data["data"] as? Object, page["v_voucher"] == nil else { throw Self.refused }
-        return (page["result"] as? [Object] ?? []).compactMap { row in
-            guard let id = row["bvid"] as? String, Video(.bilibili, id) != nil, let title = row["title"] as? String else { return nil }
-            let picture = (row["pic"] as? String).map { ($0.hasPrefix("//") ? "https:" : "") + $0 + "@336w_190h_1c.jpg" }
-            return Song(id: id, title: Self.plain(title), channel: Self.plain(row["author"] as? String ?? ""), duration: Self.seconds(row["duration"] as? String ?? ""),
-                        site: .bilibili, picture: picture.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil })
-        }
-    }
-
-    private func load(_ arguments: [String]) throws -> String {
-        do { return try run("curl", arguments, timeout: 20) } catch {
-            try cancellation.check()
-            throw Failure("暂时连不上，可以再搜一次")
-        }
-    }
-
-    static let refused = Failure("暂时拒绝了搜索，过几分钟再试")
-
     /// "100:8" is a hundred minutes and eight seconds.
     static func seconds(_ clock: String) -> Double? {
         let parts = clock.split(separator: ":").map { Double($0) }
@@ -242,7 +213,9 @@ extension Engine {
     /// The title of a public video, from the service Douyin runs for sites that embed its videos.
     func douyinTitle(_ id: String) throws -> String {
         guard Video(.douyin, id) != nil else { throw Failure("视频 ID 无效") }
-        let reply = try parse(run("curl", ["-sS", "--max-time", "10", "-A", browser, "https://open.douyin.com/api/douyin/v1/video/get_iframe_by_video?video_id=" + id], timeout: 13))
+        let reply = try session.perform(.douyin) {
+            try parse(run("curl", ["-q", "-fsS", "--max-time", "10", "-A", browser, "https://open.douyin.com/api/douyin/v1/video/get_iframe_by_video?video_id=" + id], timeout: 13))
+        }
         guard reply["err_no"] as? Int == 0, let data = reply["data"] as? Object, let title = data["video_title"] as? String else {
             throw Failure("这条抖音视频不公开，或已经删除")
         }
@@ -289,7 +262,9 @@ extension Engine {
     func tiktoks(_ videos: [Video]) throws -> [Song] {
         guard !videos.isEmpty else { return [] }
         let fields = "%(.{id,title,uploader,channel,duration,thumbnail})j"
-        let text = try run("yt-dlp", yt + ["--ignore-errors", "--print", fields, "--"] + videos.map(\.link.absoluteString), timeout: 45, partial: true)
+        let text = try session.perform(.tiktok) {
+            try run("yt-dlp", yt + ["--ignore-errors", "--print", fields, "--"] + videos.map(\.link.absoluteString), timeout: 45, partial: true)
+        }
         return text.split(separator: "\n").compactMap { line in
             guard let row = try? parse(String(line)), let id = row["id"] as? String, let video = videos.first(where: { $0.id == id }) else { return nil }
             let title = Self.oneLine(row["title"] as? String ?? "")

@@ -1,0 +1,140 @@
+"""Offline tests against the installed bili-cli and its actual stream picker."""
+import asyncio
+import os
+import sys
+import tempfile
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import web
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Resources"))
+import bili_media as media
+
+
+BV = "BV1gb4y127eg"
+INFO = {"bvid": BV, "title": "Test", "pages": [{"cid": 7}], "owner": {"name": "U"}}
+DASH = {"dash": {
+    "video": [{"id": 64, "baseUrl": "https://example.org/frame", "codecs": "avc1"}],
+    "audio": [{"id": code, "baseUrl": f"https://example.org/{quality}"}
+              for code, quality in [(30232, 132), (30280, 192), (30216, 64)]]}}
+
+
+class MediaTest(unittest.TestCase):
+    def test_stream(self):
+        self.assertEqual(media.stream(DASH, False), "https://example.org/192")
+        self.assertEqual(media.stream(DASH, True), "https://example.org/frame")
+        single = {"dash": dict(DASH["dash"], audio=DASH["dash"]["audio"][-1:])}
+        self.assertEqual(media.stream(single, False), "https://example.org/64")
+        flac = {"audio": {"id": 30251, "base_url": "https://example.org/flac"}}
+        self.assertEqual(media.stream({"dash": dict(DASH["dash"], flac=flac)}, False), "https://example.org/flac")
+        with self.assertRaises(ValueError):
+            media.stream({"format": "mp4", "durl": [{"url": "file:///private/file"}]}, False)
+
+    def test_search(self):
+        row = dict(INFO, pic="//i1.hdslb.com/cover.jpg", author="U", duration="03:40")
+        with patch.object(media.client, "search_video", AsyncMock(return_value=[row])) as search:
+            songs = asyncio.run(media.search("--title"))
+            search.assert_awaited_once_with("--title")
+            self.assertEqual(songs[0]["pic"], row["pic"])
+            self.assertEqual(songs[0]["duration"], "03:40")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required to generate silence")
+    def test_local_transfer(self):
+        # Only the address is stubbed. The real CLI transfers an AAC fixture
+        # from a loopback-only server. No Bilibili requests or accounts.
+        async def verify():
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                            "anullsrc=d=2", "-c:a", "aac", "silence.m4a"], check=True)
+            raw = Path("silence.m4a").read_bytes()
+
+            requests = []
+            split = len(raw) // 2
+
+            async def silence(request):
+                requests.append(request.headers.get("Range"))
+                start, end = (0, split) if len(requests) == 1 else (split, len(raw))
+                return web.Response(body=raw[start:end], status=206, content_type="audio/mp4",
+                                    headers={"Content-Range": f"bytes {start}-{end - 1}/{len(raw)}"})
+
+            app = web.Application()
+            app.router.add_get("/silent", silence)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            try:
+                await web.TCPSite(runner, "127.0.0.1", 0).start()
+                url = f"http://127.0.0.1:{runner.addresses[0][1]}/silent"
+                with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
+                    size = await media.download([url], "source.m4a")
+                    self.assertEqual(size, len(raw))
+                    self.assertEqual(requests, ["bytes=0-10485759", f"bytes={split}-{split + 10485759}"])
+                    self.assertEqual(Path("source.m4a").read_bytes(), raw)
+            finally:
+                await runner.cleanup()
+
+        original = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                asyncio.run(verify())
+            finally:
+                os.chdir(original)
+
+    def test_download(self):
+        async def fake_download(session, url, path):
+            self.assertTrue(session.trust_env)
+            self.assertEqual(url, "https://example.org/192")
+            self.assertEqual(Path(path).name, "source.m4a")
+            return Path(path).write_bytes(b"fixture")
+
+        original = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(media.client, "get_video_info", AsyncMock(return_value=INFO)) as lookup, \
+                patch.object(media.client.video.Video, "get_download_url", AsyncMock(return_value=DASH)), \
+                patch.object(media.client, "_download_audio_mirror", AsyncMock(side_effect=fake_download)) as download:
+            os.chdir(directory)
+            try:
+                result = asyncio.run(media.handle("audio", BV, 1))
+                self.assertEqual((result["id"], result["uploader"]), (BV, "U"))
+                response = asyncio.run(media.handle("streams", BV, 1, cached=result["info"]))
+                self.assertEqual(response["urls"][0], "https://example.org/192")
+                lookup.assert_awaited_once_with(BV)
+                download.assert_awaited_once()
+            finally:
+                os.chdir(original)
+
+    def test_parts_and_mismatched_ids(self):
+        for info in [dict(INFO, bvid="BV12g4y137UA"), dict(INFO, pages=[{}, {}])]:
+            with patch.object(media.client, "get_video_info", AsyncMock(return_value=info)), \
+                    patch.object(media.client, "_download_audio_mirror", AsyncMock()) as download:
+                with self.assertRaises(ValueError):
+                    asyncio.run(media.handle("audio", BV, 1))
+                download.assert_not_called()
+
+    def test_old_cli_requests_update(self):
+        with patch.object(media.client, "_download_audio_mirror"), \
+                patch.object(media.client.video.Video, "get_download_url", AsyncMock()) as lookup:
+            del media.client._download_audio_mirror
+            with self.assertRaises(ImportError) as error:
+                asyncio.run(media.handle("audio", BV, 1, cached=INFO))
+            self.assertEqual(media.error_code(error.exception), "need_setup")
+            lookup.assert_not_called()
+
+    def test_mirror_retry(self):
+        urls = ["https://example.org/a", "https://example.org/b"]
+        with patch.object(media.client, "_download_audio_mirror", AsyncMock(side_effect=[TimeoutError(), 17])) as transfer:
+            self.assertEqual(asyncio.run(media.download(urls, "source.m4a")), 17)
+            self.assertEqual([call.args[1] for call in transfer.await_args_list], urls)
+        limited = media.aiohttp.ClientResponseError(None, (), status=429)
+        with patch.object(media.client, "_download_audio_mirror", AsyncMock(side_effect=limited)) as transfer:
+            with self.assertRaises(media.aiohttp.ClientResponseError):
+                asyncio.run(media.download(urls, "source.m4a"))
+            transfer.assert_awaited_once()
+            self.assertEqual(media.error_code(limited), "rate_limited")
+
+
+if __name__ == "__main__":
+    unittest.main()

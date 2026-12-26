@@ -74,30 +74,33 @@ struct LocalTrack: Equatable, Sendable {
         var result = [URL: LocalTrack]()
         func take(_ url: URL) throws {
             try Task.checkCancellation()
-            guard extensions.contains(url.pathExtension.lowercased()), let stamp = FileStamp(url) else { return }
-            let file = url.canonical
-            guard result[file] == nil else { return }
-            let sidecar = file.deletingLastPathComponent().appendingPathComponent("track.json")
-            let manifest = FileStamp(sidecar)
-            if let old = known[file], old.stamp == stamp, old.manifest == manifest {
-                result[file] = old
-                return
-            }
-            var metadata = Object()
-            if let manifest, manifest.size < 1_048_576, let data = try? Data(contentsOf: sidecar),
-               let fields = try? JSONSerialization.jsonObject(with: data) as? Object,
-               fields["audio"] as? String == file.lastPathComponent {
-                metadata = fields
-            }
-            if stamp.size > 0 {
-                metadata.merge(embeddedTags(file)) { current, _ in current }
-            }
-            result[file] = LocalTrack(file: file, stamp: stamp, manifest: manifest, metadata: metadata)
+            if let track = read(url, known: known) { result[track.file] = track }
         }
         while let file = files.nextObject() as? URL { try take(file) }
         if let readError, (readError as? CocoaError)?.code != .fileReadNoSuchFile { throw readError }
-        for file in also { try take(file) }
+        for file in also where result[file] == nil { try take(file) }
         return result
+    }
+
+    /// Read one finished download without walking the other folders.
+    static func read(_ url: URL, known: [URL: LocalTrack]) -> LocalTrack? {
+        guard extensions.contains(url.pathExtension.lowercased()), let stamp = FileStamp(url) else { return nil }
+        let file = url.canonical
+        let sidecar = file.deletingLastPathComponent().appendingPathComponent("track.json")
+        let manifest = FileStamp(sidecar)
+        if let old = known[file], old.stamp == stamp, old.manifest == manifest {
+            return old
+        }
+        var metadata = Object()
+        if let manifest, manifest.size < 1_048_576, let data = try? Data(contentsOf: sidecar),
+           let fields = try? JSONSerialization.jsonObject(with: data) as? Object,
+           fields["audio"] as? String == file.lastPathComponent {
+            metadata = fields
+        }
+        if stamp.size > 0 {
+            metadata.merge(embeddedTags(file)) { current, _ in current }
+        }
+        return LocalTrack(file: file, stamp: stamp, manifest: manifest, metadata: metadata)
     }
 
     private init(file: URL, stamp: FileStamp, manifest: FileStamp?, metadata: Object) {

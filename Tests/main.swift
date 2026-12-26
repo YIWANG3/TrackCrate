@@ -6,6 +6,7 @@ precondition(Bili.titleRows(title) == ["Intro — ODESZA","A Moment Apart — OD
 precondition(Bili.titleRows("《Song》—Artist") == ["Song — Artist"])
 precondition(Bili.titleRows("游戏《地平线4》BGM").isEmpty)
 precondition(Bili.timedRows("00:02 ABC\n03：54 Hello\n12:25 Song 13:01").count == 3)
+precondition(Bili.timedRows("00:03 Rain\n04:30 Rain\n04:30 Rain") == ["00:03 Rain", "04:30 Rain"])
 precondition(Bili.query("12:25 Song 13:01") == "Song")
 precondition(OCRRegion.bottom.cropFilter == "crop=iw:ih*0.44:0:ih*0.56")
 precondition(OCRRegion.full.cropFilter == nil)
@@ -160,3 +161,31 @@ precondition(archived.search("guest BLUE ambient 05:08 playlist").count == 1)
 precondition(archived.search("https://www.bilibili.com/video/BV12g4y137UA/?spm_id_from=test").count == 1)
 precondition(archived.search("https://youtu.be/" + key).count == 1 && archived.search("02:31").count == 1)
 print("PASS: a download is found again by its tags, recording and playlist")
+
+
+// Rate limits are shared across jobs, but only within one platform.
+// A cancellation, login requirement or missing video never penalises a different recording.
+do {
+    var now = 0.0, attempts = 0
+    let session = SiteSession(now: { now })
+    let failure = SiteFailure.parse("HTTP Error 429: Too Many Requests\nRetry-After: 40")!
+    precondition(failure.reason == .limited && failure.cooldown == 40)
+    do { try session.perform(.bilibili) { throw failure } } catch {}
+    now += 39
+    _ = try? session.perform(.bilibili) { attempts += 1 }
+    precondition(attempts == 0)
+    try session.perform(.youtube) { attempts += 1 }
+    now += 2
+    try session.perform(.bilibili) { attempts += 1 }
+    for error: Error in [CancellationError(), SiteFailure(reason: .unavailable), SiteFailure(reason: .login)] {
+        do { try session.perform(.bilibili) { throw error } } catch {}
+        try session.perform(.bilibili) { attempts += 1 }
+    }
+    precondition(attempts == 5)
+    var without = Tools()
+    without.dirs = [bin.path]
+    let absent = Engine(tools: without, backend: "", root: temp, config: EngineConfig(sites: [.bilibili]), report: { _ in })
+    let missing = try absent.find([("Song1", false)], limit: 5)
+    precondition(missing.first?.failure?.contains("bilibili-cli") == true && missing[0].songs.isEmpty)
+    print("PASS: separate platform cooldowns, retry-after, missing bili-cli is explicit")
+}

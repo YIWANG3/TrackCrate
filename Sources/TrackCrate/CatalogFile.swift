@@ -290,11 +290,11 @@ struct CatalogFile: Equatable, Sendable {
          try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid"))
     }
 
-    private func items(_ songs: (rows: [Object], files: [Object])) -> [Favorite] {
+    private func items(_ songs: (rows: [Object], files: [Object]), knownPaths: [String: URL] = [:]) -> [Favorite] {
         var files = [String: [URL]]()
         for row in songs.files {
             guard let id = row["track_id"] as? String, let path = row["path"] as? String else { continue }
-            files[id, default: []].append(URL(fileURLWithPath: path).canonical)
+            files[id, default: []].append(knownPaths[path] ?? URL(fileURLWithPath: path).canonical)
         }
         return songs.rows.compactMap { row in
             guard let key = row["track_id"] as? String, let id = UUID(uuidString: key) else { return nil }
@@ -461,15 +461,41 @@ struct CatalogFile: Equatable, Sendable {
 
     // MARK: Folder
 
+    /// The downloader already knows the exact files that changed. Keep the
+    /// current snapshot of everything else until the next full reconciliation.
+    /// Read the current song rows inside the write transaction so edits win.
+    func indexDownloads(_ claims: [Claim], known: [URL: LocalTrack]) throws -> Contents {
+        let assets = try claims.map { claim in
+            guard let track = LocalTrack.read(claim.file, known: known) else { throw CocoaError(.fileReadNoSuchFile) }
+            return try Asset(track)
+        }
+        let paths = Dictionary(known.keys.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        return try use(writing: true) { db in try db.transaction {
+            let old = items(try songs(db), knownPaths: paths)
+            var updated = old, local = known
+            for (asset, claim) in zip(assets, claims) {
+                try db.run("DELETE FROM deleted_files WHERE path=?", [asset.path])
+                try index(asset, db)
+                let track = asset.track
+                local[track.file] = track
+                Self.adopt([track], [track.file: claim], present: local, into: &updated)
+            }
+            try write(old: old, new: updated, db)
+            try fillCollections(db)
+            return Contents(folder: try folder(db), items: updated, local: local, playlists: try playlists(db))
+        } }
+    }
+
     /// Bring the catalog up to date with its music folder. Reading tags takes a while and happens
     /// before the write lock, so saving a song meanwhile doesn't wait for it.
     func sync(claims: [Claim] = []) throws -> Contents {
         // Nothing can be saved there, but the songs are shown the way the folder is now.
-        if copy == nil, claims.isEmpty, exists, !writable { return try onCopy { try $0.sync() } }
+        if !claims.isEmpty { return try indexDownloads(claims, known: read().local) }
+        if copy == nil, exists, !writable { return try onCopy { try $0.sync() } }
         try relocate()
         let start = try read()
         let linked = start.items.flatMap { $0.files ?? [] }
-        var found = try LocalTrack.scan(start.folder, also: linked + claims.map(\.file), known: start.local)
+        var found = try LocalTrack.scan(start.folder, also: linked, known: start.local)
         var fresh = [Asset]()
         for track in found.values.filter({ start.local[$0.file] != $0 }).sorted(by: { $0.stamp.modified < $1.stamp.modified }) {
             // One file that can't be read doesn't keep the others out.
@@ -479,7 +505,6 @@ struct CatalogFile: Equatable, Sendable {
             let old = items(try songs(db))
             var items = old
             var local = found
-            for claim in claims { try db.run("DELETE FROM deleted_files WHERE path=?", [claim.file.diskPath]) }
             for row in try db.rows("SELECT * FROM deleted_files") {
                 guard let path = row["path"] as? String else { continue }
                 let file = URL(fileURLWithPath: path).canonical
@@ -507,10 +532,9 @@ struct CatalogFile: Equatable, Sendable {
             }
             // Files whose song is unknown, oldest first, so the newest ends up on top.
             let owned = Set(items.flatMap { $0.files ?? [] })
-            let claimed = Dictionary(claims.map { ($0.file, $0) }, uniquingKeysWith: { $1 })
-            let unknown = local.values.filter { !owned.contains($0.file) || claimed[$0.file] != nil }
+            let unknown = local.values.filter { !owned.contains($0.file) }
                 .sorted { $0.stamp.modified < $1.stamp.modified }
-            Self.adopt(unknown, claimed, present: local, into: &items)
+            Self.adopt(unknown, [:], present: local, into: &items)
             try write(old: old, new: items, db)
             try fillCollections(db)
             return Contents(folder: start.folder, items: items, local: local, playlists: try playlists(db))

@@ -456,7 +456,10 @@ final class TrackCollection: ObservableObject {
                 try prepare()
                 var seen = revision
                 syncing = true
-                var contents = try await Task.detached { try file.sync(claims: claims) }.value
+                let known = local
+                var contents = try await Task.detached {
+                    try claims.isEmpty ? file.sync() : file.indexDownloads(claims, known: known)
+                }.value
                 // Something was edited meanwhile.
                 while seen != revision, file == self.file {
                     seen = revision
@@ -510,6 +513,12 @@ final class TrackCollection: ObservableObject {
         let found = findPicture(item)
         pictures[item.id] = .some(found)
         return found
+    }
+
+    func coverArrived(for audio: URL) {
+        guard local[audio] != nil else { return }
+        for item in items where item.files?.contains(audio) == true { pictures[item.id] = nil }
+        objectWillChange.send()
     }
 
     private func findPicture(_ item: Favorite) -> URL? {

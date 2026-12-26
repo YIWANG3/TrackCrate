@@ -689,7 +689,7 @@ struct Inbox: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
-                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing,
+                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
                                      saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
@@ -795,7 +795,7 @@ struct Inbox: View {
             .frame(width: 28)
             .accessibilityLabel("视频操作")
             .help("画面识别与原音轨")
-            .disabled(lib.testing || !lib.tools.missing.isEmpty)
+            .disabled(lib.testing || !lib.tools.missing(for: .bilibili).isEmpty)
         }
     }
 
@@ -1083,6 +1083,7 @@ private struct CandidateRow: View {
                 .buttonStyle(.plain)
                 .pointerStyle(busy ? .default : .link)
                 .disabled(busy)
+                .help(missing.isEmpty ? "下载" : "下载需要 " + missing.joined(separator: "、"))
                 .accessibilityLabel("下载 " + song.title)
             }
         }

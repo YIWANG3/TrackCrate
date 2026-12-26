@@ -115,7 +115,8 @@ struct SongResult: Identifiable {
     @Published var collectionError = ""
     /// Makes the question asked before an agent request, once per job. Searches on the web can be allowed for good.
     private let review: (_ always: (() -> Void)?) -> (String, String) -> Bool
-    private let readVideo: (VideoSource) async throws -> VideoClues
+    private let session: SiteSession
+    private let readVideo: ((VideoSource) async throws -> VideoClues)?
     private let readList: (String, Engine) async throws -> TrackList
     private let douyinFile: (String) async throws -> URL
     private let followLink: (URL) async throws -> URL
@@ -185,12 +186,13 @@ struct SongResult: Identifiable {
     }
 
     init(settings: AppSettings, collection: TrackCollection? = nil,
-         player: Player? = nil, review: @escaping (_ always: (() -> Void)?) -> (String, String) -> Bool = { LegacyReview(always: $0).confirm },
-         readVideo: @escaping (VideoSource) async throws -> VideoClues = { try await $0.read() },
+         player: Player? = nil, session: SiteSession = SiteSession(), review: @escaping (_ always: (() -> Void)?) -> (String, String) -> Bool = { LegacyReview(always: $0).confirm },
+         readVideo: ((VideoSource) async throws -> VideoClues)? = nil,
          readList: @escaping (String, Engine) async throws -> TrackList = { try await Bili.fetch($0, engine: $1) },
          douyinFile: @escaping (String) async throws -> URL = { try await DouyinPage.file($0) },
          followLink: @escaping (URL) async throws -> URL = ShortLink.resolve) {
         self.settings = settings
+        self.session = session
         self.readList = readList
         self.douyinFile = douyinFile
         self.followLink = followLink
@@ -225,7 +227,7 @@ struct SongResult: Identifiable {
 
     /// Work for the player, which goes on beside a search or a download.
     private func aside<T: Sendable>(_ work: @escaping (Engine) throws -> T) async throws -> T {
-        let engine = Engine(tools: tools, backend: "", root: collection.folder, config: settings.engineConfig, report: { _ in })
+        let engine = Engine(tools: tools, backend: "", root: collection.folder, config: settings.engineConfig, session: session, report: { _ in })
         let stop = engine.cancellation
         return try await withTaskCancellationHandler {
             try await Task.detached { try work(engine) }.value
@@ -349,7 +351,9 @@ struct SongResult: Identifiable {
         config.sites = options.sites
         if asking { config.review = review(nil) }
         if options.short { config.longest = SearchOptions.longest }
-        return Engine(tools: tools, backend: backend, root: collection.folder, config: config) { message in
+        return Engine(tools: tools, backend: backend, root: collection.folder, config: config, session: session, pictureReady: { [weak collection] file in
+            DispatchQueue.main.async { collection?.coverArrived(for: file) }
+        }) { message in
             DispatchQueue.main.async {
                 if !quiet && self.working && !self.stopping { self.status = message }
             }
@@ -525,7 +529,10 @@ struct SongResult: Identifiable {
             if let problem = clues.problem { throw Failure(problem) }
             if clues.named == nil, let source = clues.videoSource {
                 self.status = "正在读取视频的公开文字…"
-                do { clues.video = try await self.readVideo(source) } catch {
+                do {
+                    if let read = self.readVideo { clues.video = try await read(source) }
+                    else { clues.video = try await source.read(engine: engine, at: clues.seconds) }
+                } catch {
                     try engine.cancellation.check()
                     if clues.evidence.isEmpty && clues.question.isEmpty { throw Failure("读取失败，\(error.localizedDescription) 可以在线索里粘贴歌单或评论。") }
                 }
@@ -593,8 +600,9 @@ struct SongResult: Identifiable {
             if list.rows.isEmpty, !frames {
                 guard let video = list.video else { throw Failure(list.problem ?? "没有读出歌名") }
                 self.results = [SongResult(query: list.videoTitle ?? video.title, songs: [video], browse: false)]
-                self.status = self.tools.missing.isEmpty ? "没有读出歌名，可以直接下载这个视频的声音"
-                    : "没有读出歌名，可以先记下。下载需要 " + self.tools.missing.joined(separator: "、")
+                let missing = self.tools.missing(for: .bilibili)
+                self.status = missing.isEmpty ? "没有读出歌名，可以直接下载这个视频的声音"
+                    : "没有读出歌名，可以先记下。下载需要 " + missing.joined(separator: "、")
                 return
             }
             guard !frames, list.rows.count <= limit, self.tools.missing.isEmpty else {
@@ -617,12 +625,41 @@ struct SongResult: Identifiable {
             throw Failure(requests.count > 1 ? "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" : "抖音和 TikTok 要由 Codex 或 Claude Code 上网找，请先安装并登录，或勾上别的来源")
         }
         let songs = requests.map { (query: options.phrase($0.query), browse: $0.browse) }
+        // A partially rendered batch is not a selection. Stopping a search
+        // restores the chosen playlist lines so a retry never changes them.
+        let before = (results, selected, failures)
+        var finished = false
+        defer {
+            if !finished && (requests.count > 1 || !playlist.isEmpty) {
+                (results, selected, failures) = before
+            }
+        }
+        let progress: Engine.SearchProgress = { [weak self] index, found, waiting in
+            DispatchQueue.main.async {
+                guard let self, self.working, !self.stopping, self.cancellation === engine.cancellation else { return }
+                if self.results.first?.id != requests.first?.id {
+                    self.results = requests
+                    self.selected = []
+                    self.failures = [:]
+                }
+                var versions = options.ordered(found, for: requests[index].query)
+                if let own { versions = [own] + versions.filter { $0.id != own.id } }
+                self.results[index].songs = versions
+                if requests.count == 1 {
+                    self.status = "\(versions.count) 个版本 · 正在搜索 " + waiting.map(\.name).joined(separator: "、")
+                } else {
+                    self.results[index].pick = versions.first?.id
+                    self.status = "正在搜索 · \(self.results.count { !$0.songs.isEmpty }) / \(requests.count) 首已有结果"
+                }
+            }
+        }
         // The user compares the versions of a single song. A batch needs a choice made for each one.
         let reply: (songs: [SongMatch], problem: String?) = try await Self.inBackground {
-            songs.count == 1 ? (try engine.find(songs, limit: open > 1 ? 12 : 8), nil) : try engine.match(songs, asking: spent == nil)
+            songs.count == 1 ? (try engine.find(songs, limit: open > 1 ? 12 : 8, progress: progress), nil) : try engine.match(songs, asking: spent == nil, progress: progress)
         }
         try engine.cancellation.check()
         if web.isEmpty, own == nil, let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
+        finished = true
         failures = [:]
         results = zip(requests, reply.songs).map { request, match in
             var result = request

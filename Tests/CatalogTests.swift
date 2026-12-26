@@ -492,6 +492,17 @@ func checkCatalogAccess() async throws {
     precondition(claims.items.count == 1 && claims.items[0].files == [away, arrived])
     print("PASS: another music folder, nested folders and doubly linked files keep every note with its song")
 
+    let incremental = library("incremental", "incremental-music")
+    let one = try write("incremental-music/one.m4a", "one")
+    await incremental.sync()
+    let otherFile = try write("incremental-music/unrelated.m4a", "unrelated")
+    let next = try write("incremental-music/new.m4a", "two")
+    await incremental.sync([.init(file: next)])
+    precondition(incremental.local[one] != nil && incremental.local[next] != nil && incremental.local[otherFile] == nil)
+    await incremental.sync()
+    precondition(incremental.local[otherFile] != nil && incremental.items.count == 3)
+    print("PASS: a download indexes just its own file, refresh reconciles external changes")
+
     // Saving while a scan writes. The scan has to be large enough to overlap.
     for index in 0..<700 { _ = try write("big/s\(index)/s\(index).opus", "x\(index)") }
     let big = library("big", "big")

@@ -6,7 +6,15 @@ TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downl
 
 With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
 
-Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude Code is optional. Download only media you have permission to save.
+Install FFmpeg and `ffprobe` for archiving. YouTube and TikTok use `yt-dlp`. Bilibili uses [bilibili-cli](https://github.com/jackwener/bilibili-cli/tree/0bb2470d44fb26b794d4e160411f36ea7c07d832) independently. Codex or Claude Code is optional. Download only media you have permission to save.
+
+For Bilibili in the development app, install [uv](https://docs.astral.sh/uv/) and run `make setup-bili`. That creates an isolated Python 3.13 environment in `.build/bili-env`. An app copied outside this checkout needs a separate CLI installation. Install it with the command below and click **设置 → AI 与工具 → 重新检测**.
+
+```sh
+uv tool install --python 3.13 --with bilibili-api-python==17.1.4 --with aiohttp==3.14.3 'bilibili-cli @ https://github.com/jackwener/bilibili-cli/archive/0bb2470d44fb26b794d4e160411f36ea7c07d832.zip'
+```
+
+This revision includes the [ranged download fix](https://github.com/jackwener/bilibili-cli/pull/40) missing from the PyPI 0.6.2 build. To update an existing installation, use the same command, also available under **设置 → AI 与工具 → bili-cli → 复制安装命令**. The app locates the Python environment through the `bili` executable. It uses the package's search and download functions to keep thumbnails and select the highest available public audio quality. The stock `bili audio` speech preset caps ordinary audio at 64 kbps. A missing tool affects only its own platforms.
 
 ## 搜索和下载
 
@@ -78,8 +86,10 @@ Searching and downloading need `yt-dlp`, FFmpeg and `ffprobe`. Codex or Claude C
 
 - 按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，会标上“待确认”，请先试听。
 - Agent 上网找到的抖音和 TikTok 链接，会逐条到原平台核对，打不开的不列出来。它每次找到的可能不一样。
-- B 站搜得太频繁会暂时拒绝，状态栏会写明，其他平台的结果照常显示。
-- 这里不能听音识曲，只依据文字线索。
+- YouTube 和 B 站独立搜索，先有结果就可以试听。歌单里的相同查询共用一次搜索，每个时间点仍然保留。成功的结果在内存中复用两分钟。
+- 遇到限流、验证或网络超时，只暂停受影响的平台。其他平台照常工作。B 站的搜索、试听、下载和画面识别都使用 bilibili-cli，不自动切换到 yt-dlp。
+- 归档保留音频原编码。每首完成后立即更新曲库里的这首歌，远程封面在后台保存。用曲库刷新功能同步其他应用增删的文件。
+- 时间点附近没有明确歌名时，会查找公开字幕，截取前后 30 秒内的口播供 Agent 判断。字幕只作线索，无法用声音识别歌曲。
 
 ### Subscription access
 
@@ -90,17 +100,18 @@ Each call checks the selected CLI's login again. An unknown login, a detected al
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
-- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili, as an anonymous visitor. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
-- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube.
+- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
+- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
 - The panel shows the text going to the selected agent and asks before each request. Screenshots, audio, notes and links from the catalog are never part of it. It makes at most one per search, and a second one when it also looks for a single song on Douyin and TikTok. That one can be allowed for good, which **设置 → AI 与工具** takes back. A playlist is searched first, then checked as a whole in that request. Input that needs an agent to read, such as prose or a link with a description, uses the request for that step, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 
-- `make test` runs offline catalog, subscription, matching, parser and download tests. `make -j4 test test-ui` runs everything in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
+- `make test` runs offline catalog, subscription, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
+- `make test-bili` runs offline checks with the actual Python package after `make setup-bili`. It tests quality selection, search fields, metadata reuse, multipart rejection and local transfer.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
 - `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
 - GitHub runs `make test` and `make test-ui` for every pull request and every push to `main`, and builds the app with Xcode 26.1.
-- `make build` compiles and ad hoc signs `.build/TrackCrate.app`. Its version is the one in `Resources/Info.plist` and the commit it was built from, such as `0.1.0-0dc3c5d`. `-dirty` means that there were uncommitted changes.
+- `make build` compiles and ad hoc signs `.build/TrackCrate.app`. Its version includes the version from `Resources/Info.plist` and the commit it was built from, such as `1.1.0-0dc3c5d`. `-dirty` means that there were uncommitted changes.
 - `make release` builds an optimized universal app in `.build/release/`. It uses ad hoc signing by default. Set `SIGN_IDENTITY` to a Developer ID Application identity for distribution signing. Notarization is a separate step.
 
 See the [Mac plan and verification notes](docs/mac-product-plan.zh-CN.md) for the intended workflows and remaining evaluation.

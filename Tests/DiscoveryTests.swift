@@ -56,6 +56,44 @@ extension FinderTests {
         precondition(single.named == "Meadow — Iris")
         print("PASS: metadata-only source reads, parts, comments, time conflicts and no links in what an agent sees")
 
+        // Captions are only hints. Keep their times and prefer a single
+        // non-translated track, even when a translation is listed first.
+        let textURL = "https://www.youtube.com/api/timedtext?v=ABC12345678"
+        func track(_ url: String) -> [Object] { [["ext": "vtt", "url": url]] }
+        var metadata: Object = [
+            "language": "en", "title": "Host discussion", "duration": 360,
+            "automatic_captions": ["zh": track(textURL + "&tlang=zh"), "en-orig": track(textURL + "&lang=en")],
+            "subtitles": ["live_chat": track(textURL), "zh": track("https://example.com/api/timedtext")]
+        ]
+        precondition(Caption.track(metadata)?.absoluteString == textURL + "&lang=en")
+        metadata["subtitles"] = ["zh-Hans": track(textURL + "&lang=zh-Hans")]
+        precondition(Caption.track(metadata)?.absoluteString == textURL + "&lang=zh-Hans")
+        let vtt = """
+        WEBVTT
+
+        00:00:01.000 --> 00:00:02.000
+        Irrelevant
+
+        7
+        00:03:13.500 --> 00:03:18.100 align:start
+        <c>Discussing Iris</c>
+
+        00:03:49.100 --> 00:03:54.100
+        Meadow https://example.com/private
+
+        00:04:16.000 --> 00:04:22.900
+        Other
+        """
+        let excerpted = Caption.vtt(vtt.replacingOccurrences(of: "\n", with: "\r\n"), at: 225)
+        precondition(excerpted == ["03:13 Discussing Iris", "03:49 Meadow"], "\(excerpted)")
+        var spoken = SongClues(youtubeURL)
+        spoken.video = try VideoClues.youtubeMetadata(metadata)
+        spoken.video?.captions = excerpted
+        precondition(spoken.named == nil && spoken.cues.isEmpty && spoken.matchedExcerpt.contains("Discussing Iris"))
+        precondition(!notes.needsCaptions(at: 225) && spoken.video?.needsCaptions(at: 225) == true)
+        precondition(spoken.video?.needsCaptions(at: 400) == false && spoken.origin?.seconds == 225)
+        print("PASS: original subtitles first, timestamped spoken clues stay separate from confirmed song titles")
+
         let plain = Favorite(title: "Meadow", artist: "Iris"), live = Favorite(title: "Meadow (Live in Tokyo)", artist: "Iris")
         let mix = Favorite(title: "Meadow (Remix)", artist: "Iris")
         let exclusions = RecordingRanker(term: "Meadow", request: "不要现场，也不要混音")

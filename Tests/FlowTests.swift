@@ -236,7 +236,7 @@ func checkFlow(settings: AppSettings) throws {
     try Data("{}".utf8).write(to: answer)
     model.submit()
     finish("chosen lines")
-    precondition(lines(searches) == count + 2 && model.results.map(\.query) == ["Song1", "Song2"] && model.status.contains("未经 Agent 核对"))
+    precondition(lines(searches) == count + 1 && model.results.map(\.query) == ["Song1", "Song2"] && model.status.contains("未经 Agent 核对"))
     precondition(model.selected == [1], "Song1 is downloaded already")
 
     model.note = "Slow"
@@ -685,21 +685,37 @@ func checkSites(settings: AppSettings) throws {
     *" --print "*) [ -f '\(blocked.path)' ] && { echo 'ERROR: blocked' >&2; exit 1; }
        printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
     *ytsearch*) case "$last" in *NoTube*) echo '{"entries":[]}';; *) echo '{"entries":[{"id":"vid0001___0","title":"Song1 A","channel":"C","duration":200},{"id":"vid0001___1","title":"Song1 B","channel":"C","duration":201},{"id":"vid0001___2","title":"Song1 C","channel":"C","duration":202}]}';; esac;;
-    *bilibili.com*" -J "*|*" -J "*bilibili.com*) case " $* " in *" -o "*) cp '\(sound.path)' source.m4a; echo '{"id":"BV1gb4y127eg","title":"Song1 on Bili","uploader":"U"}';;
-        *) echo '{"formats":[{"url":"https://h/low.m4s","ext":"m4a","vcodec":"none"},{"url":"https://h/high.m4s","ext":"m4a","vcodec":"none"},{"url":"https://h/v","ext":"mp4","vcodec":"avc1"}]}';; esac;;
+    *bilibili.com*) exit 90;;
     *tiktok.com*) cp '\(sound.path)' source.m4a; echo '{"id":"\(one)","title":"Song1 on TikTok #x","track":"original sound - T","artist":"T","album":"T"}';;
     *) exit 1;;
+    esac
+    """)
+    try script("bili", "exit 80")
+    try script("python", """
+    [ "$1" = -I ] && [ "$2" = -B ] && [ -f "$3" ] || exit 82
+    if [ "$4" = search ]; then
+    [ "$HOME" != '\(home.path)' ] || exit 81
+    case "$*" in *FirstSource*) sleep 0.6;; esac
+    [ -f '\(refuses.path)' ] && { echo '{"ok":false,"error":{"code":"rate_limited","retry_after_seconds":45}}'; exit 1; }
+    echo '{"ok":true,"data":[{"bvid":"BV1gb4y127eg","title":"<em>Song1</em> &amp; more","author":"U","duration":"3:26","pic":"//i1.hdslb.com/a.jpg"},{"bvid":"BV1iR4y127wd","title":"Long","author":"U","duration":"100:8"},{"bvid":"bad","title":"x"}]}'
+    exit
+    fi
+    [ "$5" = BV1gb4y127eg ] || exit 83
+    case "$4" in
+    audio) cp '\(sound.path)' source.m4a; echo '{"ok":true,"data":{"bvid":"BV1gb4y127eg","id":"BV1gb4y127eg","title":"Song1 on Bili","uploader":"U"}}';;
+    streams) echo '{"ok":true,"data":{"bvid":"BV1gb4y127eg","urls":["https://h/low.m4s","https://h/high.m4s"]}}';;
+    info) echo '{"ok":true,"data":{"bvid":"BV1gb4y127eg","title":"One part","pages":[{}]}}';;
+    subtitles) echo '{"ok":true,"data":{"bvid":"BV1gb4y127eg","items":[{"from":216,"to":220,"content":"Iris discusses Meadow"}]}}';;
+    comments) echo '{"ok":true,"data":{"bvid":"BV1gb4y127eg","comments":{}}}';;
+    *) exit 83;;
     esac
     """)
     try script("curl", """
     out=; next=; for a; do [ "$next" = o ] && out="$a"; next=; [ "$a" = -o ] && next=o; last="$a"; done
     case "$last" in
-    *search/type*) [ -f '\(refuses.path)' ] && { echo '<html>412</html>'; exit 0; }
-       echo '{"code":0,"data":{"result":[{"type":"video","bvid":"BV1gb4y127eg","title":"<em class=\\"keyword\\">Song1<\\/em> &amp; more","author":"U","duration":"3:26","pic":"\\/\\/i1.hdslb.com\\/a.jpg"},{"bvid":"BV1iR4y127wd","title":"Long","author":"U","duration":"100:8"},{"bvid":"bad","title":"x"}]}}';;
     *get_iframe_by_video?video_id=\(clip)) echo '{"data":{"video_title":"Song1 live #十年"},"err_no":0}';;
     *get_iframe_by_video*) echo '{"data":{},"err_msg":"非公开视频","err_no":28003004}';;
     https://f.zjcdn.com/*) cp '\(sound.path)' "$out";;
-    https://www.bilibili.com/) ;;
     *) exit 6;;
     esac
     """)
@@ -716,7 +732,9 @@ func checkSites(settings: AppSettings) throws {
     let library = TrackCollection(at: temp.appendingPathComponent("sites.tccatalog"), folder: folder)
     var questions = [Bool](), allowed = true, opened = 0
     var list = TrackList(source: "视频标题", rows: [])
-    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), review: { always in
+    var now = 0.0
+    let session = SiteSession(now: { now })
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), session: session, review: { always in
         { _, _ in
             questions.append(always != nil)
             return allowed
@@ -754,6 +772,23 @@ func checkSites(settings: AppSettings) throws {
         wait(note) { !model.working }
     }
 
+    model.note = "FirstSource"
+    model.submit()
+    wait("early YouTube results") { model.working && model.results.first?.songs.count == 3 }
+    let partial = model.results[0]
+    precondition(partial.songs.allSatisfy { $0.site == .youtube })
+    wait("Bilibili results") { !model.working }
+    precondition(model.results[0].id == partial.id && model.results[0].songs.count == 5)
+    let searches = called("ytsearch"), lookups = called("bili_media.py search")
+    submit("Iris - A\nIris - B\nIris - A\nIris - C")
+    precondition(model.results.count == 4 && called("ytsearch") == searches + 3 && called("bili_media.py search") == lookups + 3)
+    submit("Iris - A")
+    precondition(called("ytsearch") == searches + 3 && called("bili_media.py search") == lookups + 3)
+    now += 121
+    submit("Iris - A")
+    precondition(called("ytsearch") == searches + 4 && called("bili_media.py search") == lookups + 4)
+    print("PASS: first source is visible early, duplicate lines share requests, successful results expire")
+
     // Both open sites are searched, and the results are mixed. Nobody is asked without an agent.
     submit("Song1")
     let ids = model.results[0].songs.map(\.id)
@@ -768,15 +803,17 @@ func checkSites(settings: AppSettings) throws {
     model.options.short = false
 
     // A site that refuses is named, and isn't asked again for the rest of a list.
+    now += 121
     try Data().write(to: refuses)
     submit("Song1")
-    precondition(model.results[0].songs.count == 3 && model.status == "3 个版本 · B 站：暂时拒绝了搜索，过几分钟再试", model.status)
-    let before = called("search/type")
+    precondition(model.results[0].songs.count == 3 && model.status == "3 个版本 · B 站：请求过于频繁，请稍后再试", model.status)
+    let before = called("bili_media.py search")
     submit("Song1 - A\nSong1 - B\nSong1 - C")
-    precondition(model.results.count == 3 && called("search/type") == before + 1 && model.status.contains("B 站：暂时拒绝"), model.status)
+    precondition(model.results.count == 3 && called("bili_media.py search") == before && model.status.contains("B 站：请求过于频繁"), model.status)
     submit("NoTube")
-    precondition(model.results.isEmpty && model.entries.first?.text.contains("拒绝") == true)
+    precondition(model.results.isEmpty && model.entries.first?.text.contains("频繁") == true)
     try fm.removeItem(at: refuses)
+    now += 46
 
     // One site only.
     let tube = called("ytsearch")
@@ -815,12 +852,14 @@ func checkSites(settings: AppSettings) throws {
     wait("tried again") { model.webSearch?.state == .found(1) }
     precondition(model.status == "1 个版本", model.status)
     // Why another site didn't answer is still said when the web had something.
+    now += 121
     try Data().write(to: refuses)
     model.options.sites = [.bilibili, .douyin]
     submit("Song1")
     wait("the web only") { model.webSearch?.state == .found(1) }
-    precondition(model.status.hasPrefix("1 个版本 · ") && model.status.contains("暂时拒绝"), model.status)
+    precondition(model.status.hasPrefix("1 个版本 · ") && model.status.contains("频繁"), model.status)
     try fm.removeItem(at: refuses)
+    now += 46
     model.options.sites = Set(Site.allCases)
     allowed = false
     submit("Song1")
@@ -914,7 +953,7 @@ func checkSites(settings: AppSettings) throws {
         precondition(model.failures.isEmpty && library.contains(song.link) && library.download(of: song.link) != nil, "\(model.failures)")
         precondition(!model.tune(song).isPreview && library.items.first?.recording == song.link)
     }
-    precondition(called("--http-chunk-size 10M") == 1, "Bilibili's servers refuse whole files")
+    precondition(called("bili_media.py audio BV1gb4y127eg") == 1 && called("www.bilibili.com/video/") == 0)
     let douyin = library.items.first { $0.recording == found[0].link }!, tiktok = library.items.first { $0.recording == found[1].link }!
     precondition(tiktok.title == "Song1 on TikTok #x" && tiktok.artist.isEmpty && douyin.title == "Song1 live #十年", "\(tiktok) \(douyin)")
     precondition(library.picture(douyin)?.lastPathComponent == "cover.jpg" && library.audio(douyin)?.pathExtension == "m4a" && !library.needsDownload(douyin))
@@ -926,6 +965,10 @@ func checkSites(settings: AppSettings) throws {
     try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-5 * 3600)], ofItemAtPath: old.path)
     _ = try? engine.streams(found[1].video)
     precondition(!fm.fileExists(atPath: old.path))
+    var clues: VideoClues?
+    Task { clues = try? await VideoSource.bili(bili.id, page: 1).read(engine: engine, at: 222) }
+    wait("Bilibili captions") { clues != nil }
+    precondition(clues?.captions == ["03:36 Iris discusses Meadow"] && clues?.rows.isEmpty == true)
     let streams = try engine.streams(bili.video)
     precondition(streams.map(\.url) == ["https://h/low.m4s", "https://h/high.m4s"].map(URL.init(string:)) && streams[0].value(forHTTPHeaderField: "Referer") == bili.link?.absoluteString)
 

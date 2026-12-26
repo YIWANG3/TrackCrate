@@ -285,7 +285,7 @@ struct PanelTests {
         precondition(lost.minX == screen.maxX - 120 && lost.maxY == screen.minY + 54, "Back from a screen that is gone")
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
-        if model.tools.missing.isEmpty || model.tools.missing == ["yt-dlp"] { try checkFlow(settings: settings) }
+        if model.tools.missing.isEmpty { try checkFlow(settings: settings) }
         checkLinks()
         if model.tools.find("ffmpeg") != nil { try checkSites(settings: settings) }
         if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }

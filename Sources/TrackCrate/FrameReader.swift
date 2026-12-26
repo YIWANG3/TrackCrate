@@ -7,8 +7,7 @@ extension Engine {
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:folder)}
         report("正在获取视频画面 · 仅用于本地识别…")
-        let url = "https://www.bilibili.com/video/"+bv+"/"
-        _ = try run("yt-dlp",yt+["-f","bv[height<=720]/b[height<=720]/wv/w","--no-progress","-o","clip.%(ext)s","--",url],timeout:600,in:folder)
+        _ = try bili(.frames, bv, in: folder)
         guard let video = try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).first(where:{$0.deletingPathExtension().lastPathComponent=="clip"}) else {throw Failure("未能获取可读视频")}
         let interval = max(1, config.ocrInterval)
         let maxSeconds = max(60, config.ocrMaxMinutes * 60)

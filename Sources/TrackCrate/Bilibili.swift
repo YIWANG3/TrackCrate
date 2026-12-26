@@ -27,35 +27,19 @@ enum Bili {
             guard line.range(of:time,options:.regularExpression) != nil else {continue}
             let query = line.replacingOccurrences(of:time,with:"",options:.regularExpression)
                 .trimmingCharacters(in:CharacterSet.whitespaces.union(CharacterSet(charactersIn:"-—·,，[]【】|~～")))
-            if query.count >= 2 && query.count < 100 && seen.insert(query).inserted {
-                rows.append(line.trimmingCharacters(in:.whitespaces))
+            // A reprise is a separate appearance, even if search can reuse the answer.
+            let entry = line.trimmingCharacters(in: .whitespaces)
+            if query.count >= 2 && query.count < 100 && seen.insert(entry).inserted {
+                rows.append(entry)
             }
         }
         return rows
     }
 
-    /// Keeps the cookies every visitor gets until the app quits, apart from the user's own.
-    private static let session = URLSession(configuration:.ephemeral)
-
-    /// Bilibili refuses whoever hasn't opened the site before asking for something on it.
-    private static func visit() async throws {
-        let home = URL(string:"https://www.bilibili.com/")!
-        guard session.configuration.httpCookieStorage?.cookies(for:home)?.isEmpty != false else {return}
-        var req = URLRequest(url:home,timeoutInterval:8)
-        req.setValue(browser,forHTTPHeaderField:"User-Agent")
-        _ = try await session.data(for:req)
-    }
-
-    static func request(_ path:String, bv:String) async throws -> Object {
-        guard let url = URL(string:"https://api.bilibili.com/x/"+path) else {throw Failure("链接无效")}
-        var req = URLRequest(url:url,timeoutInterval:10)
-        req.setValue("https://www.bilibili.com/video/"+bv+"/",forHTTPHeaderField:"Referer")
-        req.setValue(browser,forHTTPHeaderField:"User-Agent")
-        try await visit()
-        let (data,_) = try await session.data(for:req)
-        guard let json = try? JSONSerialization.jsonObject(with:data) as? Object,
-              let value = json["data"] as? Object else {throw Failure("B 站未返回公开数据")}
-        return value
+    static func read(_ action: Engine.BiliAction, _ bv: String, page: Int = 1, engine: Engine) async throws -> Object {
+        try await withTaskCancellationHandler {
+            try await Task.detached { try engine.bili(action, bv, page: page) }.value
+        } onCancel: { engine.cancellation.cancel() }
     }
 
     static func messages(_ obj:Object) -> [String] {
@@ -80,7 +64,20 @@ enum Bili {
 
     static func fetch(_ bv:String, engine:Engine) async throws -> TrackList {
         engine.report("正在查找简介、置顶评论和热门歌单…")
-        return try await fetch(bv, engine: engine, view: try? await request("web-interface/view?bvid="+bv,bv:bv))
+        let view: Object
+        do { view = try await read(.info, bv, engine: engine) } catch {
+            try engine.cancellation.check()
+            // A previously saved public playlist still works offline.
+            if let list = saved(bv) { return list }
+            throw error
+        }
+        return try await fetch(bv, engine: engine, view: view)
+    }
+
+    private static func saved(_ bv: String) -> TrackList? {
+        guard let file = Bundle.main.url(forResource: bv, withExtension: "txt", subdirectory: "Playlists"),
+              let pasted = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        return TrackList(source: "本地保存的评论", rows: timedRows(pasted))
     }
 
     static func fetch(_ bv: String, engine: Engine, view: Object?) async throws -> TrackList {
@@ -112,12 +109,11 @@ enum Bili {
         if best.rows.count >= 3 {return best}
         if !titles.isEmpty && best.rows.isEmpty {return TrackList(source:"视频标题",rows:titles)}
         var pages = 0
-        if let aid = view?["aid"] as? NSNumber {
-            let base = "v2/reply?type=1&sort=2&ps=20&oid="+aid.stringValue
-            let paths = [base+"&pn=1","v2/reply/main?type=1&mode=3&next=0&oid="+aid.stringValue,base+"&pn=2",base+"&pn=3"]
-            for path in paths {
+        if view?["aid"] as? NSNumber != nil {
+            for page in 1...3 {
                 try Task.checkCancellation()
-                guard let data = try? await request(path,bv:bv) else {continue}
+                guard let response = try? await read(.comments, bv, page: page, engine: engine),
+                      let data = response["comments"] as? Object else { break }
                 guard (data["replies"] as? [Object])?.isEmpty == false || !messages(data).isEmpty else {continue}
                 pages += 1
                 for message in messages(data) {
@@ -129,29 +125,9 @@ enum Bili {
             }
         }
         if best.rows.count >= 3 {return best}
-        if let file = Bundle.main.url(forResource:bv,withExtension:"txt",subdirectory:"Playlists"),
-           let pasted = try? String(contentsOf:file,encoding:.utf8) {
-            return TrackList(source:"本地保存的评论",rows:timedRows(pasted))
-        }
+        if let list = saved(bv) { return list }
         let evidence = texts.filter{$0.count>12}.sorted{$0.count>$1.count}.prefix(6).map{String($0.prefix(1600))}
-        if view == nil {
-            engine.report("正在读取视频标题…")
-            let info = try await Task.detached {
-                try engine.parse(engine.run("yt-dlp",engine.yt+["-J","--skip-download","--","https://www.bilibili.com/video/"+bv+"/"]))
-            }.value
-            let title = info["title"] as? String ?? "", link = info["thumbnail"] as? String
-            let video = title.isEmpty ? nil : Song(id:bv,title:Engine.oneLine(title),channel:info["uploader"] as? String ?? "",duration:(info["duration"] as? NSNumber)?.doubleValue,
-                                                   site:.bilibili,picture:link.flatMap{URL(string:$0.replacingOccurrences(of:"http://",with:"https://"))})
-            do {
-                var list = try await fromMetadata(info,engine:engine)
-                list.video = video
-                return list
-            } catch {
-                try engine.cancellation.check()
-                guard let video else {throw error}
-                return TrackList(source:"视频标题",rows:[],videoTitle:title,video:video,problem:error.localizedDescription)
-            }
-        }
+        try engine.cancellation.check()
         if !evidence.isEmpty || !title.isEmpty {
             engine.report("正在从简介和评论中识别曲目…")
             let reply: Object

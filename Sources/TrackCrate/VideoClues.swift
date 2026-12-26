@@ -17,7 +17,7 @@ enum VideoSource: Equatable, Hashable {
         } else { return nil }
     }
 
-    func read() async throws -> VideoClues {
+    func read(engine: Engine, at seconds: Int?) async throws -> VideoClues {
         switch self {
         case let .bili(id, page):
             if page == 1, let file = Bundle.main.url(forResource: id, withExtension: "txt", subdirectory: "Playlists"),
@@ -25,31 +25,45 @@ enum VideoSource: Equatable, Hashable {
                 let rows = VideoClues.timed(saved)
                 if !rows.isEmpty { return VideoClues(label: "随附歌单", rows: rows) }
             }
-            let view = try await Bili.request("web-interface/view?bvid=" + id, bv: id)
+            let view = try await Bili.read(.info, id, engine: engine)
             try Task.checkCancellation()
             var result = try VideoClues.bili(view: view, page: page)
-            // Comments and the overall description can refer to any part of a
-            // multi-part video. Keep the requested part separate.
-            guard page == 1, (view["pages"] as? [Object] ?? []).count <= 1,
-                  result.rows.count < 3, let aid = view["aid"] as? NSNumber else { return result }
-            let path = "v2/reply?type=1&sort=2&ps=20&pn=1&oid=" + aid.stringValue
-            if let data = try? await Bili.request(path, bv: id) {
+            // Public comments and bili-cli's first-part subtitles cannot be
+            // attributed to a specific part of a multipart upload.
+            guard page == 1, (view["pages"] as? [Object] ?? []).count <= 1 else { return result }
+            if result.rows.count < 3, let data = try? await Bili.read(.comments, id, engine: engine)["comments"] as? Object {
                 result.considerComments(Bili.messages(data))
+            }
+            try Task.checkCancellation()
+            if let seconds, result.needsCaptions(at: seconds),
+               let data = try? await Bili.read(.subtitles, id, engine: engine) {
+                result.captions = Caption.near(data["items"] as? [Object] ?? [], at: seconds)
             }
             try Task.checkCancellation()
             return result
         case let .youtubeID(id):
-            let tools = Tools()
-            if tools.find("yt-dlp") != nil {
-                let engine = Engine(tools: tools, backend: "", root: fm.temporaryDirectory, report: { _ in })
-                let result = try? await withTaskCancellationHandler {
-                    try await Task.detached {
-                        let text = try engine.run("yt-dlp", Self.metadataArguments(id), timeout: 18)
-                        return try VideoClues.youtubeMetadata(engine.parse(text))
-                    }.value
-                } onCancel: { engine.cancellation.cancel() }
-                try Task.checkCancellation()
-                if let result { return result }
+            if engine.tools.find("yt-dlp") != nil {
+                do {
+                    return try await withTaskCancellationHandler {
+                        try await Task.detached {
+                            let info = try engine.session.perform(.youtube) {
+                                let text = try engine.run("yt-dlp", Self.metadataArguments(id, captions: seconds != nil), timeout: 18)
+                                return try engine.parse(text)
+                            }
+                            var result = try VideoClues.youtubeMetadata(info)
+                            if let seconds, result.needsCaptions(at: seconds), let address = Caption.track(info) {
+                                let vtt = try? engine.session.perform(.youtube) {
+                                    try engine.run("curl", ["-q", "-fsS", "--proto", "=https", "--max-filesize", "4000000",
+                                                             "--max-time", "9", "--", address.absoluteString], timeout: 10)
+                                }
+                                try engine.cancellation.check()
+                                if let vtt { result.captions = Caption.vtt(vtt, at: seconds) }
+                            }
+                            return result
+                        }.value
+                    } onCancel: { engine.cancellation.cancel() }
+                } catch let failure as SiteFailure { throw failure }
+                catch { try Task.checkCancellation(); try engine.cancellation.check() }
             }
             // The title is still useful on machines without a metadata extractor.
             var parts = URLComponents(string: "https://www.youtube.com/oembed")!
@@ -63,11 +77,12 @@ enum VideoSource: Equatable, Hashable {
         }
     }
 
-    static func metadataArguments(_ id: String) -> [String] {
-        ["--ignore-config", "--no-playlist", "--no-plugin-dirs", "--simulate", "--skip-download",
+    static func metadataArguments(_ id: String, captions: Bool = false) -> [String] {
+        let extra = captions ? ",language,subtitles,automatic_captions" : ""
+        return ["--ignore-config", "--no-playlist", "--no-plugin-dirs", "--simulate", "--skip-download",
          "--no-cache-dir", "--extractor-args", "youtube:skip=hls,dash", "--no-check-formats",
          "--ignore-no-formats-error", "--socket-timeout", "6", "--retries", "0", "--extractor-retries", "0",
-         "--print", "%(.{title,track,artist,chapters,description})j", "--", youtube + id]
+         "--print", "%(.{title,track,artist,chapters,description,duration\(extra)})j", "--", youtube + id]
     }
 }
 
@@ -77,6 +92,13 @@ struct VideoClues: Equatable {
     var song = ""
     var rows: [String] = []
     var duration: Int?
+    // Spoken commentary can be evidence. It is never a verified track list.
+    var captions: [String] = []
+
+    func needsCaptions(at seconds: Int) -> Bool {
+        guard song.isEmpty, duration.map({ $0 <= 0 || seconds < $0 }) ?? true else { return false }
+        return !rows.contains { (Discovery.timestamp($0) ?? Int.max) <= seconds }
+    }
 
     static func timed(_ text: String) -> [String] {
         // Keep repeated titles at different times. They matter when locating
@@ -137,10 +159,64 @@ struct VideoClues: Equatable {
         guard !title.isEmpty || !song.isEmpty || !desc.isEmpty || !chapters.isEmpty else {
             throw Failure("视频没有可用的公开文字。")
         }
+        let duration = (info["duration"] as? NSNumber)?.intValue
         if !desc.isEmpty && desc.count >= chapters.count {
-            return Self(label: "YouTube 简介", title: title, song: song, rows: desc)
+            return Self(label: "YouTube 简介", title: title, song: song, rows: desc, duration: duration)
         }
         return Self(label: chapters.isEmpty ? "YouTube 标题" : "YouTube 章节",
-                    title: title, song: song, rows: chapters)
+                    title: title, song: song, rows: chapters, duration: duration)
+    }
+}
+
+enum Caption {
+    /// Pick exactly one VTT from the metadata already fetched. A translated
+    /// version can have the same language code as an original automatic track.
+    static func track(_ info: Object) -> URL? {
+        let original = (info["language"] as? String ?? "").lowercased()
+        var best: (score: Int, url: URL)?
+        for key in ["subtitles", "automatic_captions"] {
+            guard let tracks = info[key] as? Object else { continue }
+            for lang in tracks.keys.sorted() where lang != "live_chat" {
+                let language = lang.lowercased().replacingOccurrences(of: "-orig", with: "")
+                for row in tracks[lang] as? [Object] ?? [] where row["ext"] as? String == "vtt" {
+                    guard let address = row["url"] as? String, let url = URL(string: address),
+                          url.scheme == "https", ["www.youtube.com", "youtube.com"].contains(url.host),
+                          url.user == nil, url.password == nil, url.port == nil, url.path == "/api/timedtext" else { continue }
+                    let translated = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "tlang" } == true
+                    let quality = translated ? 3 : key == "subtitles" ? 0 : (lang.hasSuffix("-orig") || language == original ? 1 : 2)
+                    let preference = language.hasPrefix("zh") ? 0 : language == original ? 1 : language.hasPrefix("en") ? 2 : 3
+                    let score = quality * 4 + preference
+                    if score < (best?.score ?? Int.max) { best = (score, url) }
+                }
+            }
+        }
+        return best?.url
+    }
+
+    static func vtt(_ text: String, at seconds: Int) -> [String] {
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        let cues: [Object] = blocks.compactMap { block in
+            let lines = block.components(separatedBy: "\n")
+            guard let i = lines.firstIndex(where: { $0.contains(" --> ") }) else { return nil }
+            let parts = lines[i].split(separator: " ")
+            guard parts.count >= 3, parts[1] == "-->", let start = Engine.seconds(String(parts[0])),
+                  let end = Engine.seconds(String(parts[2])) else { return nil }
+            return ["from": start, "to": end, "content": lines.dropFirst(i + 1).joined(separator: " ")]
+        }
+        return near(cues, at: seconds)
+    }
+
+    static func near(_ cues: [Object], at seconds: Int) -> [String] {
+        let point = Double(seconds)
+        var seen = Set<String>(), nearby = [(time: Double, text: String)]()
+        for cue in cues {
+            guard let start = (cue["from"] as? NSNumber)?.doubleValue, let end = (cue["to"] as? NSNumber)?.doubleValue,
+                  start >= 0, end >= start, end >= point - 30, start <= point + 30, let raw = cue["content"] as? String else { continue }
+            let text = SongClues.sanitized(Engine.plain(raw), limit: 120)
+            guard !text.isEmpty, seen.insert(text).inserted else { continue }
+            nearby.append((start, text))
+        }
+        return nearby.sorted { abs($0.time - point) < abs($1.time - point) }.prefix(8)
+            .sorted { $0.time < $1.time }.map { Discovery.clock(Int($0.time)) + " " + $0.text }
     }
 }
