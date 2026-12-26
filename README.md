@@ -99,6 +99,7 @@ Each call checks the selected CLI's login again. An unknown login, a detected al
 - `make test` runs offline catalog, subscription, matching, parser and download tests. `make -j4 test test-ui` runs everything in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
 - `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
+- GitHub runs `make test` and `make test-ui` for every pull request and every push to `main`, and builds the app with Xcode 26.1.
 - `make build` compiles and ad hoc signs `.build/TrackCrate.app`. Its version is the one in `Resources/Info.plist` and the commit it was built from, such as `0.1.0-0dc3c5d`. `-dirty` means that there were uncommitted changes.
 - `make release` builds an optimized universal app in `.build/release/`. It uses ad hoc signing by default. Set `SIGN_IDENTITY` to a Developer ID Application identity for distribution signing. Notarization is a separate step.
 
