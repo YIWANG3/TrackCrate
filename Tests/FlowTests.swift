@@ -923,6 +923,10 @@ func checkSites(settings: AppSettings) throws {
     submit("Song1")
     model.note = "Something else"
     precondition(model.webSearch == nil && model.results.isEmpty)
+    model.backend = "dsh"
+    precondition(!model.canSearchWeb && model.hasNoSite && settings.asksBeforeWeb)
+    model.backend = "manual/grokbot"
+    precondition(model.manualAgent && model.hasNoSite && model.agentTitle.contains("Grok Bot"))
     model.backend = ""
     submit("Song1")
     precondition(model.entries.first?.text.contains("请先安装并登录") == true && model.hasNoSite)
@@ -942,6 +946,8 @@ func checkSites(settings: AppSettings) throws {
     precondition((try? stopped.searchWeb("Song1", sites: [.tiktok])) == nil && questions.count == asked)
     print("PASS: the agent finds Douyin and TikTok on the web, asks first, and made-up links are dropped")
 
+    // Changing agents revoked the earlier permission. Allow this new search explicitly.
+    allowed = true
     // Versions of every site can be downloaded and are known by their link afterwards.
     model.options.sites = Set(Site.allCases)
     model.backend = "codex"

@@ -363,19 +363,14 @@ struct SettingsView: View {
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("订阅登录")
+            SettingsSectionLabel("Agent 与登录")
             SettingsCard {
-                SettingRow(title: "本机 Agent", subtitle: "只检查登录方式，不发送模型请求") {
+                SettingRow(title: "本机 Agent", subtitle: lib.manualAgent ? "自行复制和粘贴，不会自动发送" : "检查登录不会发送搜歌请求") {
                     HStack(spacing: 8) {
                         Menu {
-                            ForEach(lib.tools.backends, id: \.self) { name in
-                                Button(labels[name] ?? name) {
-                                    lib.backend = name
-                                    lib.check = ""
-                                }
-                            }
+                            AgentMenuItems(lib: lib)
                         } label: {
-                            Text(labels[lib.backend] ?? "未检测到")
+                            Text(lib.agentTitle)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 6)
@@ -384,11 +379,11 @@ struct SettingsView: View {
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
+                        .disabled(lib.testing || lib.working)
 
                         WhisperActionButton(
                             title: lib.check.isEmpty ? "检查登录" : lib.check,
-                            enabled: !lib.testing && !lib.working && !lib.backend.isEmpty
+                            enabled: !lib.testing && !lib.working && !lib.backend.isEmpty && !lib.manualAgent
                         ) {
                             lib.test()
                         }
@@ -397,8 +392,9 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "搜抖音和 TikTok 前先问我", subtitle: "这两家由所选客户端上网找，会用订阅额度，只发送歌名") {
+                SettingRow(title: "搜抖音和 TikTok 前先问我", subtitle: lib.canSearchWeb ? "只发送歌名，切换 Agent 后重新确认" : "当前未选择支持网页搜索的 Agent") {
                     Toggle("", isOn: $settings.asksBeforeWeb).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .disabled(!lib.canSearchWeb)
                         .accessibilityLabel("搜抖音和 TikTok 前先问我")
                 }
 
@@ -424,7 +420,7 @@ struct SettingsView: View {
                 }
             }
 
-            Text("仅使用官方客户端的订阅登录。无法确认时会停止，不会自动切换到 API。若不希望消耗额外点数，请在服务商账户中关闭超额付费。")
+            Text("自动调用前会检查账号通道，无法确认时停止，不切换到付费 API。超额计费由服务商管理。手动交接时请自行确认所选服务的计费方式。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lib.check.isEmpty && !lib.checkError.isEmpty {
                 Text(lib.checkError)
@@ -434,7 +430,7 @@ struct SettingsView: View {
             }
 
             HStack {
-                SettingsSectionLabel("本地依赖检测")
+                SettingsSectionLabel("已检测到的 Agent · \(lib.agents.count)")
                 Spacer()
                 GhostButton("重新检测", symbol: "arrow.clockwise") {
                     lib.refresh()
@@ -442,15 +438,35 @@ struct SettingsView: View {
                 .disabled(lib.testing || lib.working)
             }
 
+            if lib.agents.isEmpty {
+                Text("未检测到本机客户端，仍可直接搜索或手动交接。")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                SettingsCard {
+                    ForEach(lib.agents) { agent in
+                        if agent.id != lib.agents.first?.id { SettingsRowDivider() }
+                        SettingRow(title: agent.client.name, subtitle: agent.location, monospacedSubtitle: true) {
+                            Text(agent.automatic && (lib.backend != agent.id || lib.check.isEmpty)
+                                 ? "待检查 · " + agent.detail : agent.detail)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(agent.automatic ? Color.primary : Color.secondary)
+                                .fixedSize()
+                        }
+                        .help(agent.location)
+                    }
+                }
+            }
+
+            SettingsSectionLabel("本地依赖检测")
             SettingsCard {
-                let allTools = ["codex", "claude", "yt-dlp", "bili", "ffmpeg", "ffprobe"]
+                let allTools = ["yt-dlp", "bili", "ffmpeg", "ffprobe"]
                 ForEach(Array(allTools.enumerated()), id: \.element) { idx, tool in
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {
                         Circle()
                             .fill(path == nil ? Color.secondary.opacity(0.32) : Color.mint)
                             .frame(width: 7, height: 7)
-                        Text(tool == "bili" ? "bili-cli" : labels[tool] ?? tool)
+                        Text(tool == "bili" ? "bili-cli" : tool)
                             .font(.system(size: 12.5, weight: .medium))
                             .frame(width: 90, alignment: .leading)
                         if tool == "bili" {
@@ -680,5 +696,36 @@ private struct SettingRow<Control: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+    }
+}
+/// The panel and settings expose the same choices. A failed automatic run never
+/// turns into a manual request (or a request to a different provider).
+struct AgentMenuItems: View {
+    @ObservedObject var lib: Downloader
+
+    private func choice(_ title: String, _ id: String) -> some View {
+        Button { lib.backend = id } label: {
+            if id == lib.backend { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+    }
+
+    var body: some View {
+        choice("不使用 Agent", "")
+        let automatic = lib.agents.filter(\.automatic)
+        if !automatic.isEmpty {
+            Divider()
+            ForEach(automatic) { agent in
+                choice(agent.client.name + " · " + agent.detail, agent.id)
+            }
+        }
+        Divider()
+        Menu("手动交接") {
+            ForEach(lib.agents) { agent in
+                choice(agent.client.name, AgentClient.manual + "/" + agent.id)
+            }
+            choice("其他 Agent", AgentClient.manual)
+        }
+        Button("重新检测") { lib.refresh() }
     }
 }

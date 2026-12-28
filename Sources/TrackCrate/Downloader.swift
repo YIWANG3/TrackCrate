@@ -2,8 +2,6 @@ import SwiftUI
 import AppKit
 import Combine
 
-let labels = ["codex": "Codex", "claude": "Claude Code"]
-
 struct Entry: Identifiable {
     let id = UUID()
     let text: String
@@ -46,9 +44,15 @@ struct SongResult: Identifiable {
     let collection: TrackCollection
     let player: Player
     @Published var tools = Tools()
+    @Published private(set) var agents = [AgentInstallation]()
     @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
         didSet {
-            if backend != oldValue { check = ""; checkError = "" }
+            if backend != oldValue {
+                stopWebSearch()
+                settings.asksBeforeWeb = true
+                check = ""
+                checkError = ""
+            }
             UserDefaults.standard.set(backend, forKey: "provider")
         }
     }
@@ -138,7 +142,10 @@ struct SongResult: Identifiable {
     var isBatch: Bool { results.count > 1 || fromList && !results.isEmpty }
     /// Guesses for one song of the catalog, which can only be one of them.
     var choosesOne: Bool { isBatch && results.contains { $0.item != nil } }
-    var agentName: String { labels[backend] ?? "Agent" }
+    var agentName: String { AgentClient.title(backend) }
+    var manualAgent: Bool { AgentClient.isManual(backend) }
+    var canSearchWeb: Bool { Subscription(rawValue: backend)?.supportsWeb == true }
+    var agentTitle: String { backend.isEmpty ? "选择 Agent" : agentName }
 
     var hasVideo: Bool { VideoSource(Discovery.from(note)) != nil || ShortLink.first(in: note).map(ShortLink.site) == .bilibili }
     /// The song isn't named, but there are hints: a moment in a video, or text about it.
@@ -265,9 +272,11 @@ struct SongResult: Identifiable {
 
     func refresh() {
         tools = Tools()
-        if backend.isEmpty && UserDefaults.standard.object(forKey: "provider") == nil {
-            backend = tools.backends.first ?? ""
-        } else if !tools.backends.contains(backend) { backend = "" }
+        agents = tools.detectAgents()
+        // A new installation or a missing client must never route a request to someone else.
+        if !backend.isEmpty && !manualAgent && !agents.contains(where: { $0.id == backend && $0.automatic }) {
+            backend = ""
+        }
         check = ""
         checkError = ""
     }
@@ -349,7 +358,10 @@ struct SongResult: Identifiable {
     private func engine(asking: Bool = true, quiet: Bool = false) -> Engine {
         var config = settings.engineConfig
         config.sites = options.sites
-        if asking { config.review = review(nil) }
+        if asking {
+            config.review = review(nil)
+            if manualAgent { config.handoff = LegacyReview.handoff }
+        }
         if options.short { config.longest = SearchOptions.longest }
         return Engine(tools: tools, backend: backend, root: collection.folder, config: config, session: session, pictureReady: { [weak collection] file in
             DispatchQueue.main.async { collection?.coverArrived(for: file) }
@@ -361,7 +373,7 @@ struct SongResult: Identifiable {
     }
 
     func test() {
-        guard !testing, !working, !backend.isEmpty else { return }
+        guard !testing, !working, !backend.isEmpty, !manualAgent else { return }
         checkError = ""
         let engine = engine(asking: false)
         testing = true
@@ -622,7 +634,7 @@ struct SongResult: Identifiable {
         let options = options, open = options.sites.count { $0.isOpen }, web = requests.count == 1 ? webSites : []
         let own = requests.count == 1 ? video.flatMap { !options.short || ($0.duration ?? 0) <= SearchOptions.longest ? $0 : nil } : nil
         if open == 0 && web.isEmpty && own == nil {
-            throw Failure(requests.count > 1 ? "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" : "抖音和 TikTok 要由 Codex 或 Claude Code 上网找，请先安装并登录，或勾上别的来源")
+            throw Failure(requests.count > 1 ? "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" : "抖音和 TikTok 需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源")
         }
         let songs = requests.map { (query: options.phrase($0.query), browse: $0.browse) }
         // A partially rendered batch is not a selection. Stopping a search
@@ -703,7 +715,7 @@ struct SongResult: Identifiable {
     // MARK: Search on the web
 
     /// Ticked sites that only the agent can search. It is asked about one song at a time.
-    private var webSites: [Site] { backend.isEmpty ? [] : Site.allCases.filter { !$0.isOpen && options.sites.contains($0) } }
+    private var webSites: [Site] { !canSearchWeb ? [] : Site.allCases.filter { !$0.isOpen && options.sites.contains($0) } }
 
     /// None of the ticked sites can be searched, for example because there is no agent any more.
     var hasNoSite: Bool { webSites.isEmpty && !options.sites.contains(where: \.isOpen) }
@@ -756,7 +768,7 @@ struct SongResult: Identifiable {
 
     /// Leave out a site or take it back, but keep one that can be searched here.
     func toggle(_ site: Site) {
-        options.toggle(site, usable: Set(Site.allCases.filter { $0.isOpen || !backend.isEmpty }))
+        options.toggle(site, usable: Set(Site.allCases.filter { $0.isOpen || canSearchWeb }))
     }
 
     func stopWebSearch() {
@@ -792,7 +804,7 @@ struct SongResult: Identifiable {
             // Others may have been found on the web since.
             self.results[0].songs = reply.songs[0].songs + self.results[0].songs.filter { song in !match.songs.contains { $0.id == song.id } }
             self.results[0].recommended = true
-            self.status = (labels[engine.backend] ?? "Agent") + " 推荐第一个版本"
+            self.status = AgentClient.title(engine.backend) + " 推荐第一个版本"
         }
     }
 

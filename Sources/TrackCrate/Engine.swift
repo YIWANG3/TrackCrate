@@ -94,14 +94,21 @@ struct Tools {
         // make setup-bili installs a private environment next to development builds.
         let build = Bundle.main.bundleURL.deletingLastPathComponent()
         if build.lastPathComponent == ".build" { dirs.insert(build.appendingPathComponent("bili-env/bin").path, at: 0) }
+        dirs += ["/.opencode/bin", "/.antigravity/antigravity/bin", "/.antigravity/bin", "/.npm-global/bin",
+                 "/.cargo/bin", "/.local/share/pnpm", "/Library/pnpm", "/.deno/bin", "/.asdf/shims",
+                 "/.local/share/mise/shims", "/.cursor/bin", "/.codebuddy/bin"].map { home.path + $0 }
         let folder = home.path+"/.nvm/versions/node"
         dirs += ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).sorted().reversed().map { folder+"/"+$0+"/bin" }
         dirs += (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin").components(separatedBy:":").filter{$0.hasPrefix("/")}
+        var seen = Set<String>()
+        dirs = dirs.filter { seen.insert($0).inserted }
     }
     func find(_ tool: String) -> String? {
-        dirs.map{$0+"/"+tool}.first{fm.isExecutableFile(atPath:$0)}
+        dirs.lazy.map { $0 + "/" + tool }.first { path in
+            fm.isExecutableFile(atPath: path) &&
+                (try? URL(fileURLWithPath: path).resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
     }
-    var backends: [String] { Subscription.allCases.map(\.rawValue).filter{find($0) != nil} }
     var missing: [String] { ["ffmpeg","ffprobe"].filter{find($0) == nil} }
     func missing(for site: Site) -> [String] {
         let required = site == .bilibili ? ["bili"] : site == .douyin ? [] : ["yt-dlp"]
@@ -134,6 +141,7 @@ struct EngineConfig {
     /// Where to search for songs, as ticked by the user.
     var sites: Set<Site> = [.youtube]
     var review: ((String, String) -> Bool)?
+    var handoff: ((String, String) -> String?)?
     var cliTimeout: Double = 150
     var ocrInterval: Int = 6
     var ocrMaxMinutes: Int = 60
@@ -408,7 +416,7 @@ struct Engine {
                 }
             }
         }
-        report("正在请 " + (Subscription(rawValue:backend)?.name ?? "Agent") + " 找歌…")
+        report("正在请 " + AgentClient.title(backend) + " 找歌…")
         let result = try ask(Self.findInstruction,context)
         var seen = Set<String>()
         let songs = (result["songs"] as? [Object] ?? []).compactMap { row -> Wanted? in

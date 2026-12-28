@@ -15,18 +15,18 @@ struct OptionsView: View {
                     Chip("直接搜索", selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip("请 \(lib.agentName) 找", selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                    hint(lib.asksAgent ? "按描述列出歌曲，发送前会问你" : "用输入的文字直接搜")
+                    hint(!lib.asksAgent ? "用输入的文字直接搜" : lib.manualAgent ? "复制提问，粘贴 Agent 的回复" : "按描述列出歌曲，发送前会问你")
                 }
             }
             if lib.choosesSites {
                 row("来源") {
                     ForEach(Site.allCases, id: \.self) { site in
-                        let reachable = site.isOpen || !lib.backend.isEmpty
+                        let reachable = site.isOpen || lib.canSearchWeb
                         Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
-                            .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "要先安装并登录 Codex 或 Claude Code")
+                            .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "请选择支持网页搜索的 Agent")
                     }
-                    hint(lib.hasNoSite ? "请先勾上一个来源" : lib.backend.isEmpty ? "抖音和 TikTok 要有 AI 客户端才能搜" : "抖音、TikTok 由 \(lib.agentName) 上网找")
+                    hint(lib.hasNoSite ? "请先勾上一个来源" : !lib.canSearchWeb ? "抖音和 TikTok 需要支持网页搜索的 Agent" : "抖音、TikTok 由 \(lib.agentName) 上网找")
                 }
             }
             row("版本") {

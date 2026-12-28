@@ -660,7 +660,7 @@ struct Inbox: View {
                 }
             }
             if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
-                GhostButton("请 \(labels[lib.backend] ?? lib.backend) 推荐", symbol: "sparkles") { lib.recommend() }
+                GhostButton("请 \(lib.agentName) 推荐", symbol: "sparkles") { lib.recommend() }
                     .fixedSize()
                     .help("把这些候选交给 Agent 比较，发送前会先让你确认")
             }
@@ -813,17 +813,13 @@ struct Inbox: View {
     private var footerActions: some View {
         HStack(spacing: 6) {
             Menu {
-                ForEach(lib.tools.backends, id: \.self) { name in
-                    Button(labels[name] ?? name) {
-                        lib.backend = name
-                        lib.check = ""
-                    }
-                }
+                AgentMenuItems(lib: lib)
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text(labels[lib.backend] ?? "选择订阅")
+                    Text(lib.agentTitle)
+                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: 155)
                         .font(.system(size: 12.5))
                 }
                 .foregroundStyle(.secondary)
@@ -832,8 +828,8 @@ struct Inbox: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .pointerStyle(lib.testing || lib.working || lib.tools.backends.isEmpty ? .default : .link)
-            .disabled(lib.testing || lib.working || lib.tools.backends.isEmpty)
+            .pointerStyle(lib.testing || lib.working ? .default : .link)
+            .disabled(lib.testing || lib.working)
 
             if listing && !lib.choosesOne {
                 DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)

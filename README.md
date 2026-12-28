@@ -6,7 +6,7 @@ TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downl
 
 With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
 
-Install FFmpeg and `ffprobe` for archiving. YouTube and TikTok use `yt-dlp`. Bilibili uses [bilibili-cli](https://github.com/jackwener/bilibili-cli/tree/0bb2470d44fb26b794d4e160411f36ea7c07d832) independently. Codex or Claude Code is optional. Download only media you have permission to save.
+Install FFmpeg and `ffprobe` for archiving. YouTube and TikTok use `yt-dlp`. Bilibili uses [bilibili-cli](https://github.com/jackwener/bilibili-cli/tree/0bb2470d44fb26b794d4e160411f36ea7c07d832) independently. A [local agent](#subscription-access) is optional. Download only media you have permission to save.
 
 For Bilibili in the development app, install [uv](https://docs.astral.sh/uv/) and run `make setup-bili`. That creates an isolated Python 3.13 environment in `.build/bili-env`. An app copied outside this checkout needs a separate CLI installation. Install it with the command below and click **设置 → AI 与工具 → 重新检测**.
 
@@ -22,7 +22,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，再请 Agent 上网找抖音和 TikTok 的，排在后面。点 **试听** 先在浮窗里听，点 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，有网页搜索权限的 Agent 还能补充抖音和 TikTok 的版本。点 **试听** 先在浮窗里听，点 **下载** 就下载那一条，点 **＋** 只记进曲库，不下载。 |
 | 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。看过后点 **下载 n 首**，不想要的取消勾选，不对的点 **换版本**。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
@@ -93,9 +93,13 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 ### Subscription access
 
-Sign into Codex with ChatGPT or Claude Code with a Claude subscription in the official CLI. Use **设置 → AI 与工具 → 检查登录** to check the login without making a model request. TrackCrate does not store credentials or offer a model API key field.
+Choose an agent in the panel or **设置 → AI 与工具**. On launch and **重新检测**, TrackCrate looks for known commands and applications without launching them. A new installation starts with no agent selected. You can also choose **不使用 Agent**. The examples above use Codex.
 
-Each call checks the selected CLI's login again. An unknown login, a detected alternate billing configuration or an unsupported CLI stops the request. There is no automatic retry through another account, provider or paid API. Usage limits and any enabled extra credits are managed by the provider. Review the provider's account settings before using an agent if you want to avoid additional charges.
+**检查登录** checks the selected client without sending a model prompt. Codex and Claude Code support both text and web searches. DeepSeek Harness, OpenCode, Antigravity CLI, GitHub Copilot CLI, Gemini CLI and Kiro CLI support text requests when the installed version can verify the account route. See the [client requirements and integration notes](docs/agents.zh-CN.md).
+
+TrackCrate checks again for each request. It has no API key field and never retries through a different account, client or paid API. Usage limits and any enabled extra credits are managed by the provider. The client may retain session history. Switching agents resets permission to search the web.
+
+Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verifiable account route. Copy the prepared question, send it in the client of your choice and paste the JSON response back. TrackCrate sends nothing automatically in this mode.
 
 ## Storage and privacy
 
@@ -106,7 +110,7 @@ Each call checks the selected CLI's login again. An unknown login, a detected al
 
 ## Development
 
-- `make test` runs offline catalog, subscription, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
+- `make test` runs offline catalog, agent discovery, subscription, ACP, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
 - `make test-bili` runs offline checks with the actual Python package after `make setup-bili`. It tests quality selection, search fields, metadata reuse, multipart rejection and local transfer.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
 - `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.

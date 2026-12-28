@@ -7,7 +7,9 @@ struct FinderTests {
     }
 
     static func main() throws {
+        if CommandLine.arguments.dropFirst().first == "--agent-fixture" { try agentFixture(); return }
         try checkDiscovery()
+        try checkAgents()
         let codex = Subscription.codex, claude = Subscription.claude
         let status = try codex.verify("Logged in using ChatGPT\n")
         precondition(status == "ChatGPT 登录")
