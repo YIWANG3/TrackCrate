@@ -132,13 +132,7 @@ private struct NotchCollapsedContent: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    HStack(spacing: 2) {
-                        ForEach(Array([5, 10, 14, 8, 12, 6].enumerated()), id: \.offset) { idx, h in
-                            Capsule()
-                                .fill(trackAccent.opacity(0.75 + Double(idx % 3) * 0.12))
-                                .frame(width: 2, height: CGFloat(h))
-                        }
-                    }
+                    BrandIcon(size: 22)
                     if lib.working {
                         Text(lib.total > 1 ? "\(lib.current)/\(lib.total)" : "处理中…")
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
@@ -224,18 +218,23 @@ struct GhostIconButton: View {
     }
 }
 
+private struct BrandIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .renderingMode(.original)
+            .resizable()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The name at the left end of a panel. Presses fall through to the drag area behind it.
 struct Brand: View {
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 2.5) {
-                ForEach(Array([6, 13, 19, 10, 16, 8].enumerated()), id: \.offset) { idx, h in
-                    Capsule()
-                        .fill(trackAccent.opacity(0.65 + Double(idx % 3) * 0.14))
-                        .frame(width: 2.5, height: CGFloat(h))
-                }
-            }
-            .accessibilityHidden(true)
+            BrandIcon(size: 28)
 
             HStack(spacing: 0) {
                 Text("Track")
