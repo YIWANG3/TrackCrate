@@ -603,6 +603,8 @@ func checkFlow(settings: AppSettings) throws {
     model.destination = .playlist(firstPlace)
     model.selected = [0, 2]
     model.submit()
+    // Changes after the click must not redirect the batch already submitted.
+    model.destination = .playlist(secondPlace)
     finish("two songs in one place")
     model.destination = .playlist(secondPlace)
     model.selected = [1]
@@ -652,6 +654,56 @@ func checkFlow(settings: AppSettings) throws {
     model.catalogChanged()
     print("PASS: a list keeps its order over a retry, older playlists only get what is ticked, and removed songs stop")
     print("PASS: YouTube playlists, saving a list into a new or existing playlist, several noted songs at once")
+
+    // Use the same fake yt-dlp and local silence. No real media or Agent requests.
+    let suite = UUID().uuidString
+    let prefs = UserDefaults(suiteName:suite)!
+    let ipc = "/private/tmp/TrackCrate-" + suite
+    let mcp = MCPService(model,defaults:prefs,endpoint:ipc + "/service.sock",confirm:{ _,_ in false })
+    defer {
+        mcp.shutdown()
+        prefs.removePersistentDomain(forName:suite)
+        try? fm.removeItem(atPath:ipc)
+    }
+    mcp.setEnabled(true)
+    mcp.access = .direct
+    settings.maxBatchSize = 10
+    let beforeCalls = lines(requests)
+    let oldCount = model.downloads.count
+    model.note = (0...10).map { youtube + String(format: "vid%04d___0", 400+$0) }.joined(separator:"\n")
+    model.submit()
+    precondition(!model.working && model.downloads.count == oldCount && model.status.contains("请分批添加"))
+    model.note = "draft to preserve"
+    let item = try library.add([Favorite(title:"Offline sample", recording:URL(string:youtube+"vid0311___0"))])
+    pump {
+        let songs = try! await mcp.execute(.searchMusic,["site":"youtube","query":"Song312","limit":2])
+        let hits = songs["items"] as! [Object]
+        precondition(hits.count == 2)
+        let link = hits[0]["url"] as! String
+        model.fetch(library.song(item)!)
+        let running = try! await mcp.execute(.download,["track_id":item.uuidString])
+        precondition(running["source"] as? String == "app" && running["state"] as? String == "running")
+        let byURL = try! await mcp.execute(.download,["url":"https://youtu.be/vid0311___0"])
+        precondition(byURL["job_id"] as? String == running["job_id"] as? String)
+        let next = try! await mcp.execute(.download,["url":link])
+        let same = try! await mcp.execute(.download,["url":link])
+        let job = next["job_id"] as! String
+        precondition(next["state"] as? String == "queued" && same["job_id"] as? String == job)
+        let skip = try! await mcp.execute(.download,["url":youtube+"vid0313___0"])
+        let cancelled = try! await mcp.execute(.cancel,["job_id":skip["job_id"]!])
+        precondition(cancelled["state"] as? String == "cancelled" && model.pendingDownloads.count == 2)
+        let deadline = Date().addingTimeInterval(12)
+        while model.working && Date() < deadline { try? await Task.sleep(for:.milliseconds(20)) }
+        let ready = try! await mcp.execute(.status,["job_id":job])
+        precondition(ready["state"] as? String == "completed" && (ready["track_ids"] as? [String])?.count == 1)
+        precondition(model.pendingDownloads.isEmpty && library.audio(library.song(item)!) != nil)
+        precondition(model.note == "draft to preserve" && lines(requests) == beforeCalls)
+        let slow = try! await mcp.execute(.download,["url":youtube+"vid0314WAIT"])
+        _ = try! await mcp.execute(.cancel,["job_id":slow["job_id"]!])
+    }
+    finish("MCP cancellation")
+    precondition(model.downloads.last?.state == .cancelled)
+    print("PASS: MCP search, shared App downloads, deduplication, queued and active cancellation without an Agent")
 }
 
 /// Songs from several sites, with fake tools that answer like the sites do.

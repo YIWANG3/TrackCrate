@@ -101,6 +101,12 @@ TrackCrate checks again for each request. It has no API key field and never retr
 
 Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verifiable account route. Copy the prepared question, send it in the client of your choice and paste the JSON response back. TrackCrate sends nothing automatically in this mode.
 
+## 本机 MCP 服务
+
+在 **设置 → MCP** 选一个已检测的客户端，点 **配置并开启**，然后在客户端重新加载 MCP 服务。也可以复制命令路径或 JSON 手动接入。[接入说明与工具清单](docs/mcp.zh-CN.md) 包含各客户端配置位置和调用示例。
+
+客户端可搜索歌曲、管理当前曲库与歌单，或把有权保存的音源加入 App 的下载队列。服务默认关闭。启用后，客户端能读取曲目资料和备注。下载与修改默认在 Mac 上逐次确认，可以切换为只读。工具调用不会再启动一个 Agent。
+
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
@@ -113,7 +119,7 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 - `make test` runs offline catalog, agent discovery, subscription, ACP, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
 - `make test-bili` runs offline checks with the actual Python package after `make setup-bili`. It tests quality selection, search fields, metadata reuse, multipart rejection and local transfer.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
-- `make test-ui` checks window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
+- `make test-ui` checks local MCP discovery, configuration, a separate stdio process, permissions, the shared queue, window sizing, the song list, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
 - GitHub runs `make test` and `make test-ui` for every pull request and every push to `main`, and builds the app with Xcode 26.1.
 - `make build` compiles and ad hoc signs `.build/TrackCrate.app`. Its version includes the version from `Resources/Info.plist` and the commit it was built from, such as `1.1.0-0dc3c5d`. `-dirty` means that there were uncommitted changes.
 - `make release` builds an optimized universal app in `.build/release/`. It uses ad hoc signing by default. Set `SIGN_IDENTITY` to a Developer ID Application identity for distribution signing. Notarization is a separate step.

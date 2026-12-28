@@ -143,6 +143,12 @@ func checkAgents() throws {
     }
     let kiro = try Subscription.kiro.verify(#"{"accountType":"BuilderId"}"#)
     precondition(!kiro.isEmpty)
+    let nullKiro = try Subscription.kiro.verify(#"{"accountType":"BuilderId","apiKeySource":null,"error":null}"#)
+    let nullOpenCode = try Subscription.opencode.verify(oauth.replacingOccurrences(of:"\"method\"",with:"\"status\":null,\"method\""))
+    precondition(nullKiro == kiro && nullOpenCode == "openai")
+    FinderTests.refuses { _ = try Subscription.kiro.verify(#"{"accountType":"BuilderId","apiKeySource":"env","error":null}"#) }
+    FinderTests.refuses { _ = try Subscription.kiro.verify(#"{"accountType":null,"apiKeySource":null}"#) }
+    FinderTests.refuses { _ = try Subscription.opencode.verify(oauth.replacingOccurrences(of:"\"oauth\"",with:"null")) }
     FinderTests.refuses { _ = try Subscription.kiro.verify(#"{"accountType":"ApiKey"}"#) }
     FinderTests.refuses { _ = try Subscription.gemini.environment(["GOOGLE_CLOUD_PROJECT":"test"], path: "/bin") }
     FinderTests.refuses { _ = try Subscription.kiro.environment(["KIRO_API_KEY":"test"], path: "/bin") }
@@ -154,6 +160,19 @@ func checkAgents() throws {
     FinderTests.refuses { try Subscription.gemini.checkConfiguration(in: temp) }
     try Data(#"{"gcp":{}}"#.utf8).write(to: file(".gemini/antigravity-cli/settings.json"))
     FinderTests.refuses { try Subscription.agy.checkConfiguration(in: temp) }
+    let agySettings = file(".gemini/antigravity-cli/settings.json")
+    try Data(#"{"gcp":null,"customModelsConfig":null,"modelProvider":null}"#.utf8).write(to:agySettings)
+    try Subscription.agy.checkConfiguration(in:temp)
+    try Data(#"{"gcp":null,"modelProvider":"api"}"#.utf8).write(to:agySettings)
+    FinderTests.refuses { try Subscription.agy.checkConfiguration(in: temp) }
+    let geminiSettings = file(".gemini/settings.json")
+    try Data(#"{"security":{"auth":{"selectedType":"oauth-personal","enforcedType":null,"useExternal":null}}}"#.utf8).write(to:geminiSettings)
+    if !fm.fileExists(atPath:"/Library/Application Support/GeminiCli/settings.json") {
+        try Subscription.gemini.checkConfiguration(in:temp)
+    }
+    try Data(#"{"security":{"auth":{"selectedType":null,"enforcedType":null}}}"#.utf8).write(to:geminiSettings)
+    FinderTests.refuses { try Subscription.gemini.checkConfiguration(in: temp) }
+    print("PASS: optional null fields preserve valid account routes without admitting keys or missing identity")
 
     for key in ["OPENAI_API_KEY","OPENAI_BASE_URL","GITHUB_TOKEN","GH_TOKEN","COPILOT_GITHUB_TOKEN","DEEPSEEK_API_KEY","DEEPSEEK_BASE_URL",
                 "OPENCODE_API_KEY","OPENCODE_CONFIG","OPENCODE_CONFIG_CONTENT","OPENCODE_AUTH_CONTENT","OPENCODE_CONFIG_DIR","OPENCODE_SERVER_URL",

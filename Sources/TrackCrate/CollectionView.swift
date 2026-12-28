@@ -29,7 +29,9 @@ struct CollectionView: View {
     private var openList: Playlist? {
         if case .playlist(let id) = library.scope { library.playlists.first { $0.id == id } } else { nil }
     }
-    private var canDownload: Bool { !model.working && !model.testing && model.tools.missing.isEmpty }
+    private var canQueue: Bool { !model.testing && model.tools.missing.isEmpty }
+    private var canDownload: Bool { !model.working && canQueue }
+    private func canFetch(_ item: Favorite) -> Bool { canDownload || (canQueue && model.isDirect(item)) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -216,6 +218,7 @@ struct CollectionView: View {
                 ProgressView().controlSize(.mini)
                 Text(model.status).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 0)
+                DownloadQueueMenu(lib: model)
                 GhostIconButton(symbol: "stop.circle", help: "停止任务", size: 12) { model.stop() }.disabled(model.stopping)
             }
             .padding(.leading, 8)
@@ -315,7 +318,7 @@ struct CollectionView: View {
             } else if row.present {
                 Text(LocalTrack.formatDuration(row.seconds) ?? "").monospacedDigit().foregroundStyle(.secondary)
             } else {
-                GhostIconButton(symbol: "arrow.down.circle", help: row.item.missingLabel + "，点一下下载", size: 14) { download(row.item) }.disabled(!canDownload)
+                GhostIconButton(symbol: "arrow.down.circle", help: row.item.missingLabel + "，点一下下载", size: 14) { download(row.item) }.disabled(!canFetch(row.item))
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -383,7 +386,7 @@ struct CollectionView: View {
         }
         if !missing.isEmpty && library.scope != .all {
             action(downloadTitle(missing.count), "arrow.down", short: short) { model.fetch(missing) }
-                .disabled(!canDownload)
+                .disabled(!canQueue)
         }
     }
 
@@ -405,7 +408,7 @@ struct CollectionView: View {
     private func state(_ item: Favorite) -> Player.State { player.state(of: library.audio(item).map(Tune.Source.file), song: item.id) }
 
     private func start(_ item: Favorite, in list: [Favorite]) {
-        if library.audio(item) != nil { model.play(item, in: list) } else if canDownload { download(item) }
+        if library.audio(item) != nil { model.play(item, in: list) } else if canFetch(item) { download(item) }
     }
 
     /// Only a search needs the panel.
@@ -421,14 +424,14 @@ struct CollectionView: View {
             if library.audio(item) != nil {
                 Button(state(item).isOn ? "暂停" : "播放") { model.play(item, in: list) }
             }
-            if library.needsDownload(item) { Button("下载") { download(item) }.disabled(!canDownload) }
+            if library.needsDownload(item) { Button("下载") { download(item) }.disabled(!canFetch(item)) }
             Divider()
             playlistMenu(chosen.map(\.id))
             Divider()
             songActions(item)
         } else if !chosen.isEmpty {
             let missing = chosen.filter { library.audio($0) == nil && model.isDirect($0) }
-            if !missing.isEmpty { Button(downloadTitle(missing.count)) { model.fetch(missing) }.disabled(!canDownload) }
+            if !missing.isEmpty { Button(downloadTitle(missing.count)) { model.fetch(missing) }.disabled(!canQueue) }
             playlistMenu(chosen.map(\.id))
             Divider()
             Button("从曲库移除 \(chosen.count) 首…", role: .destructive) { removing = Set(chosen.map(\.id)) }

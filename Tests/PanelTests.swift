@@ -3,8 +3,13 @@ import AppKit
 @main
 struct PanelTests {
     @MainActor static func main() throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mcp-fixture" {
+            MCPStdio(endpoint: CommandLine.arguments[2]).run()
+            return
+        }
         _ = NSApplication.shared
         let settings = AppSettings()
+        try checkMCP(settings: settings)
         let originalMode = settings.windowMode
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)

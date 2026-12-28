@@ -91,6 +91,10 @@ enum Subscription: String, CaseIterable {
         return env
     }
 
+    // Optional CLI fields may be omitted or explicitly null. Required account
+    // identity, auth method and remaining quota are always checked separately.
+    private func absent(_ value: Any?) -> Bool { value == nil || value is NSNull }
+
     func verify(_ output: String) throws -> String {
         switch self {
         case .codex:
@@ -101,7 +105,7 @@ enum Subscription: String, CaseIterable {
             if let status = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? Object,
                status["loggedIn"] as? Bool == true, status["authMethod"] as? String == "claude.ai",
                status["apiProvider"] as? String == "firstParty",
-               (status["apiKeySource"] == nil || status["apiKeySource"] is NSNull),
+               absent(status["apiKeySource"]),
                let plan = status["subscriptionType"] as? String,
                ["pro", "max", "ultra", "team", "enterprise"].contains(plan.lowercased()) {
                 return "Claude " + plan.capitalized
@@ -112,7 +116,7 @@ enum Subscription: String, CaseIterable {
                let id = list[0]["id"] as? String, ["openai", "github-copilot"].contains(id),
                let connections = list[0]["connections"] as? [Object], connections.count == 1,
                connections[0]["type"] as? String == "credential", connections[0]["method"] as? String == "oauth",
-               connections[0]["status"] == nil { return id }
+               absent(connections[0]["status"]) { return id }
         case .agy:
             if let status = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? Object,
                status["status"] as? String == "SUCCESS", status["num_turns"] as? Int == 0,
@@ -129,7 +133,7 @@ enum Subscription: String, CaseIterable {
         case .kiro:
             if let who = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? Object,
                let type = who["accountType"] as? String, ["builderid", "social", "github", "google", "idc", "iamidentitycenter"].contains(type.lowercased()),
-               who["apiKeySource"] == nil, who["error"] == nil { return "Kiro 账号" }
+               absent(who["apiKeySource"]), absent(who["error"]) { return "Kiro 账号" }
         case .copilot, .dsh, .gemini: break
         }
         throw unavailable
@@ -151,15 +155,15 @@ enum Subscription: String, CaseIterable {
                   let settings = try? JSONSerialization.jsonObject(with: data) as? Object,
                   let security = settings["security"] as? Object,
                   let auth = security["auth"] as? Object, auth["selectedType"] as? String == "oauth-personal",
-                  auth["enforcedType"] == nil || auth["enforcedType"] as? String == "oauth-personal",
-                  auth["useExternal"] == nil || auth["useExternal"] as? Bool == false else { throw unavailable }
+                  absent(auth["enforcedType"]) || auth["enforcedType"] as? String == "oauth-personal",
+                  absent(auth["useExternal"]) || auth["useExternal"] as? Bool == false else { throw unavailable }
         case .agy:
             let file = directory.appendingPathComponent(".gemini/antigravity-cli/settings.json")
             if fm.fileExists(atPath: file.path) {
                 guard let data = try? Data(contentsOf: file),
                       let settings = try? JSONSerialization.jsonObject(with: data) as? Object,
-                      settings["gcp"] == nil, settings["customModelsConfig"] == nil,
-                      settings["modelProvider"] == nil || settings["modelProvider"] as? String == "" else { throw unavailable }
+                      absent(settings["gcp"]), absent(settings["customModelsConfig"]),
+                      absent(settings["modelProvider"]) || settings["modelProvider"] as? String == "" else { throw unavailable }
             }
         default: break
         }

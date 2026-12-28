@@ -644,6 +644,7 @@ struct Inbox: View {
                     .help(lib.status)
             }
             Spacer()
+            DownloadQueueMenu(lib: lib)
             if lib.working && lib.total > 1 {
                 Text("\(lib.current) / \(lib.total)")
                     .monospacedDigit()
@@ -1235,5 +1236,24 @@ private struct DownloadResultRow: View {
         .frame(height: 42)
         .background(hover ? Color.primary.opacity(0.05) : .clear, in: .rect(cornerRadius: 10))
         .onHover { hover = $0 }
+    }
+}
+
+struct DownloadQueueMenu: View {
+    @ObservedObject var lib: Downloader
+    var body: some View {
+        let jobs = lib.pendingDownloads
+        if !jobs.isEmpty {
+            Menu {
+                ForEach(jobs) { job in
+                    let action = job.state == .running ? "停止" : "取消排队"
+                    Button("\(action) · \(job.title)") { try? lib.cancelDownload(job.id) }
+                }
+            } label: {
+                Label("队列 \(jobs.count)", systemImage: "list.bullet")
+            }
+            .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
+            .help("查看或取消来自 App 和 MCP 的下载")
+        }
     }
 }

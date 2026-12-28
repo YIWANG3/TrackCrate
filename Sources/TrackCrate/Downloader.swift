@@ -41,6 +41,7 @@ struct SongResult: Identifiable {
 /// The panel's work: search first, let the user look, then download what they chose.
 @MainActor final class Downloader: ObservableObject {
     let settings: AppSettings
+    lazy var mcp = MCPService(self)
     let collection: TrackCollection
     let player: Player
     @Published var tools = Tools()
@@ -78,7 +79,7 @@ struct SongResult: Identifiable {
     }
     @Published private(set) var target: Target?
     /// A screenshot is being read for the clues.
-    @Published private(set) var reading = false
+    @Published private(set) var reading = false { didSet { if oldValue && !reading { drainDownloads() } } }
     @Published private(set) var clueProblem = ""
     private var readingJob: Task<Void, Never>?
     /// The lines of a playlist that haven't been searched yet.
@@ -114,7 +115,7 @@ struct SongResult: Identifiable {
     private var finished = 0
     @Published var total = 0
     @Published var check = ""
-    @Published var testing = false
+    @Published var testing = false { didSet { if oldValue && !testing { drainDownloads() } } }
     @Published var checkError = ""
     @Published var collectionError = ""
     /// Makes the question asked before an agent request, once per job. Searches on the web can be allowed for good.
@@ -230,6 +231,15 @@ struct SongResult: Identifiable {
             if case .playlist(let id) = self?.destination, !lists.contains(where: { $0.id == id }) { self?.destination = nil }
         }.store(in: &watching)
         refresh()
+    }
+
+    /// MCP searches share platform caches and cooldowns but never recurse into a selected agent.
+    func searchMusic(_ query: String, sites: Set<Site>, limit: Int, stop: JobCancellation) async throws -> SongMatch {
+        var config = settings.engineConfig
+        config.sites = sites
+        let engine = Engine(cancellation: stop, tools: tools, backend: "", root: collection.folder,
+                            config: config, session: session, report: { _ in })
+        return try await Self.inBackground { try engine.find([(query, nil)], limit: limit)[0] }
     }
 
     /// Work for the player, which goes on beside a search or a download.
@@ -435,6 +445,7 @@ struct SongResult: Identifiable {
             stopping = false
             working = false
             if done { next?() }
+            drainDownloads()
         }
     }
 
@@ -810,7 +821,7 @@ struct SongResult: Identifiable {
 
     // MARK: Download
 
-    private struct Download {
+    struct Download {
         let video: Video
         let query: String
         var origin: Discovery?
@@ -847,8 +858,8 @@ struct SongResult: Identifiable {
 
     /// Download a song that is only noted in the catalog. Without a link to its recording it is searched for first.
     func fetch(_ item: Favorite) {
-        guard !working && !testing else { return }
         if let job = direct(item) { return download([job], fromInput: false) }
+        guard !working && !testing else { return }
         search(for: item, replacing: collection.audio(item) != nil)
     }
 
@@ -912,25 +923,130 @@ struct SongResult: Identifiable {
     /// The song of a line of the list has been downloaded.
     private func isHere(_ line: Int) -> Bool { collection.download(of: results[line].picked?.link) != nil }
 
-    /// `filing` puts the songs of the list on screen into the playlist that was chosen for them.
+    /// The panel, library and every MCP client feed the same serial worker.
+    struct Batch: Identifiable {
+        struct Filing {
+            let destination: Destination
+            let listed: [(line: Int, link: URL)]
+        }
+        enum State: String {
+            case queued, running, completed, partial, failed, cancelled
+            var pending: Bool { self == .queued || self == .running }
+        }
+        let id = UUID()
+        let jobs: [Download]
+        let catalog: URL
+        let folder: URL
+        let fromInput: Bool
+        let filing: Filing?
+        let external: Bool
+        var state = State.queued
+        var completed = 0
+        var failed = 0
+        var tracks = [UUID]()
+        var title: String { (external ? "MCP · " : "") + (jobs.count == 1 ? jobs[0].query : "\(jobs.count) 首") }
+    }
+
+    @Published private(set) var downloads = [Batch]()
+    var pendingDownloads: [Batch] { downloads.filter { $0.state.pending } }
+
+    func enqueueExternal(url: URL?, track: UUID?) throws -> UUID {
+        let job: Download
+        if let track, let item = collection.song(track), let direct = direct(item) {
+            job = direct
+        } else if track == nil, let url, let video = Video(url) {
+            // The same recording may be requested by its canonical URL or its catalog ID.
+            // Only reuse a catalog association if it identifies this exact version.
+            let known = collection.items.first { $0.hasRecording(video.link) }.flatMap(direct)
+            if let known, known.video == video { job = known }
+            else { job = Download(video, query: video.id) }
+        } else { throw Failure("请提供有效的视频链接，或指定已有音源的曲目。") }
+        let missing = tools.missing(for: job.video.site)
+        guard missing.isEmpty else { throw Failure("缺少下载工具 " + missing.joined(separator: "、")) }
+        return try enqueue([job], fromInput: false, filing: false, external: true)
+    }
+
+    func cancelDownload(_ id: UUID) throws {
+        guard let i = downloads.firstIndex(where: { $0.id == id && $0.state.pending }) else { throw Failure("没有这个待处理的任务") }
+        if downloads[i].state == .running { stop() }
+        else { downloads[i].state = .cancelled }
+    }
+
     private func download(_ jobs: [Download], fromInput: Bool = true, filing: Bool = false) {
         guard !jobs.isEmpty else { return }
-        // The whole list goes into a playlist made for it, with the songs of it that were here before. Another one only gets what is ticked.
-        // What was put into it once isn't put back when the user has taken it out.
-        let destination = destination, others: (Int) -> Bool = switch destination {
-        case nil: { _ in false }
+        do { _ = try enqueue(jobs, fromInput: fromInput, filing: filing, external: false) }
+        catch {
+            if fromInput {
+                status = error.localizedDescription
+                entries = [Entry(text:status, file:nil, failed:true)]
+            } else { fetchProblem = error.localizedDescription }
+        }
+    }
+
+    private func enqueue(_ jobs: [Download], fromInput: Bool, filing: Bool, external: Bool) throws -> UUID {
+        guard jobs.count <= settings.maxBatchSize else { throw Failure("一次最多 \(settings.maxBatchSize) 首，请分批添加") }
+        let pending = pendingDownloads
+        // A panel selection may carry playlist order or discovery metadata.
+        // Only plain download requests can reuse an existing job.
+        if !fromInput, jobs.count == 1, let existing = pending.first(where: {
+            $0.catalog == collection.file.url && $0.folder == collection.folder &&
+            $0.jobs.count == 1 && $0.jobs[0].video == jobs[0].video &&
+            ($0.jobs[0].item == jobs[0].item || (external && jobs[0].item == nil))
+        }) { return existing.id }
+        guard pending.count < settings.maxBatchSize else { throw Failure("下载队列已满，请稍后重试") }
+        let batch = Batch(jobs: jobs, catalog: collection.file.url, folder: collection.folder,
+                          fromInput: fromInput, filing: filing ? filingPlan() : nil, external: external)
+        // Bound completed history without dropping queued work.
+        if downloads.count >= 80, let old = downloads.firstIndex(where: { !$0.state.pending }) {
+            downloads.remove(at: old)
+        }
+        downloads.append(batch)
+        drainDownloads()
+        return batch.id
+    }
+
+    private func drainDownloads() {
+        guard !working, !testing, !reading else { return }
+        while let index = downloads.firstIndex(where: { $0.state == .queued }) {
+            let batch = downloads[index]
+            guard batch.catalog == collection.file.url, batch.folder == collection.folder else {
+                downloads[index].state = .cancelled
+                continue
+            }
+            downloads[index].state = .running
+            startDownload(batch)
+            return
+        }
+    }
+
+    /// Capture the chosen playlist and order at submission, before later
+    /// searches or selections can change the visible results.
+    private func filingPlan() -> Batch.Filing? {
+        guard isBatch, let destination else { return nil }
+        let others: (Int) -> Bool = switch destination {
         case .new: isHere
         case .playlist(let id): { [filed = filed[id], ownList] in id == ownList && filed?[$0] == nil && self.isHere($0) }
         }
-        let listed = filing && isBatch && destination != nil
-            ? results.indices.filter { selected.contains($0) || others($0) }.compactMap { index in results[index].picked?.link.map { (line: index, link: $0) } } : []
+        let listed = results.indices.filter { selected.contains($0) || others($0) }.compactMap { index in
+            results[index].picked?.link.map { (line: index, link: $0) }
+        }
+        return Batch.Filing(destination:destination, listed:listed)
+    }
+
+    private func startDownload(_ batch: Batch) {
+        let jobs = batch.jobs, fromInput = batch.fromInput
         run("准备下载…") { engine in
-            guard jobs.count <= self.settings.maxBatchSize else { throw Failure("一次最多 \(self.settings.maxBatchSize) 首，请分批添加") }
             var saved = [Entry](), failed = [Entry]()
             // Stopping keeps what was finished.
             defer {
-                if self.finished > 0 {
-                    self.fileAway(listed.compactMap { song in self.collection.item(for: self.collection.download(of: song.link)).map { (song.line, $0.id) } }, in: destination)
+                if let index = self.downloads.firstIndex(where: { $0.id == batch.id }) {
+                    self.downloads[index].state = self.stopping && saved.count < jobs.count ? .cancelled :
+                        saved.count == jobs.count ? .completed : saved.isEmpty ? .failed : .partial
+                }
+                if self.finished > 0, let filing = batch.filing {
+                    self.fileAway(filing.listed.compactMap { song in
+                        self.collection.item(for:self.collection.download(of:song.link)).map { (song.line, $0.id) }
+                    }, in:filing.destination)
                 }
                 if !fromInput, let problem = failed.first { self.fetchProblem = problem.text + (failed.count > 1 ? " · 共 \(failed.count) 首失败" : "") }
                 if self.results.isEmpty { self.entries = failed + saved }
@@ -942,9 +1058,14 @@ struct SongResult: Identifiable {
                 self.active = job.key
                 self.activeItem = job.item
                 self.failures[job.key] = nil
-                self.status = "正在下载 · " + job.query
+                self.status = (batch.external ? "MCP · " : "") + "正在下载 · " + job.query
                 do {
-                    if let item = job.item { try self.checkFree(job.video.link, for: item) }
+                    if let item = job.item {
+                        guard let current = self.song(item), fromInput || self.direct(current)?.video == job.video else {
+                            throw Failure("曲目已移除或音源已改变")
+                        }
+                        try self.checkFree(job.video.link, for: item)
+                    }
                     let known = job.video.site == .douyin ? try await Self.inBackground { try engine.archived(job.video) } : nil
                     let remote = job.video.site == .douyin && known == nil ? try await self.douyinFile(job.key) : nil
                     // The file gets the names the song has in the catalog.
@@ -954,12 +1075,20 @@ struct SongResult: Identifiable {
                         try engine.archive(job.video, query: job.query, file: remote, discovery: job.discovery, title: title, artist: artist)
                     }
                     await self.collection.sync([CatalogFile.Claim(file: file.canonical, item: job.item, origin: job.origin)])
+                    if batch.external, self.collection.problem != nil || self.collection.scanProblem != nil {
+                        throw Failure("文件已保存，但曲库索引未成功，请在 App 中刷新")
+                    }
                     if job.replacing, let song = self.song(job.item) { try self.replaceVersion(of: song, with: job.video.link, file: file.canonical) }
                     saved.append(Entry(text: file.lastPathComponent, file: file, failed: false))
                     self.finished += 1
-                    self.selected.subtract(self.results.indices.filter { self.results[$0].pick == job.key })
+                    if let i = self.downloads.firstIndex(where: { $0.id == batch.id }) {
+                        self.downloads[i].completed += 1
+                        if let id = self.collection.item(for: file.canonical)?.id { self.downloads[i].tracks.append(id) }
+                    }
+                    if !batch.external { self.selected.subtract(self.results.indices.filter { self.results[$0].pick == job.key }) }
                 } catch {
                     try engine.cancellation.check()
+                    if let i = self.downloads.firstIndex(where: { $0.id == batch.id }) { self.downloads[i].failed += 1 }
                     self.failures[job.key] = error.localizedDescription
                     failed.append(Entry(text: job.query + " · " + error.localizedDescription, file: nil, failed: true))
                 }

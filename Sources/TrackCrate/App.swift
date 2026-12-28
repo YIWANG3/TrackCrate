@@ -9,9 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? fm.removeItem(at: Engine.samples)
         windowManager?.setupMainWindow()
         windowManager?.downloader.collection.load()
+        windowManager?.downloader.mcp.restore()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        windowManager?.downloader.mcp.shutdown()
         try? windowManager?.downloader.collection.saveDrafts()
     }
 
@@ -33,7 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 #if !PANEL_TESTS
-@main struct TrackCrateApp: App {
+@main enum TrackCrateEntry {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--mcp" {
+            MCPStdio().run()
+        } else { TrackCrateApp.main() }
+    }
+}
+
+struct TrackCrateApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var settings: AppSettings
     @StateObject private var downloader: Downloader

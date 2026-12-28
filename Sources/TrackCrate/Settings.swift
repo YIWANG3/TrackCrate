@@ -151,6 +151,7 @@ final class AppSettings: ObservableObject {
 private enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case ai
+    case mcp
     case download
 
     var id: String { rawValue }
@@ -159,6 +160,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "通用"
         case .ai: return "AI 与工具"
+        case .mcp: return "MCP"
         case .download: return "下载与识别"
         }
     }
@@ -167,6 +169,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape.fill"
         case .ai: return "cpu.fill"
+        case .mcp: return "cable.connector"
         case .download: return "waveform"
         }
     }
@@ -189,6 +192,7 @@ struct SettingsView: View {
                     switch tab {
                     case .general: generalTab
                     case .ai: aiTab
+                    case .mcp: MCPSettings(lib: lib, service: lib.mcp)
                     case .download: downloadTab
                     }
                 }
@@ -219,7 +223,7 @@ struct SettingsView: View {
                             Text(item.label)
                                 .font(.system(size: 12.5, weight: active ? .semibold : .regular))
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 9)
                         .frame(height: 28)
                         .contentShape(Rectangle())
                         .foregroundStyle(active ? .primary : .secondary)
@@ -727,5 +731,120 @@ struct AgentMenuItems: View {
             choice("其他 Agent", AgentClient.manual)
         }
         Button("重新检测") { lib.refresh() }
+    }
+}
+// MARK: - Local MCP clients
+
+private struct MCPSettings: View {
+    @ObservedObject var lib: Downloader
+    @ObservedObject var service: MCPService
+    @State private var clients = [MCPClient]()
+    @State private var busy = false
+    @State private var message = ""
+    @State private var failed = false
+
+    private var detail: String {
+        switch service.access {
+        case .ask: "查歌和查看曲库无需确认。下载、取消任务或改动曲库时会在 Mac 上询问。"
+        case .read: "客户端可以查歌、读曲目资料和歌单、看队列，不能下载或修改。"
+        case .direct: "任何可在本机启动 TrackCrate 的程序都能下载、取消任务或修改曲库。删除曲目或整个歌单仍会询问。"
+        }
+    }
+
+    private func refresh(_ client: MCPClient? = nil) {
+        guard !busy else { return }
+        busy = true
+        failed = false
+        message = ""
+        let tools = Tools()
+        Task {
+            if let client {
+                do {
+                    try await Task.detached { try client.apply(install: !client.installed, tools: tools) }.value
+                    if !client.installed { service.setEnabled(true) }
+                    message = "\(client.name) " + (client.installed ? "已移除配置。" : "已写入配置。") + "请重新加载客户端的 MCP 服务或重启客户端。"
+                } catch {
+                    failed = true
+                    message = (error as? Failure)?.message ?? "操作失败，请检查配置文件和读写权限。"
+                }
+            }
+            clients = await Task.detached { MCPClient.discover(tools: tools) }.value
+            busy = false
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        failed = false
+        message = "已复制。手动配置后，请确认上方的本机服务已开启。"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsSectionLabel("本机服务")
+            SettingsCard {
+                SettingRow(title: "启用 MCP Server", subtitle: "仅限本机 · 允许客户端按需启动 TrackCrate") {
+                    Toggle("启用 MCP Server", isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(trackAccent)
+                        .disabled(busy)
+                }
+                SettingsRowDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("访问权限", selection: $service.access) {
+                        ForEach(MCPService.Access.allCases, id: \.self) { access in
+                            Text(access.rawValue).tag(access)
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.segmented)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+            }
+            if !service.issue.isEmpty { Text(service.issue).font(.caption).foregroundStyle(.orange) }
+            HStack {
+                SettingsSectionLabel("本机客户端 · \(clients.count)")
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                GhostButton("重新检测", symbol: "arrow.clockwise") { refresh() }.disabled(busy)
+            }
+            if !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(failed ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !busy && clients.isEmpty {
+                Text("未检测到可配置的客户端，可以在下方复制本地命令。").font(.callout).foregroundStyle(.secondary)
+            } else if !clients.isEmpty {
+                SettingsCard {
+                    ForEach(clients) { client in
+                        if client.id != clients.first?.id { SettingsRowDivider() }
+                        SettingRow(title: client.name, subtitle: client.problem ?? client.file.tildePath,
+                                   monospacedSubtitle: client.problem == nil) {
+                            if client.problem == nil {
+                                if client.installed {
+                                    Text("已配置").font(.caption).foregroundStyle(.secondary).fixedSize()
+                                }
+                                GhostButton(client.installed ? "移除" : service.enabled ? "一键配置" : "配置并开启") {
+                                    refresh(client)
+                                }.disabled(busy)
+                            }
+                        }
+                        .help(client.problem ?? client.file.path)
+                    }
+                }
+            }
+            Text("仅修改所选客户端的用户配置。开启后，客户端可读取当前曲库资料和备注。关闭服务会阻止新请求，已入队的下载会继续。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SettingsSectionLabel("其他本地客户端")
+            SettingsCard {
+                SettingRow(title: "标准输入输出（stdio）", subtitle: "将路径填入 command，参数为 --mcp") {
+                    GhostButton("复制路径") { copy(MCPClient.executable) }
+                    GhostButton("复制 JSON") {
+                        if let config = try? MCPClient.snippet() { copy(config) }
+                    }
+                }
+            }
+        }
+        .onAppear { refresh() }
     }
 }
