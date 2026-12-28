@@ -220,12 +220,24 @@ struct GhostIconButton: View {
 
 private struct BrandIcon: View {
     let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Image(nsImage: NSApp.applicationIconImage)
+        // Use the bundled artwork before macOS adds highlights to the icon tile.
+        let artwork = Image(nsImage: NSImage(named: "TrackCrate") ?? NSApp.applicationIconImage)
             .renderingMode(.original)
             .resizable()
+            .interpolation(.high)
             .frame(width: size, height: size)
+            .scaleEffect(1.7)
+            .clipped()
+
+        // Drop the blackboard while keeping the soft edges of the chalk strokes.
+        artwork
+            .mask {
+                artwork.saturation(0).brightness(0.25).contrast(3).luminanceToAlpha()
+            }
+            .shadow(color: scheme == .light ? .black.opacity(0.38) : .clear, radius: 0.55)
             .accessibilityHidden(true)
     }
 }
