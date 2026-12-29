@@ -356,6 +356,7 @@ struct Inbox: View {
     private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
     /// Songs to tick are on screen, instead of the text they came from.
     private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
+    private var showsResults: Bool { !lib.results.isEmpty && !lib.folded }
 
     var body: some View {
         let hasDrawer = !lib.results.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
@@ -425,7 +426,7 @@ struct Inbox: View {
             Button("好") { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
-        .onExitCommand(perform: !lib.working && (!lib.entries.isEmpty || !lib.results.isEmpty) ? dismissResults : nil)
+        .onExitCommand(perform: !lib.working && (showsResults || lib.results.isEmpty && !lib.entries.isEmpty) ? dismissResults : nil)
         .onChange(of: lib.working) { _, busy in
             if busy { editingLink = false }
             focused = !busy && !listing
@@ -440,7 +441,7 @@ struct Inbox: View {
 
     /// What the lower half shows. Its parts trade places when this changes.
     private var stage: String {
-        let kind = lib.isBatch ? "batch" : !lib.results.isEmpty ? "songs" : !lib.playlist.isEmpty && !lib.working ? "playlist" : !lib.entries.isEmpty ? "entries" : ""
+        let kind = lib.folded ? "folded" : lib.isBatch ? "batch" : !lib.results.isEmpty ? "songs" : !lib.playlist.isEmpty && !lib.working ? "playlist" : !lib.entries.isEmpty ? "entries" : ""
         return kind + (lib.status.isEmpty && lib.tools.missing.isEmpty ? "" : " status")
     }
 
@@ -481,19 +482,20 @@ struct Inbox: View {
                     .padding(.horizontal, 12)
             }
         } else {
-            let direct = lib.active != nil && lib.results.isEmpty
+            let direct = lib.active != nil && !showsResults
             statusRow
                 .padding(.leading, 8).padding(.trailing, 2)
                 .padding(.vertical, direct ? 6 : 0)
                 .downloadProgress(direct ? lib.progress : nil)
                 .padding(.horizontal, 12)
-                .padding(.bottom, lib.results.isEmpty ? 2 : 6)
-            results
+                .padding(.bottom, showsResults ? 6 : 2)
+            if !lib.folded { results }
         }
     }
 
+    /// Results are only put away. An error has nothing to come back for.
     private func dismissResults() {
-        lib.clear()
+        if lib.results.isEmpty { lib.clear() } else { lib.folded = true }
         focused = true
     }
 
@@ -610,7 +612,7 @@ struct Inbox: View {
                     .help(lib.status)
             }
             Spacer()
-            if lib.active != nil && lib.results.isEmpty {
+            if lib.active != nil && !showsResults {
                 DownloadMeter(progress: lib.progress)
                     .padding(.trailing, 8)
             }
@@ -628,8 +630,11 @@ struct Inbox: View {
                 }
             }
             if !lib.working && !lib.results.isEmpty {
-                GhostButton("收起结果", action: dismissResults)
-                    .fixedSize()
+                GhostButton(lib.folded ? "展开结果" : "收起结果", expanded: !lib.folded) {
+                    if lib.folded { lib.folded = false } else { dismissResults() }
+                }
+                .fixedSize()
+                .help(lib.folded ? "结果还在，不会重新搜索" : "结果会留着，随时可以展开 (Esc)")
             }
         }
         .font(TrackFont.detail)
@@ -857,7 +862,7 @@ struct Inbox: View {
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .disabled(!lib.canSubmit)
                         .fixedSize()
-                        .help(listing ? lib.action : lib.action + " (↩)")
+                        .help(listing ? lib.action : lib.reopens ? "关键词没变，展开上次的结果 (↩)" : lib.action + " (↩)")
                 }
             }
         }

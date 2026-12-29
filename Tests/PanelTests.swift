@@ -421,6 +421,9 @@ struct PanelTests {
             model.status = "1 个版本"
         }
         precondition(shown > folded + 90)
+        let away = travel("Putting away") { model.folded = true }
+        precondition(away > folded + 20 && away < shown - 50, "One line stays, \(folded) \(away) \(shown)")
+        precondition(travel("Coming back") { model.folded = false } == shown)
         precondition(travel("Clearing") { model.clear() } == folded, "Nothing stays of the results")
         let unfolded = travel("Conditions") { manager.optionsExpanded = true }
         precondition(unfolded > folded + 90 && unfolded < 420)

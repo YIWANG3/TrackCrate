@@ -55,6 +55,7 @@ struct SongResult: Identifiable {
     @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
         didSet {
             if backend != oldValue {
+                if !working && !results.isEmpty { outdated = true }
                 stopWebSearch()
                 check = ""
                 checkError = ""
@@ -70,6 +71,7 @@ struct SongResult: Identifiable {
     }
     @Published var options = SearchOptions(sites: SearchOptions.sites(without: UserDefaults.standard.stringArray(forKey: "skippedSites") ?? [])) {
         didSet {
+            if options != oldValue && !working && !results.isEmpty { outdated = true }
             guard options.sites != oldValue.sites else { return }
             // A site that is added later starts ticked.
             UserDefaults.standard.set(Site.searched.filter { !options.sites.contains($0) }.map(\.rawValue), forKey: "skippedSites")
@@ -106,6 +108,10 @@ struct SongResult: Identifiable {
     /// The results are songs the user didn't name. They are listened to and downloaded one by one,
     /// like the versions of a single song.
     @Published var offered = false
+    /// The results are put away, and come back with one click instead of another search.
+    @Published var folded = false
+    /// The conditions have changed since these results were found.
+    private var outdated = false
     /// The chosen lines of `playlist`, or songs of a batch.
     @Published var selected = Set<Int>()
     @Published var status = ""
@@ -168,7 +174,9 @@ struct SongResult: Identifiable {
     /// A link to a playlist on YouTube, which says exactly which videos are in it.
     var isPlaylistLink: Bool { Engine.playlistID(input) != nil }
     var isPlaylist: Bool { isPlaylistLink || Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
-    var isBatch: Bool { !offered && results.count > 1 || fromList && !results.isEmpty }
+    var isBatch: Bool { !folded && (!offered && results.count > 1 || fromList && !results.isEmpty) }
+    /// The button brings back what it has found for the same words and conditions.
+    var reopens: Bool { folded && !outdated }
     struct Candidate: Identifiable {
         let song: Song
         /// Shown while the pointer rests on it.
@@ -442,6 +450,8 @@ struct SongResult: Identifiable {
         startFiling()
         fromList = false
         offered = false
+        folded = false
+        outdated = false
         playlistInfo = nil
         playlistName = ""
     }
@@ -565,9 +575,11 @@ struct SongResult: Identifiable {
 
     // MARK: Search
 
-    /// The panel's one button. What it does is what `action` says.
+    /// The panel's one button. What it does is what `action` says, unless it `reopens` the results.
     func submit() {
         guard isReady, !working, !testing, !reading else { return }
+        if reopens { return folded = false }
+        if folded { clear() }
         if isBatch {
             download(selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } }, filing: true)
         } else if !playlist.isEmpty {
@@ -674,6 +686,8 @@ struct SongResult: Identifiable {
     /// Text on screen is recognized roughly, so those lines wait for a look before they are searched.
     func readPlaylist(frames: Bool = false) {
         stopWebSearch()
+        folded = false
+        outdated = false
         let text = input, limit = settings.maxBatchSize
         if let id = Engine.playlistID(text) {
             return run("正在读取歌单…") { engine in
@@ -777,6 +791,7 @@ struct SongResult: Identifiable {
         if web.isEmpty, own == nil, let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
         finished = true
         failures = [:]
+        outdated = false
         results = zip(requests, reply.songs).map { request, match in
             var result = request
             result.songs = match.checked ? match.songs : options.ordered(match.songs, for: request.query)

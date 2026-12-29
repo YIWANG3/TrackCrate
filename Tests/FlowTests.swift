@@ -111,10 +111,32 @@ func checkFlow(settings: AppSettings) throws {
     precondition(model.status.hasPrefix("已下载 1 首") && library.items.count == 3 && lines(requests) == 0)
     print("PASS: a search lists versions, only the chosen one is downloaded, the agent is never asked to compare them")
 
+    // Results that were put away come back without another search, as long as nothing else is asked for.
+    let kept = model.results[0].id, looked = lines(searches)
+    model.folded = true
+    precondition(model.reopens && model.action == "搜索" && model.canSubmit)
+    model.submit()
+    precondition(!model.working && !model.folded && model.results[0].id == kept && model.results[0].songs.count == 8 && lines(searches) == looked)
+    model.submit()
+    finish("search again")
+    precondition(model.results.count == 1 && model.results[0].id != kept, "Without folding the button searches anew")
+    let second = model.results[0].id
+    model.options.version = .live
+    model.folded = true
+    precondition(!model.reopens)
+    model.submit()
+    finish("other conditions")
+    precondition(!model.folded && model.results.count == 1 && model.results[0].id != second, "Other conditions need another search")
+    model.options.version = .any
+    model.folded = true
+    model.note = "Song1 x"
+    precondition(model.results.isEmpty && !model.folded && !model.reopens, "Other words start over")
+
     // A noted song is downloaded into its own entry, by link or after a search.
+    let earlier = lines(searches)
     model.fetch(library.items.first { $0.id == noted }!)
     finish("noted song")
-    precondition(library.items.count == 3 && library.items.allSatisfy { library.audio($0) != nil } && lines(searches) == 1)
+    precondition(library.items.count == 3 && library.items.allSatisfy { library.audio($0) != nil } && lines(searches) == earlier)
     let apple = try library.add([Favorite(title: "Song7", artist: "Iris", recording: URL(string: "https://music.apple.com/us/song/morning/111"))])
     model.fetch(library.items[0])
     finish("search for a noted song")
@@ -188,6 +210,10 @@ func checkFlow(settings: AppSettings) throws {
     try Data(#"{"songs":[{"id":"S1","picks":["vid0011___4"],"certain":true},{"id":"S2","picks":["vid0012___9"]},{"id":"S3","picks":[]}]}"#.utf8).write(to: answer)
     submit("00:10 Song11\n01:20 Song12\n02:30 Song13\n03:40 Broken")
     precondition(model.playlist.isEmpty && model.results.map(\.pick) == ["vid0011___4", "vid0012___9", nil, nil] && lines(requests) == 1)
+    model.folded = true
+    precondition(!model.isBatch && model.reopens && model.action != "下载 2 首" && !model.submitsDownload, "What is out of sight isn't downloaded")
+    model.submit()
+    precondition(!model.working && model.isBatch && lines(requests) == 1, "The list is back as it was")
     precondition(model.selected == [0, 1] && model.action == "下载 2 首" && model.results[3].failure != nil && model.results.map(\.certain) == [true, false, false, false])
     model.submit()
     finish("batch")
