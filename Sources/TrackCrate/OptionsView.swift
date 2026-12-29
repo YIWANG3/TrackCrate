@@ -10,18 +10,17 @@ struct OptionsView: View {
 
     let expanded: Bool
     @State private var height: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         controls
             .padding(.horizontal, 22)
             .padding(.top, 4)
-            .padding(.bottom, 8)
+            .padding(.bottom, 12)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .modifier(PanelReveal(height: expanded ? height : 0))
             .opacity(expanded ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
+            .moves(with: expanded)
             .disabled(!expanded)
             .allowsHitTesting(expanded)
             .accessibilityHidden(!expanded)
@@ -154,11 +153,14 @@ struct ChipStyle: ButtonStyle {
         configuration.label
             .font(TrackFont.detail)
             .foregroundStyle(selected ? .primary : .secondary)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .frame(height: 24)
-            .background(Color.ink.opacity(selected ? 0.1 : 0), in: .rect(cornerRadius: 6))
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .background(Color.ink.opacity(selected ? 0.11 : 0), in: .capsule)
+            .contentShape(.capsule)
+            .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .moves(Motion.fade, with: selected)
+            .moves(Motion.press, with: configuration.isPressed)
             .pointerStyle(.link)
     }
 }

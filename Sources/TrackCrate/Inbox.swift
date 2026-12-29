@@ -76,8 +76,8 @@ private struct NotchContainer: View {
         .clipShape(shape)
         .overlay(shape.stroke(Color.white.opacity(expanded ? 0.09 : 0), lineWidth: 0.5).allowsHitTesting(false))
         .shadow(color: Color.black.opacity(expanded ? 0.48 : 0), radius: expanded ? 22 : 0, x: 0, y: 10)
-        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: expanded)
-        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: lib.working)
+        .moves(Motion.content, with: expanded)
+        .moves(with: lib.working)
         .onHover { hovering in
             onHoverChanged(hovering)
         }
@@ -146,7 +146,6 @@ struct GhostButton: View {
     var expanded: Bool?
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     init(_ title: String, symbol: String? = nil, expanded: Bool? = nil, action: @escaping () -> Void) {
@@ -169,19 +168,32 @@ struct GhostButton: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
+                        .moves(with: expanded)
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .frame(height: 28)
             .foregroundStyle(hover ? .primary : .secondary)
-            .background(Color.ink.opacity(hover && isEnabled ? 0.05 : 0), in: .rect(cornerRadius: 7))
-            .contentShape(Rectangle())
+            .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .capsule)
+            .contentShape(.capsule)
+            .moves(Motion.hover, with: hover)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .pointerStyle(isEnabled ? .link : .default)
         .onHover { hover = $0 }
+    }
+}
+
+/// Gives a little under the pointer.
+struct PressStyle: ButtonStyle {
+    var scale = 0.95
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !Motion.reduced ? scale : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .moves(Motion.press, with: configuration.isPressed)
     }
 }
 
@@ -189,6 +201,8 @@ struct GhostIconButton: View {
     let symbol: String
     let help: String
     var size: CGFloat = 14
+    /// On a round piece of glass.
+    var round = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hover = false
@@ -197,12 +211,15 @@ struct GhostIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .medium))
-                .frame(width: 28, height: 28)
+                .contentTransition(.symbolEffect(.replace))
+                .moves(Motion.fade, with: symbol)
+                .frame(width: round ? 32 : 28, height: round ? 32 : 28)
                 .foregroundStyle(hover ? .primary : .secondary)
-                .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .rect(cornerRadius: 7))
-                .contentShape(Rectangle())
+                .background(Color.ink.opacity(hover && isEnabled ? 0.07 : 0), in: .circle)
+                .contentShape(.circle)
+                .moves(Motion.hover, with: hover)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.9))
         .pointerStyle(isEnabled ? .link : .default)
         .help(help)
         .accessibilityLabel(help)
@@ -227,12 +244,15 @@ struct BrandIcon: View {
 
 struct PanelButtonStyle: ButtonStyle {
     var prominent = false
+    /// On a piece of glass of its own, for the controls that float over the content.
+    var glass = false
 
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent, glass: glass) }
 
     private struct Face: View {
         let configuration: Configuration
         let prominent: Bool
+        let glass: Bool
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.controlSize) private var size
         @State private var hover = false
@@ -245,12 +265,21 @@ struct PanelButtonStyle: ButtonStyle {
                 .foregroundStyle(filled ? Color.onInk : isEnabled ? .ink : .inkSecondary)
                 .padding(.horizontal, size == .small ? 9 : 12)
                 .frame(height: size == .small ? 26 : 30)
-                .background(Color.ink.opacity(filled ? (hover ? 0.9 : 1) : hover && isEnabled ? 0.065 : 0), in: .rect(cornerRadius: 9))
-                .contentShape(.rect(cornerRadius: 9))
-                .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
+                .background(Color.ink.opacity(filled ? (hover ? 0.88 : 1) : hover && isEnabled ? 0.07 : 0), in: .capsule)
+                .contentShape(.capsule)
+                .modifier(Pane(shown: glass && !filled))
+                .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
+                .opacity(configuration.isPressed ? 0.8 : isEnabled ? 1 : 0.6)
+                .moves(Motion.hover, with: hover)
+                .moves(Motion.press, with: configuration.isPressed)
                 .pointerStyle(isEnabled ? .link : .default)
                 .onHover { hover = $0 }
         }
+    }
+
+    private struct Pane: ViewModifier {
+        let shown: Bool
+        @ViewBuilder func body(content: Content) -> some View { if shown { content.controlGlass() } else { content } }
     }
 }
 
@@ -337,45 +366,42 @@ struct Inbox: View {
                 .padding(.leading, 15)
                 .padding(.trailing, 16)
                 .padding(.vertical, 6)
-            if !listing && !lib.options.evidence.isEmpty {
-                HStack {
-                    Button(action: lib.removeImage) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "photo.badge.plus")
-                            Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
-                            Image(systemName: "minus")
-                        }
+            // Every part follows its own height, and the panel their sum.
+            Growing {
+                VStack(spacing: 0) {
+                    if !listing && !lib.options.evidence.isEmpty { imageChip.transition(.opacity) }
+                    if let target = lib.target {
+                        TargetChip(target: target) { lib.dropTarget() }
+                            .disabled(lib.working)
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, 5)
+                            .transition(.opacity)
                     }
-                    .buttonStyle(ChipStyle(selected: true))
-                    .accessibilityLabel("移除图片")
-                    .accessibilityValue(lib.options.evidence)
-                    .help(lib.options.evidence)
-                    .disabled(lib.working || lib.reading)
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 20).padding(.bottom, 6)
+                .moves(Motion.fade, with: lib.options.evidence.isEmpty)
+                .moves(Motion.fade, with: lib.target == nil)
             }
-            if let target = lib.target {
-                TargetChip(target: target) { lib.dropTarget() }
-                    .disabled(lib.working)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 5)
+            OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded && !listing)
+            Growing { ZStack { if !listing { actions.transition(.opacity) } }.moves(Motion.fade, with: listing) }
+            Growing {
+                VStack(spacing: 0) {
+                    if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                                .fill(Color.ink.opacity(0.14))
+                                .frame(height: 1 / displayScale)
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 12)
+                            response
+                                .padding(.bottom, listing ? 5 : 10)
+                        }
+                        .transition(.opacity)
+                    }
+                }
+                .moves(with: stage)
             }
-            if !listing {
-                OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded)
-            }
-            if !listing { actions }
-            if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
-                Rectangle()
-                    .fill(Color.ink.opacity(0.14))
-                    .frame(height: 1 / displayScale)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-                response
-                    .padding(.bottom, listing ? 5 : 10)
-            }
-            if listing { actions }
-            PlayerBar(player: player)
+            Growing { ZStack { if listing { actions.transition(.opacity) } }.moves(Motion.fade, with: listing) }
+            Growing { PlayerBar(player: player) }
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -411,6 +437,31 @@ struct Inbox: View {
         .onChange(of: settings.maxBatchSize) { _, cap in
             if lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
         }
+    }
+
+    /// What the lower half shows. Its parts trade places when this changes.
+    private var stage: String {
+        let kind = lib.isBatch ? "batch" : !lib.results.isEmpty ? "songs" : !lib.playlist.isEmpty && !lib.working ? "playlist" : !lib.entries.isEmpty ? "entries" : ""
+        return kind + (lib.status.isEmpty && lib.tools.missing.isEmpty ? "" : " status")
+    }
+
+    private var imageChip: some View {
+        HStack {
+            Button(action: lib.removeImage) {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo.badge.plus")
+                    Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
+                    Image(systemName: "minus")
+                }
+            }
+            .buttonStyle(ChipStyle(selected: true))
+            .accessibilityLabel("移除图片")
+            .accessibilityValue(lib.options.evidence)
+            .help(lib.options.evidence)
+            .disabled(lib.working || lib.reading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 6)
     }
 
     private var actions: some View {
@@ -459,7 +510,7 @@ struct Inbox: View {
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle(scale: 0.92))
             .pointerStyle(.link)
             .help("我的曲库")
             .accessibilityLabel("我的曲库")
@@ -530,11 +581,14 @@ struct Inbox: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(height: lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30))
+                .frame(height: inputHeight)
+                .moves(with: inputHeight)
             }
         }
         .disabled(lib.working)
     }
+
+    private var inputHeight: CGFloat { lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30) }
 
     private var statusRow: some View {
         HStack(spacing: 8) {
@@ -552,6 +606,8 @@ struct Inbox: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .contentTransition(.opacity)
+                    .moves(Motion.fade, with: lib.status)
                     .help(lib.status)
             }
             Spacer()
@@ -614,8 +670,10 @@ struct Inbox: View {
                         } choose: {
                             lib.download(song)
                         }
+                        .transition(.arrive)
                     }
                 }
+                .moves(with: candidates.map(\.id))
             }
             .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
@@ -755,9 +813,10 @@ struct Inbox: View {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: 28)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .contentShape(.capsule)
+                .controlGlass()
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .fixedSize()
@@ -773,6 +832,8 @@ struct Inbox: View {
                     wm.optionsExpanded.toggle()
                 }
                 .fixedSize()
+                .padding(1)
+                .controlGlass()
                 .keyboardShortcut("j", modifiers: .command)
                 .help((wm.optionsExpanded ? "收起条件" : "选来源、版本或添加图片") + " (⌘J)")
                 .accessibilityValue(wm.optionsExpanded ? "已展开" : "已收起")

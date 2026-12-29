@@ -146,17 +146,12 @@ struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @State private var tab: SettingsTab = .general
     @Namespace private var appearanceNamespace
+    @Namespace private var marks
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-            VStack(alignment: .leading, spacing: 0) {
-                Text(tab.label)
-                    .font(TrackFont.heading)
-                    .allowsHitTesting(false)
-                    .padding(.horizontal, 20)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background { WindowDragArea() }
+            sidebar.onGlass()
+            ZStack {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         switch tab {
@@ -170,11 +165,27 @@ struct SettingsView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 22)
                 }
+                .safeAreaInset(edge: .top, spacing: 0) { title }
                 .id(tab)
+                .transition(.asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity.animation(.easeOut(duration: 0.07))))
             }
+            .moves(with: tab)
+            .contentSheet(depth: settings.depth)
+            .zIndex(1)
         }
         .frame(minWidth: 670, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-        .panelGlass(depth: settings.depth)
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+        .panelGlass(depth: settings.depth, cover: Surface.side)
+    }
+
+    private var title: some View {
+        Text(tab.label)
+            .font(TrackFont.heading)
+            .allowsHitTesting(false)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background { WindowDragArea() }
+            .background { HeaderFade(depth: settings.depth) }
     }
 
     /// The same column as in the library window, below the window's buttons.
@@ -182,13 +193,13 @@ struct SettingsView: View {
         VStack(spacing: 2) {
             WindowDragArea().frame(height: 51)
             ForEach(SettingsTab.allCases) { item in
-                SidebarRow(title: item.label, symbol: item.symbol, selected: tab == item) { tab = item }
+                SidebarRow(title: item.label, symbol: item.symbol, selected: tab == item, marks: marks) { tab = item }
             }
             WindowDragArea()
         }
         .padding(.horizontal, 10)
-        .frame(width: 170)
-        .background { Rectangle().fill(Color.ink.opacity(0.035)) }
+        .frame(width: 176)
+        .moves(with: tab)
     }
 
     // MARK: - General Tab
@@ -201,11 +212,7 @@ struct SettingsView: View {
                     WindowModeCard(
                         mode: mode,
                         selected: settings.windowMode == mode
-                    ) {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            settings.windowMode = mode
-                        }
-                    }
+                    ) { Motion.run { settings.windowMode = mode } }
                 }
             }
 
@@ -251,9 +258,9 @@ struct SettingsView: View {
                             .pointerStyle(.link)
                         }
                     }
-                    .padding(2)
-                    .background(Color.ink.opacity(0.05), in: .capsule)
-                    .animation(.easeOut(duration: 0.14), value: settings.appearance)
+                    .padding(3)
+                    .controlGlass(interactive: false)
+                    .moves(with: settings.appearance)
                 }
 
                 SettingsRowDivider()
@@ -279,18 +286,8 @@ struct SettingsView: View {
                         ForEach([10, 20, 30, 50, 100], id: \.self) { count in
                             Button("\(count) 首") { settings.maxBatchSize = count }
                         }
-                    } label: {
-                        Text("\(settings.maxBatchSize) 首")
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: "\(settings.maxBatchSize) 首") }
+                    .settingsMenu()
                 }
 
                 SettingsRowDivider()
@@ -313,16 +310,8 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Menu {
                             AgentMenuItems(lib: lib)
-                        } label: {
-                            Text(lib.agentTitle)
-                                .font(TrackFont.emphasis)
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 6)
-                                .frame(height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
+                        } label: { MenuFace(title: lib.agentTitle) }
+                        .settingsMenu()
                         .disabled(lib.testing || lib.working)
 
                         Button(lib.check.isEmpty ? "检查登录" : lib.check) { lib.test() }
@@ -338,18 +327,8 @@ struct SettingsView: View {
                         ForEach([60, 120, 150, 240, 300], id: \.self) { sec in
                             Button("\(sec) 秒") { settings.cliTimeout = Double(sec) }
                         }
-                    } label: {
-                        Text("\(Int(settings.cliTimeout)) 秒")
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: "\(Int(settings.cliTimeout)) 秒") }
+                    .settingsMenu()
                 }
             }
 
@@ -420,18 +399,8 @@ struct SettingsView: View {
                         ForEach([3, 6, 10, 15], id: \.self) { sec in
                             Button("每 \(sec) 秒") { settings.ocrInterval = sec }
                         }
-                    } label: {
-                        Text("每 \(settings.ocrInterval) 秒")
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: "每 \(settings.ocrInterval) 秒") }
+                    .settingsMenu()
                 }
 
                 SettingsRowDivider()
@@ -441,18 +410,8 @@ struct SettingsView: View {
                         ForEach([15, 30, 60, 120], id: \.self) { mins in
                             Button("\(mins) 分钟") { settings.ocrMaxMinutes = mins }
                         }
-                    } label: {
-                        Text("\(settings.ocrMaxMinutes) 分钟")
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: "\(settings.ocrMaxMinutes) 分钟") }
+                    .settingsMenu()
                 }
 
                 SettingsRowDivider()
@@ -462,17 +421,8 @@ struct SettingsView: View {
                         ForEach(OCRRegion.allCases) { region in
                             Button(region.label) { settings.ocrRegion = region }
                         }
-                    } label: {
-                        Text(settings.ocrRegion.label)
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: settings.ocrRegion.label) }
+                    .settingsMenu()
                 }
             }
         }
@@ -482,8 +432,6 @@ struct SettingsView: View {
 // MARK: - Settings Components
 
 private struct GlassSwitch: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             let on = configuration.isOn
@@ -513,7 +461,7 @@ private struct GlassSwitch: ToggleStyle {
                         .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
                         .offset(x: on ? 8.5 : -8.5)
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: on)
+                .moves(Motion.press, with: on)
                 .frame(width: 44, height: 28)
                 .contentShape(Rectangle())
         }
@@ -580,16 +528,17 @@ private struct CopyAction: View {
         let symbol = result.map { $0 ? "checkmark" : "exclamationmark.triangle" } ?? "doc.on.doc"
         Button { result = DependencyClipboard.copy(text) } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
+                Image(systemName: symbol).contentTransition(.symbolEffect(.replace))
                 if !iconOnly { Text(title) }
             }
             .font(TrackFont.detail)
             .foregroundStyle(iconOnly && result == nil ? .secondary : .primary)
             .frame(width: iconOnly ? 28 : 108, height: 28)
-            .background(Color.ink.opacity(iconOnly ? 0 : 0.065), in: .rect(cornerRadius: 8))
-            .contentShape(Rectangle())
+            .background(Color.ink.opacity(iconOnly ? 0 : 0.065), in: .capsule)
+            .contentShape(.capsule)
+            .moves(Motion.fade, with: result)
         }
-        .buttonStyle(.plain).pointerStyle(.link)
+        .buttonStyle(PressStyle()).pointerStyle(.link)
         .fixedSize().help(result == nil ? text : title)
         .accessibilityLabel(title)
         .task(id: result) {
@@ -732,9 +681,34 @@ private struct WindowModeCard: View {
                     .stroke(Color.ink.opacity(selected ? 0.45 : 0), lineWidth: 1.2)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.985))
+        .moves(Motion.hover, with: hover)
+        .moves(with: selected)
         .pointerStyle(.link)
         .onHover { hover = $0 }
+    }
+}
+
+/// What a menu in a row of the settings is set to.
+private struct MenuFace: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).monospacedDigit().font(TrackFont.emphasis)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .contentShape(.capsule)
+        .controlGlass()
+    }
+}
+
+private extension View {
+    func settingsMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().pointerStyle(.link)
     }
 }
 

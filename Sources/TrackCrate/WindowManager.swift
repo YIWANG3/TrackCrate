@@ -82,6 +82,8 @@ final class LiquidPanel: NSPanel {
         ignoresMouseEvents = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // The system's own way of letting a window appear and go.
+        animationBehavior = .utilityWindow
     }
 
     /// Where a window can still be dragged by its header: below the menu bar, on a screen that is there.
@@ -377,9 +379,7 @@ final class WindowManager: ObservableObject {
         retractTask?.cancel()
         panel.ignoresMouseEvents = false
         if !notchExpanded {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                notchExpanded = true
-            }
+            Motion.run(Motion.content) { notchExpanded = true }
         }
         positionNotchCanvas()
         panel.orderFrontRegardless()
@@ -392,9 +392,7 @@ final class WindowManager: ObservableObject {
         downloader.player.stopPreview()
         optionsExpanded = false
         if notchExpanded {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                notchExpanded = false
-            }
+            Motion.run { notchExpanded = false }
         }
         panel.ignoresMouseEvents = true
         positionNotchCanvas()

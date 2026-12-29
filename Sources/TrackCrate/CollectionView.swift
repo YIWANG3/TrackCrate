@@ -19,6 +19,12 @@ struct CollectionView: View {
     @State private var reversed = false
     @State private var sorted = SortedEntries()
     @AppStorage("libraryInfo") private var showsInfo = false
+    @AppStorage("librarySidebar") private var sidebarWidth = Self.usualSidebar
+    @AppStorage("libraryInfoWidth") private var infoWidth = Self.usualInfo
+    @Namespace private var marks
+    static let usualSidebar = 200.0, usualInfo = 268.0
+    /// What the songs need at least beside the panels.
+    private static let list = 380.0
     @FocusState private var filterFocused: Bool
 
     private var current: Favorite? {
@@ -33,42 +39,49 @@ struct CollectionView: View {
     private func canFetch(_ item: Favorite) -> Bool { canDownload || (canQueue && model.isDirect(item)) }
 
     var body: some View {
-        let bar = PlayerBar(player: player)
-        ZStack(alignment: .bottom) {
-            GeometryReader { space in
-                // Keep the song list usable when there is only room for one side panel.
-                let both = space.size.width >= 860
-                HStack(spacing: 0) {
-                    let showSidebar = !showsInfo || both || renaming != nil
-                    if showSidebar {
-                        sidebar
-                            .padding(.bottom, bar.reservedHeight)
-                            .frame(width: space.size.width < 800 ? 174 : 188)
-                            .background { Rectangle().fill(Color.ink.opacity(0.035)) }
-                    }
-                    VStack(spacing: 0) {
-                        let list = rows
-                        header(list)
-                            .padding(.leading, showSidebar ? 0 : 74)
-                        if let problem = library.problem ?? library.scanProblem { notice(problem) }
-                        HStack(spacing: 0) {
-                            GeometryReader { songs(list, width: $0.size.width) }
-                                .padding(.bottom, bar.reservedHeight)
-                            if showsInfo && (both || renaming == nil) {
-                                inspector
-                                    .padding(.bottom, bar.reservedHeight)
-                                    .frame(width: 268)
-                                    .background(Color.ink.opacity(0.035), in: .rect(topLeadingRadius: 14))
-                            }
+        GeometryReader { space in
+            // Keep the song list usable when there is only room for one side panel.
+            let width = Double(space.size.width), both = width - Self.usualSidebar - Self.usualInfo >= Self.list
+            let showSidebar = !showsInfo || both || renaming != nil, showInfo = showsInfo && (both || renaming == nil)
+            let widest = width - Self.list, info = min(infoWidth, widest - (showSidebar ? Self.usualSidebar : 0))
+            let side = min(sidebarWidth, widest - (showInfo ? info : 0))
+            HStack(spacing: 0) {
+                if showSidebar {
+                    sidebar
+                        .frame(width: side)
+                        .onGlass()
+                        .geometryGroup()
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                content(beside: showSidebar)
+                    .contentSheet(depth: settings.depth, leading: showSidebar, trailing: showInfo)
+                    .overlay(alignment: .leading) {
+                        if showSidebar {
+                            WidthHandle(width: Binding(get: { side }, set: { sidebarWidth = $0 }), range: 164...max(164, min(340, widest - (showInfo ? info : 0))),
+                                        usual: Self.usualSidebar, label: "侧栏宽度").offset(x: -6)
                         }
                     }
+                    .overlay(alignment: .trailing) {
+                        if showInfo {
+                            WidthHandle(width: Binding(get: { info }, set: { infoWidth = $0 }), range: 236...max(236, min(400, widest - (showSidebar ? side : 0))),
+                                        usual: Self.usualInfo, leading: false, label: "歌曲信息宽度").offset(x: 6)
+                        }
+                    }
+                    .zIndex(1)
+                if showInfo {
+                    inspector(width: info)
+                        .frame(width: info)
+                        .onGlass()
+                        .geometryGroup()
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            bar
+            .moves(with: showSidebar)
+            .moves(with: showInfo)
         }
         .frame(minWidth: 720, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .clipShape(.rect(cornerRadius: 24, style: .continuous))
-        .panelGlass(depth: settings.depth)
+        .panelGlass(depth: settings.depth, cover: Surface.side)
         .buttonStyle(PanelButtonStyle())
         .tint(Color.ink)
         .alert("操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -119,6 +132,25 @@ struct CollectionView: View {
         .background(Color.warning.opacity(0.06))
     }
 
+    /// The songs scroll below the header and the player, which float on top of them.
+    private func content(beside sidebar: Bool) -> some View {
+        let list = rows, bar = PlayerBar(player: player)
+        return GeometryReader { space in
+            songs(list)
+                .arrives(with: library.scope)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        header(list).padding(.leading, sidebar ? 0 : 74)
+                        if let problem = library.problem ?? library.scanProblem { notice(problem) }
+                        if !list.isEmpty || openList != nil { controls(list, short: space.size.width < 460) }
+                    }
+                    .background { HeaderFade(depth: settings.depth) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bar.reservedHeight) }
+        }
+        .overlay(alignment: .bottom) { bar }
+    }
+
     // MARK: Header
 
     private func header(_ list: [LibraryEntry]) -> some View {
@@ -129,17 +161,29 @@ struct CollectionView: View {
                     .allowsHitTesting(false)
             }
             let title = openList?.name ?? (library.scope == .missing ? "未下载" : "全部歌曲")
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(TrackFont.heading).lineLimit(1).help(title)
-                Text(summary(list)).font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary)
+            ZStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(TrackFont.heading).lineLimit(1).help(title)
+                    Text(summary(list)).font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                }
+                .id(library.scope)
+                .transition(.swap)
             }
+            .moves(Motion.panel, with: library.scope)
+            .moves(Motion.fade, with: list.count)
             .allowsHitTesting(false)
             Spacer(minLength: 6)
             if library.syncing { ProgressView().controlSize(.small) }
             DownloadQueueMenu(lib: model)
-            filter
-            GhostIconButton(symbol: showsInfo ? "info.circle.fill" : "info.circle", help: showsInfo ? "收起歌曲信息 (⌘I)" : "显示歌曲信息 (⌘I)") { showsInfo.toggle() }
-                .keyboardShortcut("i")
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 8) {
+                    filter
+                    GhostIconButton(symbol: showsInfo ? "info.circle.fill" : "info.circle", help: showsInfo ? "收起歌曲信息 (⌘I)" : "显示歌曲信息 (⌘I)", round: true) { showsInfo.toggle() }
+                        .keyboardShortcut("i")
+                        .controlGlass(in: .circle)
+                }
+            }
         }
         .padding(.leading, 22).padding(.trailing, 14)
         .frame(height: 80)
@@ -153,10 +197,11 @@ struct CollectionView: View {
                 .font(TrackFont.body).focused($filterFocused)
                 .onExitCommand { library.filter = "" }
         }
-        .padding(.horizontal, 10)
-        .frame(minWidth: 120, idealWidth: 180, maxWidth: 208, minHeight: 30)
-        .background(Color.ink.opacity(filterFocused ? 0.085 : 0.05), in: .rect(cornerRadius: 9))
-        .contentShape(Rectangle())
+        .padding(.horizontal, 11)
+        .frame(minWidth: 116, idealWidth: 180, maxWidth: filterFocused || !library.filter.isEmpty ? 220 : 168, minHeight: 32)
+        .contentShape(.capsule)
+        .controlGlass(interactive: false)
+        .moves(with: filterFocused)
         .onTapGesture { filterFocused = true }
         .background {
             Button("") { filterFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
@@ -173,9 +218,9 @@ struct CollectionView: View {
                 CatalogMenu(library: library, busy: model.working)
             }
             .padding(.leading, 7).padding(.bottom, 8)
-            SidebarRow(title: "歌曲", symbol: nil, selected: library.scope == .all) { library.scope = .all }
+            SidebarRow(title: "歌曲", symbol: nil, selected: library.scope == .all, marks: marks) { library.scope = .all }
             SidebarRow(title: "未下载", symbol: "arrow.down.circle", count: library.missingCount,
-                       selected: library.scope == .missing) { library.scope = .missing }
+                       selected: library.scope == .missing, marks: marks) { library.scope = .missing }
             HStack {
                 Text("歌单").font(TrackFont.detail).foregroundStyle(.secondary)
                 Spacer()
@@ -200,11 +245,12 @@ struct CollectionView: View {
                                     if let problem { failure = problem }
                                 }
                             } else {
-                                SidebarRow(title: list.name, symbol: nil, selected: library.scope == .playlist(list.id)) {
+                                SidebarRow(title: list.name, symbol: nil, selected: library.scope == .playlist(list.id), marks: marks) {
                                     library.scope = .playlist(list.id)
                                 } drop: { ids in
                                     attempt { try library.put(ids, in: list.id) }
                                 }
+                                .transition(.arrive)
                                 .contextMenu {
                                     Button("重命名…") { renaming = list.id }
                                     Button("删除歌单…", role: .destructive) { deletingList = list }
@@ -212,6 +258,7 @@ struct CollectionView: View {
                             }
                         }
                     }
+                    .moves(with: library.playlists.map(\.id))
                 }
                 .onChange(of: renaming, initial: true) {
                     if let renaming { proxy.scrollTo(renaming) }
@@ -234,6 +281,7 @@ struct CollectionView: View {
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 14)
+        .moves(with: library.scope)
     }
 
     private func newPlaylist(_ songs: [UUID]) {
@@ -271,22 +319,26 @@ struct CollectionView: View {
 
     // MARK: Songs
 
-    private func songs(_ list: [LibraryEntry], width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !list.isEmpty || openList != nil {
-                HStack(spacing: 6) {
-                    if !list.isEmpty { listActions(list, short: width < 460) }
-                    if let playlist = openList {
-                        roundMenu("ellipsis", "歌单操作") {
-                            Button("重命名…") { renaming = playlist.id }
-                            Button("删除歌单…", role: .destructive) { deletingList = playlist }
-                        }
+    private func controls(_ list: [LibraryEntry], short: Bool) -> some View {
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 8) {
+                if !list.isEmpty { listActions(list, short: short) }
+                if let playlist = openList {
+                    roundMenu("ellipsis", "歌单操作") {
+                        Button("重命名…") { renaming = playlist.id }
+                        Button("删除歌单…", role: .destructive) { deletingList = playlist }
                     }
-                    Spacer(minLength: 0)
-                    if !list.isEmpty { sortMenu(short: width < 460) }
+                    .controlGlass(in: .circle)
                 }
-                .padding(.leading, 22).padding(.trailing, 16).padding(.bottom, 6)
+                Spacer(minLength: 0)
+                if !list.isEmpty { sortMenu(short: short).controlGlass() }
             }
+        }
+        .padding(.leading, 22).padding(.trailing, 14).padding(.bottom, 10)
+    }
+
+    private func songs(_ list: [LibraryEntry]) -> some View {
+        Group {
             if list.isEmpty {
                 VStack(spacing: 8) {
                     Group {
@@ -331,9 +383,9 @@ struct CollectionView: View {
             }
             .font(TrackFont.detail)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .frame(height: 28)
-            .contentShape(Rectangle())
+            .padding(.horizontal, short ? 8 : 12)
+            .frame(height: 30)
+            .contentShape(.capsule)
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
         .fixedSize().pointerStyle(.link).help("排序方式")
@@ -434,7 +486,7 @@ struct CollectionView: View {
 
     @ViewBuilder
     private func action(_ title: String, _ symbol: String, short: Bool, _ body: @escaping () -> Void) -> some View {
-        let button = Button(title, systemImage: symbol, action: body).fixedSize().help(title)
+        let button = Button(title, systemImage: symbol, action: body).buttonStyle(PanelButtonStyle(glass: true)).fixedSize().help(title)
         if short { button.labelStyle(.iconOnly) } else { button }
     }
 
@@ -524,12 +576,19 @@ struct CollectionView: View {
 
     // MARK: One song
 
+    private func inspector(width: Double) -> some View {
+        VStack(spacing: 0) {
+            WindowDragArea().frame(height: 22)
+            ZStack { about(width: width) }.moves(Motion.fade, with: current?.id)
+        }
+    }
+
     @ViewBuilder
-    private var inspector: some View {
+    private func about(width: Double) -> some View {
         if let item = current {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    CoverButton(picture: library.picture(item), width: 236, height: 133, radius: 14, state: state(item),
+                    CoverButton(picture: library.picture(item), width: width - 32, height: ((width - 32) * 9 / 16).rounded(), radius: 14, state: state(item),
                                 enabled: library.audio(item) != nil, label: "播放") { model.play(item, in: rows.map(\.item)) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(TrackFont.emphasis).lineLimit(4).textSelection(.enabled)
@@ -544,10 +603,11 @@ struct CollectionView: View {
                     facts(item)
                     NoteField(item: item, library: library) { failure = $0 }
                 }
-                .padding(16)
+                .padding(.horizontal, 16).padding(.bottom, 16)
             }
             .scrollBounceBehavior(.basedOnSize)
             .id(item.id)
+            .transition(.opacity)
         } else {
             VStack(spacing: 12) {
                 let chosen = library.chosen
@@ -559,6 +619,7 @@ struct CollectionView: View {
             }
             .font(TrackFont.body)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
         }
     }
 
@@ -577,8 +638,8 @@ struct CollectionView: View {
 
     private func roundMenu<Content: View>(_ symbol: String, _ label: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
-            Image(systemName: symbol).font(TrackFont.emphasis).frame(width: 28, height: 28)
-                .foregroundStyle(.secondary).contentShape(Rectangle())
+            Image(systemName: symbol).font(TrackFont.emphasis).frame(width: 30, height: 30)
+                .foregroundStyle(.secondary).contentShape(.circle)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .pointerStyle(.link).help(label).accessibilityLabel(label)
@@ -652,6 +713,8 @@ struct SidebarRow: View {
     let symbol: String?
     var count = 0
     let selected: Bool
+    /// Where the rows of a column share the mark that slides to the chosen one.
+    let marks: Namespace.ID
     let action: () -> Void
     var drop: (([UUID]) -> Void)?
     @State private var hover = false
@@ -669,10 +732,16 @@ struct SidebarRow: View {
                 if count > 0 { Text("\(count)").font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary) }
             }
             .padding(.horizontal, 10).frame(height: 34)
-            .background(Color.ink.opacity(targeted ? 0.24 : selected ? 0.085 : hover ? 0.045 : 0), in: .rect(cornerRadius: 8))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                shape.fill(Color.ink.opacity(targeted ? 0.24 : hover && !selected ? 0.05 : 0))
+                    .moves(Motion.hover, with: hover)
+                    .moves(Motion.hover, with: targeted)
+                if selected { shape.fill(Color.ink.opacity(0.1)).matchedGeometryEffect(id: "mark", in: marks) }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.985))
         .onHover { hover = $0 }
         .help(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -706,7 +775,7 @@ private struct RenameField: View {
         TextField("歌单名称", text: $name)
             .textFieldStyle(.plain).font(TrackFont.body).focused($focused)
             .padding(.horizontal, 10).frame(height: 34)
-            .background(Color.ink.opacity(0.14), in: .rect(cornerRadius: 8))
+            .background(Color.ink.opacity(0.14), in: .rect(cornerRadius: 10))
             .onAppear { focused = true }
             // The library keeps it, so that it is saved when the catalog is switched or the app ends.
             .onChange(of: name) { library.write(name: name, for: list.id) }
@@ -788,7 +857,7 @@ private struct SongLine<Content: View, Actions: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             content
-            actions.opacity(hover || selected ? 1 : 0)
+            actions.opacity(hover || selected ? 1 : 0).moves(Motion.hover, with: hover)
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -861,7 +930,7 @@ private struct FactRow<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(label).foregroundStyle(.inkMuted).frame(width: 28, alignment: .leading)
+            Text(label).foregroundStyle(.tertiary).frame(width: 28, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(value).foregroundStyle(warning ? Color.warning : Color.ink).lineLimit(1)
                 if !detail.isEmpty { Text(detail).font(TrackFont.detail).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled) }
@@ -909,7 +978,7 @@ private struct NoteField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("备注").font(TrackFont.detail).foregroundStyle(.inkMuted)
+            Text("备注").font(TrackFont.detail).foregroundStyle(.tertiary)
             PromptField(prompt: "用在哪、什么感觉，之后能搜到", text: $text, axis: .vertical)
                 .font(TrackFont.body).lineLimit(3...12).focused($focused)
                 .padding(10)

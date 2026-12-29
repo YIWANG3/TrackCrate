@@ -50,6 +50,7 @@ struct PanelTests {
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--app-fixture" { return StartedApp.main() }
         _ = NSApplication.shared
+        Motion.still = true
         let settings = AppSettings()
         try checkMCP(settings: settings)
         let originalMode = settings.windowMode
@@ -264,6 +265,41 @@ struct PanelTests {
         precondition(window is LiquidPanel && window.level == .normal && !window.isOpaque)
         manager.reopen()
         precondition(!panel.isVisible)
+
+        // The edge of the sidebar can be dragged, keeps its place, and goes back with a double click.
+        let kept = ["librarySidebar", "libraryInfo"].map { ($0, UserDefaults.standard.object(forKey: $0)) }, frame = window.frame
+        kept.forEach { UserDefaults.standard.removeObject(forKey: $0.0) }
+        window.setContentSize(NSSize(width: 960, height: 600))
+        _ = settle("library for dragging")
+        func press(_ kind: NSEvent.EventType, _ x: Double, clicks: Int = 1) {
+            window.sendEvent(NSEvent.mouseEvent(with: kind, location: NSPoint(x: x, y: 300), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!)
+        }
+        func width() -> Double { UserDefaults.standard.object(forKey: "librarySidebar") as? Double ?? CollectionView.usualSidebar }
+        func drag(from: Double, to: Double) {
+            press(.leftMouseDown, from)
+            for step in 1...8 {
+                press(.leftMouseDragged, from + (to - from) * Double(step) / 8)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            press(.leftMouseUp, to)
+            _ = settle("sidebar \(to)")
+        }
+        drag(from: 200, to: 260)
+        precondition(width() == 260, "Sidebar \(width())")
+        drag(from: 260, to: 700)
+        precondition(width() == 340, "The songs keep their place, \(width())")
+        drag(from: 340, to: 20)
+        precondition(width() == 164, "The names stay readable, \(width())")
+        for clicks in 1...2 {
+            press(.leftMouseDown, 164, clicks: clicks)
+            press(.leftMouseUp, 164, clicks: clicks)
+        }
+        _ = settle("sidebar as usual")
+        precondition(width() == CollectionView.usualSidebar, "Sidebar \(width())")
+        for (key, value) in kept { UserDefaults.standard.set(value, forKey: key) }
+        window.setFrame(frame, display: true)
+        print("PASS: the sidebar's width follows the pointer within its limits")
         let closing = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
                                        context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
         precondition(window.performKeyEquivalent(with: closing))
@@ -306,7 +342,12 @@ struct PanelTests {
                 precondition(luminance(own) < last, "Every step is darker")
                 last = luminance(own)
                 // A white page behind the dark panel and a black one behind the light panel are the hardest.
-                let seen = own.map { $0 * Surface.opacity + (dark ? 1 - Surface.opacity : 0) }
+                func over(_ cover: Double) -> [Double] { own.map { $0 * cover + Surface.glass(dark: dark) * (1 - cover) } }
+                let seen = over(Surface.opacity), side = over(Surface.side), ink = parts(.ink, dark: dark)
+                for thin in [1, 0.76, 0.7] {
+                    let mixed = zip(ink, side).map { $0 * thin + $1 * (1 - thin) }
+                    precondition(contrast(mixed, side) >= 4.5, "Side panel \(thin) \(dark) \(depth) \(contrast(mixed, side))")
+                }
                 for (name, color) in [("ink", Color.ink), ("secondary", .inkSecondary), ("warning", .warning)] {
                     precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
                 }
@@ -357,16 +398,31 @@ struct PanelTests {
         precondition(model.results.isEmpty && model.target == nil, "Versions for a song of the old catalog go")
         model.note = ""
         let folded = settle("conditions folded")
-        manager.optionsExpanded = true
-        var optionFrames: [CGFloat] = []
-        for _ in 0..<18 {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            optionFrames.append(panel.frame.height)
+        /// The heights of the panel on its way to the last one, which it must not pass.
+        func travel(_ name: String, _ change: () -> Void) -> CGFloat {
+            let start = panel.frame.height
+            var heights = [CGFloat]()
+            Motion.still = false
+            change()
+            for _ in 0..<60 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                heights.append(panel.frame.height)
+            }
+            Motion.still = true
+            let end = panel.frame.height, up = end > start
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                precondition(heights.contains { $0 != end && $0 != start }, "\(name) moves gradually")
+                precondition(zip([start] + heights, heights).allSatisfy { up ? $0 <= $1 : $0 >= $1 }, "\(name) goes one way \(heights)")
+            }
+            return end
         }
-        let unfolded = panel.frame.height
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            precondition(optionFrames.contains { $0 > folded && $0 < unfolded }, "Options should unfold gradually")
+        let shown = travel("Results") {
+            model.results = [SongResult(query: "q", songs: [Song(id: "ABC12345679", title: "Local", channel: "Offline")])]
+            model.status = "1 个版本"
         }
+        precondition(shown > folded + 90)
+        precondition(travel("Clearing") { model.clear() } == folded, "Nothing stays of the results")
+        let unfolded = travel("Conditions") { manager.optionsExpanded = true }
         precondition(unfolded > folded + 90 && unfolded < 420)
         // Three long names fit into the narrowest panel.
         panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY, width: 480, height: panel.frame.height), display: true)
