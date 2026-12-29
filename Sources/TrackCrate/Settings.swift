@@ -327,8 +327,8 @@ struct SettingsView: View {
 
                 CardDivider()
 
-                SettingRow(title: "自动生成标签", subtitle: "新歌加入曲库后，由选中的 Agent 写上曲风、情绪、场景等标签") {
-                    Toggle("自动生成标签", isOn: $settings.autoTags)
+                SettingRow(title: "自动识别艺人和标签", subtitle: "由选中的 Agent 补上缺少的艺人，写上曲风、情绪、场景等标签") {
+                    Toggle("自动识别艺人和标签", isOn: $settings.autoTags)
                         .toggleStyle(GlassSwitch())
                 }
 
@@ -352,7 +352,7 @@ struct SettingsView: View {
                     Text("勾选抖音后，搜单曲会自动向 \(lib.agentName) 发送搜索词，使用订阅额度。")
                 }
                 if settings.autoTags && !lib.backend.isEmpty && !lib.manualAgent {
-                    Text("生成标签只发送歌名、艺人、专辑和文件里的风格，最多 \(Engine.tagBatch) 首合用一次请求。备注、链接和音频不会发送。")
+                    Text("识别时只发送歌名、艺人、专辑、发布频道和文件里的风格，最多 \(Engine.tagBatch) 首合用一次请求。备注、链接和音频不会发送。")
                 }
                 Text("仅通过已登录的订阅调用，超额费用由服务商管理。")
             }

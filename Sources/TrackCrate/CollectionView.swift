@@ -18,10 +18,10 @@ struct CollectionView: View {
     @State private var sort = SongSort.original
     @State private var reversed = false
     @State private var sorted = SortedEntries()
+    @State private var headerHeight: CGFloat = 120
     @AppStorage("libraryInfo") private var showsInfo = false
     @AppStorage("librarySidebar") private var sidebarWidth = Self.usualSidebar
     @AppStorage("libraryInfoWidth") private var infoWidth = Self.usualInfo
-    @Environment(\.displayScale) private var displayScale
     @Namespace private var marks
     static let usualSidebar = 200.0, usualInfo = 268.0
     /// What the songs need at least beside the panels.
@@ -67,7 +67,8 @@ struct CollectionView: View {
                     if showInfo {
                         inspector(width: info)
                             .frame(width: info)
-                            .overlay(alignment: .leading) { Rectangle().fill(Color.ink.opacity(0.1)).frame(width: 1 / displayScale) }
+                            // The songs' header is a little brighter than the sheet. Its edge would look like a line.
+                            .background(alignment: .top) { HeaderFade(depth: settings.depth).frame(height: headerHeight) }
                             .geometryGroup()
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
@@ -141,6 +142,7 @@ struct CollectionView: View {
     private func content(beside sidebar: Bool) -> some View {
         let list = rows, bar = PlayerBar(player: player)
         return GeometryReader { space in
+            let columns = SongColumns(width: space.size.width)
             songs(list)
                 .arrives(with: library.scope)
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -148,8 +150,13 @@ struct CollectionView: View {
                         header(list).padding(.leading, sidebar ? 0 : 74)
                         if let problem = library.problem ?? library.scanProblem { notice(problem) }
                         if !list.isEmpty || openList != nil { controls(list, short: space.size.width < 460) }
+                        if !list.isEmpty && columns.tags {
+                            // Not over the details while they are still on their way out.
+                            names(of: columns).transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.14)), removal: .identity))
+                        }
                     }
                     .background { HeaderFade(depth: settings.depth) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bar.reservedHeight) }
         }
@@ -350,6 +357,35 @@ struct CollectionView: View {
         .padding(.leading, 22).padding(.trailing, 14).padding(.bottom, 10)
     }
 
+    /// What stands in the columns. A click sorts by it, a second one the other way round, and a third one ends it.
+    private func names(of columns: SongColumns) -> some View {
+        HStack(spacing: SongColumns.spacing) {
+            sorter(.title).frame(maxWidth: .infinity, alignment: .leading)
+            Text("标签").frame(width: columns.tagWidth, alignment: .leading)
+            if columns.source { sorter(.source).frame(width: SongColumns.sourceWidth, alignment: .leading) }
+            if columns.file { Text("文件").frame(width: SongColumns.fileWidth, alignment: .leading) }
+            if columns.added { sorter(.added).frame(width: SongColumns.addedWidth, alignment: .leading) }
+            sorter(.duration).frame(width: SongColumns.lengthWidth, alignment: .trailing)
+        }
+        .font(TrackFont.detail).foregroundStyle(.secondary).lineLimit(1)
+        .padding(.leading, SongColumns.inset).padding(.trailing, SongColumns.trailing)
+        .frame(height: 26)
+    }
+
+    private func sorter(_ field: SongSort) -> some View {
+        Button {
+            if sort != field { sort = field } else if !reversed { reversed = true } else { sort = .original }
+        } label: {
+            HStack(spacing: 4) {
+                Text(field.rawValue)
+                if sort == field { Image(systemName: reversed ? "chevron.down" : "chevron.up").font(.system(size: 8, weight: .bold)) }
+            }
+            .foregroundStyle(sort == field ? .primary : .secondary)
+            .frame(maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).pointerStyle(.link).help("按\(field.rawValue)排序")
+    }
+
     private func songs(_ list: [LibraryEntry]) -> some View {
         Group {
             if list.isEmpty {
@@ -374,8 +410,8 @@ struct CollectionView: View {
 
     private var rows: [LibraryEntry] {
         let list = library.visible.map { item in
-            let file = library.audio(item)
-            return LibraryEntry(item: item, present: file != nil, seconds: file.flatMap { library.local[$0]?.seconds } ?? 0)
+            let file = library.audio(item), track = file.flatMap { library.local[$0] }
+            return LibraryEntry(item: item, present: file != nil, seconds: track?.seconds ?? 0, size: track?.stamp.size ?? 0, kind: file?.pathExtension.uppercased() ?? "")
         }
         guard let comparator = sort.comparator(reversed: reversed) else { return list }
         return sorted.rows(list, by: [comparator])
@@ -412,10 +448,19 @@ struct CollectionView: View {
         let items = list.map(\.item)
         return Table(of: LibraryEntry.self, selection: $library.selection) {
             TableColumn("歌曲") { row in
-                SongLine(selected: library.selection.contains(row.id)) {
-                    TitleCell(row: row, picture: library.picture(row.item), state: state(row.item)) { model.play(row.item, in: items) }
-                    Spacer(minLength: 0)
-                    lengthCell(row).fixedSize()
+                SongLine(selected: library.selection.contains(row.id)) { columns in
+                    TitleCell(row: row, detail: row.detail(beside: columns), picture: library.picture(row.item), state: state(row.item)) { model.play(row.item, in: items) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if columns.tags {
+                        Group {
+                            Text(row.tags).frame(width: columns.tagWidth, alignment: .leading).help(row.tags)
+                            if columns.source { Text(row.source).frame(width: SongColumns.sourceWidth, alignment: .leading) }
+                            if columns.file { Text(row.file).frame(width: SongColumns.fileWidth, alignment: .leading) }
+                            if columns.added { Text(row.added).monospacedDigit().frame(width: SongColumns.addedWidth, alignment: .leading) }
+                        }
+                        .font(TrackFont.detail).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    lengthCell(row).fixedSize().frame(minWidth: SongColumns.lengthWidth, alignment: .trailing)
                 } actions: {
                     roundMenu("ellipsis", "歌曲操作") { songMenu([row.id], in: items) }
                 }
@@ -483,9 +528,9 @@ struct CollectionView: View {
     private func listActions(_ list: [LibraryEntry], short: Bool) -> some View {
         let playable = list.filter(\.present).map(\.item), missing = list.filter { !$0.present && model.isDirect($0.item) }.map(\.item)
         if library.scope != .missing {
-            Button("播放", systemImage: "play.fill") { play(playable) }
+            Button("播放", systemImage: "play.fill") { player.play(playable.compactMap(model.tune), shuffled: false) }
                 .buttonStyle(PanelButtonStyle(prominent: true)).fixedSize().disabled(playable.isEmpty)
-            action("随机播放", "shuffle", short: short) { play(playable.shuffled()) }.disabled(playable.isEmpty)
+            action("随机播放", "shuffle", short: short) { player.play(playable.compactMap(model.tune), shuffled: true) }.disabled(playable.isEmpty)
         }
         if !missing.isEmpty && library.scope != .all {
             action(downloadTitle(missing.count), "arrow.down", short: true) { model.fetch(missing) }
@@ -501,11 +546,6 @@ struct CollectionView: View {
     private func action(_ title: String, _ symbol: String, short: Bool, _ body: @escaping () -> Void) -> some View {
         let button = Button(title, systemImage: symbol, action: body).buttonStyle(PanelButtonStyle(glass: true)).fixedSize().help(title)
         if short { button.labelStyle(.iconOnly) } else { button }
-    }
-
-    private func play(_ list: [Favorite]) {
-        let tunes = list.compactMap(model.tune)
-        if let first = tunes.first { player.play(first, in: tunes) }
     }
 
     private func state(_ item: Favorite) -> Player.State { player.state(of: library.audio(item).map(Tune.Source.file), song: item.id) }
@@ -537,7 +577,7 @@ struct CollectionView: View {
             if !missing.isEmpty { Button(downloadTitle(missing.count)) { model.fetch(missing) }.disabled(!canQueue) }
             playlistMenu(chosen.map(\.id))
             Divider()
-            Button("为 \(chosen.count) 首生成标签") { model.findTags(of: chosen.map(\.id)) }.disabled(!model.canTag)
+            Button("识别 \(chosen.count) 首的艺人和标签") { model.findTags(of: chosen.map(\.id)) }.disabled(!model.canTag)
             Button("从曲库移除 \(chosen.count) 首…", role: .destructive) { removing = Set(chosen.map(\.id)) }
         }
     }
@@ -569,7 +609,7 @@ struct CollectionView: View {
             }
         }
         Button("编辑信息…") { editing = item }
-        Button(item.tagged ? "重新生成标签" : "生成标签") { model.findTags(of: [item.id]) }.disabled(!model.canTag || model.tagging.contains(item.id))
+        Button(item.tagged ? "重新识别艺人和标签" : "识别艺人和标签") { model.findTags(of: [item.id]) }.disabled(!model.canTag || model.tagging.contains(item.id))
         if let url = item.primaryURL { Button("复制链接") { copyAddress(url) } }
         if let file = library.audio(item) { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
         Button("关联本地文件…") { attempt { try relink(item, nil, in: library) } }
@@ -852,20 +892,44 @@ private struct LibraryEntry: Identifiable, Equatable {
     let item: Favorite
     let present: Bool
     let seconds: Double
+    let size: Int
+    let kind: String
     var id: UUID { item.id }
     var title: String { item.title }
     var artist: String { item.artist }
     var album: String { item.album }
+    var created: Date { item.created }
+    var tags: String { item.tags.map(\.name).joined(separator: "、") }
+    var source: String { item.recording.flatMap(Video.init)?.site.name ?? item.sources.first?.platform ?? "" }
+    var file: String { present ? [kind, size > 0 ? size.formatted(.byteCount(style: .file)) : ""].filter { !$0.isEmpty }.joined(separator: " · ") : "" }
+    var added: String { created.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).locale(Locale(identifier: "zh_CN"))) }
 
-    var detail: String {
-        let credits = [artist, album].filter { !$0.isEmpty && $0 != title }.joined(separator: " · ")
-        if !credits.isEmpty { return credits }
-        return item.recording.flatMap(Video.init)?.site.name ?? item.sources.first?.platform ?? ""
+    /// Below the title: who and which album, then what has no column of its own.
+    func detail(beside columns: SongColumns) -> String {
+        let credits = [artist, album].filter { !$0.isEmpty && $0 != title }
+        let rest = columns.tags ? [] : item.tags.isEmpty ? credits.isEmpty ? [source] : [] : [item.tags.prefix(3).map(\.name).joined(separator: "、")]
+        return (credits + rest).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// What there is room for beside the title. The songs' panels at the sides may leave little of the window.
+private struct SongColumns: Equatable {
+    static let sourceWidth: CGFloat = 60, fileWidth: CGFloat = 98, addedWidth: CGFloat = 78, lengthWidth: CGFloat = 40
+    static let spacing: CGFloat = 10, inset: CGFloat = 22, trailing = inset + 30 + spacing
+    let tags: Bool, source: Bool, added: Bool, file: Bool
+    let tagWidth: CGFloat
+
+    init(width: CGFloat) {
+        tags = width >= 520
+        source = width >= 600
+        added = width >= 690
+        file = width >= 860
+        tagWidth = min(280, max(120, width * 0.22))
     }
 }
 
 private enum SongSort: String, CaseIterable {
-    case original = "默认顺序", title = "歌名", artist = "艺人", album = "专辑", duration = "时长"
+    case original = "默认顺序", title = "歌名", artist = "艺人", album = "专辑", source = "来源", added = "加入日期", duration = "时长"
 
     func comparator(reversed: Bool) -> KeyPathComparator<LibraryEntry>? {
         let order: SortOrder = reversed ? .reverse : .forward
@@ -874,6 +938,8 @@ private enum SongSort: String, CaseIterable {
         case .title: return KeyPathComparator(\.title, order: order)
         case .artist: return KeyPathComparator(\.artist, order: order)
         case .album: return KeyPathComparator(\.album, order: order)
+        case .source: return KeyPathComparator(\.source, order: order)
+        case .added: return KeyPathComparator(\.created, order: order)
         case .duration: return KeyPathComparator(\.seconds, order: order)
         }
     }
@@ -894,17 +960,22 @@ private final class SortedEntries {
 }
 
 /// Reserve the action width so hovering never changes the title or shifts a time label.
+/// The table doesn't draw its rows anew when only their width changes, so each finds out itself what it has room for.
 private struct SongLine<Content: View, Actions: View>: View {
     let selected: Bool
-    @ViewBuilder let content: Content
+    @ViewBuilder let content: (SongColumns) -> Content
     @ViewBuilder let actions: Actions
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            content
-            actions.opacity(hover || selected ? 1 : 0).moves(Motion.hover, with: hover)
+        GeometryReader { space in
+            HStack(spacing: SongColumns.spacing) {
+                content(SongColumns(width: space.size.width + 2 * SongColumns.inset))
+                actions.opacity(hover || selected ? 1 : 0).moves(Motion.hover, with: hover)
+            }
+            .frame(maxHeight: .infinity)
         }
+        .frame(height: 48)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
     }
@@ -912,6 +983,7 @@ private struct SongLine<Content: View, Actions: View>: View {
 
 private struct TitleCell: View {
     let row: LibraryEntry
+    let detail: String
     let picture: URL?
     let state: Player.State
     let play: () -> Void
@@ -921,12 +993,11 @@ private struct TitleCell: View {
             CoverButton(picture: picture, width: 40, height: 40, radius: 7, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(TrackFont.body)
-                if !row.detail.isEmpty { Text(row.detail).font(TrackFont.detail).foregroundStyle(.secondary) }
+                if !detail.isEmpty { Text(detail).font(TrackFont.detail).foregroundStyle(.secondary) }
             }
             .lineLimit(1)
         }
-        .frame(height: 48)
-        .help([row.title, row.detail].filter { !$0.isEmpty }.joined(separator: "\n"))
+        .help([row.title, detail].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 }
 
@@ -1069,9 +1140,9 @@ private struct TagsField: View {
                 .buttonStyle(ChipStyle(selected: false, fill: 0.06)).help("添加标签").accessibilityLabel("添加标签")
             }
             if model.tagging.contains(item.id) {
-                Text("正在生成标签…").font(TrackFont.detail).foregroundStyle(.secondary).frame(height: 24).transition(.opacity)
+                Text("正在识别…").font(TrackFont.detail).foregroundStyle(.secondary).frame(height: 24).transition(.opacity)
             } else if !item.tagged && !model.tagProblem.isEmpty {
-                Button("没有生成，重试") { model.findTags(of: [item.id]) }
+                Button("识别失败，重试") { model.findTags(of: [item.id]) }
                     .buttonStyle(.plain).font(TrackFont.detail).foregroundStyle(.warning).frame(height: 24).pointerStyle(.link).help(model.tagProblem)
             }
         }

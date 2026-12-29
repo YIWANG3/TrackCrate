@@ -293,7 +293,7 @@ struct CatalogFile: Equatable, Sendable {
         return (try db.rows("SELECT * FROM tc_tracks ORDER BY sort_order DESC"),
                 try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid"),
                 hasTags ? try db.rows("SELECT track_id, tag, source FROM tc_track_tags ORDER BY rowid") : [],
-                hasTags ? try db.rows("SELECT track_id FROM tc_tag_runs") : [])
+                hasTags ? try db.rows("SELECT * FROM tc_tag_runs") : [])
     }
 
     private func items(_ songs: Songs, knownPaths: [String: URL] = [:]) -> [Favorite] {
@@ -302,7 +302,7 @@ struct CatalogFile: Equatable, Sendable {
             guard let id = row["track_id"] as? String, let tag = row["tag"] as? String else { continue }
             tags[id, default: []].append(SongTag(name: tag, source: row["source"] as? String == "user" ? .user : .ai))
         }
-        let tagged = Set(songs.tagged.compactMap { $0["track_id"] as? String })
+        let runs = Dictionary(songs.tagged.compactMap { row in (row["track_id"] as? String).map { ($0, row["artist"] as? Int == 1) } }, uniquingKeysWith: { first, _ in first })
         for row in songs.files {
             guard let id = row["track_id"] as? String, let path = row["path"] as? String else { continue }
             files[id, default: []].append(knownPaths[path] ?? URL(fileURLWithPath: path).canonical)
@@ -315,7 +315,7 @@ struct CatalogFile: Equatable, Sendable {
             return Favorite(id: id, title: text("title"), artist: text("artist"), album: text("album"), note: text("note"),
                             recording: URL(string: text("recording_url")).flatMap { Discovery.webURL($0) ? $0 : nil },
                             sources: sources.filter { $0.link.map(Discovery.webURL) ?? true }, files: files[key],
-                            tags: tags[key] ?? [], tagged: tagged.contains(key), created: Date(timeIntervalSince1970: row["created"] as? Double ?? 0))
+                            tags: tags[key] ?? [], tagged: runs[key] != nil, credited: runs[key] == true, created: Date(timeIntervalSince1970: row["created"] as? Double ?? 0))
         }
     }
 
@@ -419,6 +419,9 @@ struct CatalogFile: Equatable, Sendable {
     /// Catalogs from before there were tags get the tables with the first ones.
     private static func prepareTags(_ db: Database) throws {
         for statement in tagTables { try db.run(statement) }
+        if try !db.rows("PRAGMA table_info(tc_tag_runs)").contains(where: { $0["name"] as? String == "artist" }) {
+            try db.run("ALTER TABLE tc_tag_runs ADD COLUMN artist INTEGER NOT NULL DEFAULT 0")
+        }
         for (order, group) in tagGroups.enumerated() {
             try db.run("""
                 INSERT OR IGNORE INTO tag_groups (group_id, name, kind, sort_order, ai_fill)
@@ -427,12 +430,13 @@ struct CatalogFile: Equatable, Sendable {
         }
     }
 
-    private func write(_ tags: [SongTag], tagged: Bool, of key: String, _ db: Database) throws {
+    private func writeTags(of item: Favorite, _ db: Database) throws {
+        let key = item.id.uuidString
         let since = Dictionary(try db.rows("SELECT tag, created_at FROM tc_track_tags WHERE track_id=?", [key]).compactMap { row in
             (row["tag"] as? String).flatMap { tag in (row["created_at"] as? String).map { (tag, $0) } }
         }, uniquingKeysWith: { first, _ in first })
         try db.run("DELETE FROM tc_track_tags WHERE track_id=?", [key])
-        for tag in tags {
+        for tag in item.tags {
             try db.run("""
                 INSERT OR IGNORE INTO tc_track_tags (track_id, tag, source, created_at) VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
                 """, [key, tag.name, tag.source.rawValue, since[tag.name]])
@@ -440,8 +444,8 @@ struct CatalogFile: Equatable, Sendable {
             try db.run("INSERT OR IGNORE INTO tags (tag, group_id) VALUES (?, (SELECT group_id FROM tag_groups WHERE group_id=?))", [tag.name, concept?.group])
             if let other = concept?.other { try db.run("INSERT OR IGNORE INTO tag_aliases (alias, tag) VALUES (?, ?)", [TagWords.key(other), tag.name]) }
         }
-        if tagged { try db.run("INSERT OR IGNORE INTO tc_tag_runs (track_id) VALUES (?)", [key]) }
-        else { try db.run("DELETE FROM tc_tag_runs WHERE track_id=?", [key]) }
+        guard item.tagged else { return try db.run("DELETE FROM tc_tag_runs WHERE track_id=?", [key]) }
+        try db.run("INSERT INTO tc_tag_runs (track_id, artist) VALUES (?, ?) ON CONFLICT(track_id) DO UPDATE SET artist=excluded.artist", [key, item.credited ? 1 : 0])
     }
 
     /// AfterFrame's tags belong to files. Each file of a song gets the song's, beside those that are written in the file.
@@ -481,7 +485,10 @@ struct CatalogFile: Equatable, Sendable {
             }
             try db.run("DELETE FROM tc_tracks WHERE track_id=?", [item.id.uuidString])
         }
-        func retagged(_ item: Favorite) -> Bool { before[item.id]?.tags ?? [] != item.tags || before[item.id]?.tagged ?? false != item.tagged }
+        func retagged(_ item: Favorite) -> Bool {
+            guard let old = before[item.id] else { return !item.tags.isEmpty || item.tagged }
+            return old.tags != item.tags || old.tagged != item.tagged || old.credited != item.credited
+        }
         if new.contains(where: retagged) { try Self.prepareTags(db) }
         var order = try db.rows("SELECT MAX(sort_order) AS top FROM tc_tracks").first?["top"] as? Int ?? 0
         for item in new.reversed() where before[item.id] != item {
@@ -496,7 +503,7 @@ struct CatalogFile: Equatable, Sendable {
                 """, [key, item.title, item.artist, item.album, item.note, item.recording?.absoluteString, sources, order,
                       item.created.timeIntervalSince1970])
             if retagged(item) {
-                try write(item.tags, tagged: item.tagged, of: key, db)
+                try writeTags(of: item, db)
                 moved = true
             }
             guard before[item.id]?.files != item.files else { continue }
@@ -753,7 +760,8 @@ struct CatalogFile: Equatable, Sendable {
         """
         CREATE TABLE IF NOT EXISTS tc_tag_runs (
             track_id TEXT PRIMARY KEY REFERENCES tc_tracks(track_id) ON DELETE CASCADE,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            artist INTEGER NOT NULL DEFAULT 0
         )
         """,
     ]

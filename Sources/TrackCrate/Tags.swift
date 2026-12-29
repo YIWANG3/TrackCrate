@@ -7,6 +7,13 @@ struct SongTag: Hashable, Sendable {
     var source = Source.ai
 }
 
+/// What an agent said about a song.
+struct SongFacts: Equatable, Sendable {
+    var tags = [String]()
+    /// Who sings or plays it, empty when that can't be told.
+    var artist = ""
+}
+
 /// The spellings and groups of common tags. A tag is stored in one language and found in both.
 enum TagWords {
     struct Concept { let name: String, other: String, group: String? }
@@ -17,7 +24,7 @@ enum TagWords {
             ("style", """
             流行 pop|摇滚 rock|民谣 folk|爵士 jazz|蓝调 blues|古典 classical|电子 electronic|说唱 hip hop|节奏布鲁斯 r&b|灵魂乐 soul|放克 funk|迪斯科 disco|\
             金属 metal|朋克 punk|独立 indie|乡村音乐 country|雷鬼 reggae|拉丁 latin|氛围 ambient|浩室 house|铁克诺 techno|出神 trance|低保真 lo-fi|\
-            合成器浪潮 synthwave|城市流行 city pop|后摇 post-rock|新世纪 new age|世界音乐 world music|国风 chinese style|韩流 k-pop|日本流行 j-pop|\
+            合成器浪潮 synthwave|城市流行 city pop|后摇 post-rock|新世纪 new age|世界音乐 world music|国风 chinese style|韩流 k-pop|日本流行 j-pop|抒情 ballad|\
             影视原声 soundtrack|游戏音乐 game music|动漫歌曲 anime|电影感 cinematic|复古 vintage|极简 minimal
             """),
             ("mood", """
@@ -72,6 +79,15 @@ extension Favorite {
         var seen = Set((own.map(\.name) + [title, artist]).map(TagWords.key))
         let new = found.compactMap(TagWords.clean).filter { seen.insert($0).inserted }.prefix(8)
         if !new.isEmpty { tags = own + new.map { SongTag(name: $0) } }
+    }
+
+    /// Fill in who sings or plays it. A name that is there already stays.
+    mutating func credit(_ name: String) {
+        credited = true
+        let name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let nobody = ["未知", "未知艺人", "佚名", "无", "unknown", "unknown artist", "various artists", "n/a", "none", "null"]
+        guard artist.isEmpty, !name.isEmpty, name.count <= 80, !name.contains("://"), !nobody.contains(name.lowercased()) else { return }
+        artist = name
     }
 
     /// One the agent had found becomes the user's own.

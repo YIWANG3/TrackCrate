@@ -911,7 +911,7 @@ struct SongResult: Identifiable {
         guard canTag else { return [] }
         let wanted = collection.items.filter { toTag.contains($0.id) }
         guard settings.autoTags else { return Array(wanted.prefix(Engine.tagBatch)) }
-        let new = collection.items.lazy.filter { !$0.tagged && !$0.isUntitled && !self.toTag.contains($0.id) }.prefix(max(0, min(tagAllowance, Engine.tagBatch)))
+        let new = collection.items.lazy.filter { (!$0.tagged || $0.artist.isEmpty && !$0.credited) && !$0.isUntitled && !self.toTag.contains($0.id) }.prefix(max(0, min(tagAllowance, Engine.tagBatch)))
         return Array((wanted + new).prefix(Engine.tagBatch))
     }
 
@@ -931,20 +931,23 @@ struct SongResult: Identifiable {
         guard !songs.isEmpty else { return false }
         let ids = songs.map(\.id), place = collection.file, engine = engine(quiet: true), stop = engine.cancellation
         let rows = songs.map { song in
-            (title: song.title, artist: song.artist, album: song.album, genres: collection.audio(song).flatMap { collection.local[$0]?.genres } ?? [])
+            let file = collection.audio(song)
+            return Engine.Named(title: song.title, artist: song.artist, album: song.album,
+                                channel: song.artist.isEmpty ? file.flatMap(LocalTrack.channel) ?? "" : "", genres: file.flatMap { collection.local[$0]?.genres } ?? [])
         }
         let known = TagWords.concepts.map(\.name), own = collection.tagsInUse.prefix(60).map(\.name).filter { TagWords.concept($0) == nil }
         tagging = Set(ids)
         defer { if !Task.isCancelled { tagging = [] } }
         do {
             let found = try await withTaskCancellationHandler {
-                try await Self.inBackground { try engine.tags(for: rows, known: known + own) }
+                try await Self.inBackground { try engine.facts(about: rows, known: known + own) }
             } onCancel: { stop.cancel() }
             guard !Task.isCancelled else { return false }
-            tagAllowance -= ids.count { !toTag.contains($0) }
+            let anew = toTag.intersection(ids)
+            tagAllowance -= ids.count - anew.count
             toTag.subtract(ids)
             guard collection.file == place else { return true }
-            try collection.tag(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, found[$0] ?? []) }))
+            try collection.describe(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, found[$0] ?? SongFacts()) }), anew: anew)
             return true
         } catch {
             guard !Task.isCancelled else { return false }

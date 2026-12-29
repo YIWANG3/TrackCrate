@@ -133,6 +133,14 @@ struct LocalTrack: Equatable, Sendable {
         searchText = Self.normalize(terms.joined(separator: " "))
     }
 
+    /// Who posted the video a download came from. Only asked for songs nobody is named for.
+    static func channel(of file: URL) -> String? {
+        let sidecar = file.deletingLastPathComponent().appendingPathComponent("track.json")
+        guard let stamp = FileStamp(sidecar), stamp.size < 1_048_576, let data = try? Data(contentsOf: sidecar),
+              let fields = try? JSONSerialization.jsonObject(with: data) as? Object, fields["audio"] as? String == file.lastPathComponent else { return nil }
+        return [fields["channel"], fields["uploader"]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty }
+    }
+
     // MARK: Catalog row
 
     /// `assets.metadata_json`. The outer keys are AfterFrame's, `trackcrate` is ours.

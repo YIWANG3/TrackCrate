@@ -551,6 +551,41 @@ struct PanelTests {
         player.previous()
         precondition(player.tune == a)
 
+        // One song again and again, until the user picks the next one.
+        player.mode = .one
+        player.play(b, in: [a, b, c])
+        wait("once") { player.clock.time > 0.7 }
+        wait("again") { player.tune == b && player.clock.time < 0.5 }
+        wait("still playing") { player.playing && player.clock.time > 0.7 }
+        precondition(player.hasNext && player.error == nil)
+        player.next()
+        precondition(player.tune == c && !player.hasNext)
+
+        // At random: every song once in a round, no end, and never the same one twice in a row.
+        let many = (0..<6).map { Tune(source: a.source, title: "\($0)", song: UUID()) }
+        player.play(many, shuffled: true)
+        precondition(player.mode == .shuffle && player.hasNext && !player.hasPrevious)
+        var heard = [player.tune!.song!]
+        for _ in 0..<40 {
+            player.next()
+            heard.append(player.tune!.song!)
+        }
+        precondition(Set(heard[0..<6]).count == 6 && zip(heard, heard.dropFirst()).allSatisfy { $0 != $1 })
+        precondition((0..<6).allSatisfy { start in Set(heard[(start * 5)...(start * 5 + 5)]).count == 6 }, "Everything has its turn in each round")
+        player.previous()
+        precondition(player.tune!.song == heard[39])
+        // A song that is removed isn't in any order any more. In order it goes on from where it is.
+        let now = player.tune!, gone = many.first { $0 != now }!
+        player.update { $0 == gone ? nil : $0 }
+        player.mode = .order
+        let left = many.filter { $0 != gone }, place = left.firstIndex(of: now)!
+        precondition(player.tune == now && player.hasNext == (place < 4) && player.hasPrevious == (place > 0))
+        player.play(many, shuffled: false)
+        precondition(player.tune == many[0] && player.mode == .order)
+        player.mode = .shuffle
+        player.play(many, shuffled: false)
+        precondition(player.mode == .order && player.tune == many[0], "The other button plays from the top")
+
         // A version on YouTube: its address is asked for once, and the length comes from the search.
         let clip = Tune(source: video("VIDEO"), title: "V", seconds: 12)
         player.toggle(clip)

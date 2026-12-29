@@ -802,6 +802,7 @@ func checkTags() async throws {
     func rows(_ sql: String) throws -> [Object] { try Database(CatalogFile(url: place).database).rows(sql) }
     func reload() -> [Favorite] { TrackCollection(at: place, folder: folder).items }
     func names(_ item: Favorite?) -> [String] { item?.tags.map(\.name) ?? [] }
+    func tag(_ library: TrackCollection, _ found: [UUID: [String]]) throws { try library.describe(found.mapValues { SongFacts(tags: $0) }, anew: Set(found.keys)) }
     func song(_ title: String) -> Favorite { library.items.first { $0.title == title }! }
 
     // One language is stored, both are found. Spellings are small letters as in AfterFrame.
@@ -815,7 +816,7 @@ func checkTags() async throws {
     try Data("rain".utf8).write(to: file)
     await library.sync()
     let rain = song("rain").id, wish = try library.add([Favorite(title: "wish", artist: "Iris")])
-    try library.tag([rain: ["Jazz", "爵士", "calm", "rain", "Shoegaze", ""], wish: [], UUID(): ["流行"]])
+    try tag(library, [rain: ["Jazz", "爵士", "calm", "rain", "Shoegaze", ""], wish: [], UUID(): ["流行"]])
     precondition(names(song("rain")) == ["爵士", "宁静", "shoegaze"] && song("rain").tagged && song("wish").tagged && names(song("wish")).isEmpty)
     precondition(reload() == library.items)
     for word in ["jazz", "爵士", "JAZZ calm", "shoegaze"] { precondition(library.search(word).map(\.id) == [rain], word) }
@@ -828,14 +829,24 @@ func checkTags() async throws {
     edited.tags.removeAll { $0.name == "shoegaze" }
     try library.edit(edited, from: song("rain"))
     precondition(song("rain").tags == [SongTag(name: "爵士"), SongTag(name: "宁静", source: .user), SongTag(name: "巡演", source: .user)])
-    try library.tag([rain: ["宁静", "钢琴"]])
+    try tag(library, [rain: ["宁静", "钢琴"]])
     precondition(song("rain").tags == [SongTag(name: "宁静", source: .user), SongTag(name: "巡演", source: .user), SongTag(name: "钢琴")])
-    try library.tag([rain: []])
+    try tag(library, [rain: []])
     precondition(names(song("rain")) == ["宁静", "巡演", "钢琴"] && reload() == library.items)
+
+    // Who plays it is filled in where nobody is named. Songs with tags keep them unless they are asked about anew.
+    try library.describe([rain: SongFacts(tags: ["摇滚"], artist: " Iris\n &  Leo "), wish: SongFacts(tags: [], artist: "Someone Else")])
+    precondition(names(song("rain")) == ["宁静", "巡演", "钢琴"] && song("rain").artist == "Iris & Leo" && song("rain").credited && song("wish").artist == "Iris")
+    for name in ["未知", "Unknown Artist", "https://a.example", String(repeating: "x", count: 81)] {
+        var nobody = Favorite(title: "x")
+        nobody.credit(name)
+        precondition(nobody.artist.isEmpty && nobody.credited, name)
+    }
+    precondition(reload() == library.items && library.search("leo").map(\.id) == [rain] && TagWords.clean("Ballad") == "抒情")
 
     // What AfterFrame reads: tags of the file, their groups, and the other spelling.
     func mirrored(_ expected: Set<String>, line: UInt = #line) throws {
-        let found = try Set(
+        let found = Set(
         try rows("SELECT a.tag || ':' || a.source AS t FROM asset_tags a JOIN asset_files f USING (asset_id) ").map { $0["t"] as! String })
         precondition(found == expected, "\(found)", line: line)
     }
@@ -846,7 +857,7 @@ func checkTags() async throws {
     precondition(alias.first?["tag"] as? String == "宁静" && builtin.count == 13)
 
     // A song gets its file later, another one goes, and two become one.
-    try library.tag([wish: ["流行", "女声"]])
+    try tag(library, [wish: ["流行", "女声"]])
     let late = folder.appendingPathComponent("late.mp3")
     try Data("late".utf8).write(to: late)
     await library.sync([.init(file: late.canonical, item: wish)])
@@ -873,8 +884,15 @@ func checkTags() async throws {
     await old.sync()
     let before = try rows("SELECT 1 FROM sqlite_master WHERE name='tc_track_tags'")
     precondition(old.scanProblem == nil && before.isEmpty)
-    try old.tag([wish: ["Rock"]])
+    try tag(old, [wish: ["Rock"]])
     precondition(names(reload().first) == ["摇滚"])
     try mirrored(["摇滚:ai"])
+
+    // Tags from before artists were asked for are kept, and the songs count as not asked.
+    try Database(db).run("ALTER TABLE tc_tag_runs DROP COLUMN artist")
+    let earlier = TrackCollection(at: place, folder: folder)
+    precondition(earlier.items[0].tagged && !earlier.items[0].credited && names(earlier.items[0]) == ["摇滚"])
+    try earlier.describe([wish: SongFacts(tags: ["爵士"], artist: "Leo")])
+    precondition(reload()[0].credited && reload()[0].tagged && names(reload()[0]) == ["摇滚"])
     print("PASS: tags in two languages, the user's own kept, mirrored for AfterFrame, added to older catalogs")
 }

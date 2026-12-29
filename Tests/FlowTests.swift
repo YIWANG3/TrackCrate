@@ -825,7 +825,7 @@ func checkTagging(settings: AppSettings) throws {
     let first = try library.add([Favorite(title: "Night Drive", artist: "Iris", album: "Roads", note: "secret note", recording: link)])
     rest()
     precondition(asked() == 0 && !model.canTag)
-    try reply(#"{"songs":[{"id":"S1","tags":["Jazz","夜晚","rain",7]},{"id":"S2","tags":["calm","https://x.example"]},{"id":"S9","tags":["错"]}]}"#)
+    try reply(#"{"songs":[{"id":"S1","tags":["Jazz","夜晚","rain",7],"artist":"Leo"},{"id":"S2","tags":["calm","https://x.example"]},{"id":"S9","tags":["错"]}]}"#)
     model.backend = "codex"
     let second = try library.add([Favorite(title: "Rain")])
     let nameless = try library.add([Favorite.bookmark(Discovery.from("https://www.bilibili.com/video/BV1gb4y127eg/")!)])
@@ -834,6 +834,7 @@ func checkTagging(settings: AppSettings) throws {
     let sent = try String(contentsOf: prompt, encoding: .utf8)
     precondition(asked() == 1 && tags(second) == ["爵士", "夜晚"] && tags(first) == ["宁静"] && tags(nameless).isEmpty && model.tagging.isEmpty)
     precondition(sent.contains("Night Drive") && sent.contains("Roads") && !sent.contains("secret note") && !sent.contains("ABC12345678") && !sent.contains("BV1gb4y127eg"))
+    precondition(library.items.first { $0.id == second }?.artist == "Leo" && library.items.first { $0.id == first }?.artist == "Iris")
     precondition(library.search("jazz").count == 1 && model.status.isEmpty && !model.working)
 
     // Removed ones don't come back until the user asks. Their own stay then.
@@ -859,6 +860,25 @@ func checkTagging(settings: AppSettings) throws {
     model.findTags(of: [third])
     wait("retry") { tags(third) == ["摇滚"] && model.tagging.isEmpty && !library.items.contains { !$0.tagged && !$0.isUntitled } }
     precondition(model.tagProblem.isEmpty)
+
+    // Who plays a download is asked with the channel it came from, and only once. Songs that got their tags before that are asked about again and keep them.
+    let audio = temp.appendingPathComponent("BGM/clip/clip.mp3")
+    try fm.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("clip".utf8).write(to: audio)
+    try Data(#"{"audio":"clip.mp3","title":"Clip","uploader":"Leo Channel","url":"https://www.youtube.com/watch?v=CLIP1234567"}"#.utf8).write(to: audio.deletingLastPathComponent().appendingPathComponent("track.json"))
+    try reply(#"{"songs":[{"id":"S1","tags":["钢琴"],"artist":"未知"}]}"#)
+    let asking = asked()
+    Task { await library.sync() }
+    wait("a download") { library.items.contains { $0.title == "Clip" && $0.tags.map(\.name) == ["钢琴"] } }
+    let clip = library.items.first { $0.title == "Clip" }!, question = try String(contentsOf: prompt, encoding: .utf8)
+    rest()
+    precondition(clip.artist.isEmpty && asked() == asking + 1 && question.contains("Leo Channel") && !question.contains("CLIP1234567"))
+    try Database(library.file.database).run("UPDATE tc_tag_runs SET artist=0 WHERE track_id=?", [clip.id.uuidString])
+    try reply(#"{"songs":[{"id":"S1","tags":["民谣"],"artist":"Leo"}]}"#)
+    library.load()
+    wait("artist") { library.items.first { $0.id == clip.id }?.artist == "Leo" }
+    rest()
+    precondition(tags(clip.id) == ["钢琴"] && asked() == asking + 2)
 
     // Turned off, and with an agent the user has to carry the question to.
     let before = asked()

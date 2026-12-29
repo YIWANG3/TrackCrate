@@ -82,8 +82,11 @@ struct CoverButton: View {
 struct PlayerBar: View {
     @ObservedObject var player: Player
     @Environment(\.colorScheme) private var scheme
+    @State private var width: CGFloat = 600
 
     private let inset: CGFloat = 12
+    /// Beside both side panels there is only room for one of the times.
+    private var narrow: Bool { width < 430 }
     private var height: CGFloat { player.error == nil ? 68 : 48 }
     private var visible: Bool { player.tune != nil || player.error != nil }
 
@@ -96,6 +99,7 @@ struct PlayerBar: View {
             Color.clear.frame(height: 0)
             if visible { bar.geometryGroup().transition(.offset(y: 26).combined(with: .opacity)) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .moves(with: visible)
         .moves(Motion.fade, with: player.tune)
         .moves(with: height)
@@ -142,7 +146,7 @@ struct PlayerBar: View {
                 VStack(alignment: .leading, spacing: 4) {
                     names(tune).id(tune).transition(.swap)
                     // A drag doesn't carry over into the next song.
-                    Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune)
+                    Scrubber(clock: player.clock, narrow: narrow) { player.seek(to: $0) }.id(tune)
                 }
                 controls(tune).fixedSize()
             }
@@ -163,7 +167,8 @@ struct PlayerBar: View {
 
     private func controls(_ tune: Tune) -> some View {
         let queue = player.hasNext || player.hasPrevious
-        return HStack(spacing: 5) {
+        return HStack(spacing: narrow ? 2 : 5) {
+            if !tune.isPreview { modes }
             if queue { GhostIconButton(symbol: "backward.fill", help: "上一首") { player.previous() } }
             Button { player.toggle() } label: {
                 Group {
@@ -203,8 +208,26 @@ struct PlayerBar: View {
     }
 }
 
+extension PlayerBar {
+    private var modes: some View {
+        Menu {
+            Picker("播放顺序", selection: $player.mode) {
+                ForEach(Player.Mode.allCases, id: \.self) { mode in Label(mode.title, systemImage: mode.symbol).tag(mode) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            Image(systemName: player.mode.symbol).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(player.mode == .order ? .secondary : .primary)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .pointerStyle(.link).help(player.mode.title).accessibilityLabel("播放顺序").accessibilityValue(player.mode.title)
+    }
+}
+
 private struct Scrubber: View {
     @ObservedObject var clock: Player.Clock
+    var narrow = false
     let seek: (Double) -> Void
     @State private var dragged: Double?
     @State private var hover = false
@@ -231,9 +254,9 @@ private struct Scrubber: View {
                         dragged = nil
                     })
             }
-            .frame(minWidth: 60).frame(height: 20)
+            .frame(minWidth: narrow ? 40 : 60).frame(height: 20)
             .onHover { hover = $0 }
-            label(clock.length)
+            if !narrow { label(clock.length) }
         }
         .disabled(clock.length <= 0)
         .accessibilityElement(children: .ignore)

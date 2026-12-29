@@ -127,6 +127,8 @@ struct Favorite: Identifiable, Equatable, Sendable {
     var tags: [SongTag] = []
     /// An agent has been asked for tags. One the user removed doesn't come back by itself.
     var tagged = false
+    /// The same for who sings or plays it.
+    var credited = false
     /// As exact as the catalog keeps it, so that a song read back is the same one.
     var created = Date(timeIntervalSince1970: Date().timeIntervalSince1970)
 
@@ -203,6 +205,7 @@ struct Favorite: Identifiable, Equatable, Sendable {
         let known = Set(tags.map(\.name))
         tags += incoming.tags.filter { !known.contains($0.name) }
         tagged = tagged || incoming.tagged
+        credited = credited || incoming.credited
     }
 
     /// Take a file as this song's audio. What the user saved wins over the file's tags, except for
@@ -383,10 +386,14 @@ final class TrackCollection: ObservableObject {
     /// Changes would be saved.
     var isWritable: Bool { problem == nil && file.isWritable }
 
-    /// Save the tags an agent found for songs that are still there.
-    func tag(_ found: [UUID: [String]]) throws {
+    /// Save what an agent said about songs that are still there. Only those the user asked about `anew` get other tags than they have.
+    func describe(_ found: [UUID: SongFacts], anew: Set<UUID> = []) throws {
         var updated = items
-        for index in updated.indices { if let names = found[updated[index].id] { updated[index].take(names) } }
+        for index in updated.indices {
+            guard let facts = found[updated[index].id] else { continue }
+            if !updated[index].tagged || anew.contains(updated[index].id) { updated[index].take(facts.tags) }
+            updated[index].credit(facts.artist)
+        }
         try commit(updated)
     }
 
@@ -737,6 +744,7 @@ final class TrackCollection: ObservableObject {
                 incoming.note = previous.note
                 incoming.tags = previous.tags
                 incoming.tagged = previous.tagged
+                incoming.credited = previous.credited
                 incoming.absorb(found)
             }
             if let index = updated.firstIndex(where: { $0.includes(incoming) }) {
