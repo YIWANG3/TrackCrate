@@ -52,6 +52,10 @@ struct PanelTests {
         _ = NSApplication.shared
         Motion.still = true
         let settings = AppSettings()
+        // Only the test of the tags asks for them.
+        let tags = settings.autoTags
+        settings.autoTags = false
+        defer { settings.autoTags = tags }
         try checkMCP(settings: settings)
         let originalMode = settings.windowMode
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -474,6 +478,7 @@ struct PanelTests {
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty { try checkFlow(settings: settings) }
+        if model.tools.missing.isEmpty { try checkTagging(settings: settings) }
         checkLinks()
         if model.tools.find("ffmpeg") != nil { try checkSites(settings: settings) }
         if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }

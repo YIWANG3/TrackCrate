@@ -148,6 +148,8 @@ struct OptionsView: View {
 
 struct ChipStyle: ButtonStyle {
     let selected: Bool
+    /// What the capsule has when it isn't selected.
+    var fill = 0.0
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -155,7 +157,7 @@ struct ChipStyle: ButtonStyle {
             .foregroundStyle(selected ? .primary : .secondary)
             .padding(.horizontal, 9)
             .frame(height: 24)
-            .background(Color.ink.opacity(selected ? 0.11 : 0), in: .capsule)
+            .background(Color.ink.opacity(selected ? 0.11 + fill : fill), in: .capsule)
             .contentShape(.capsule)
             .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.95 : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)

@@ -58,7 +58,7 @@
 | 名称 | 参数与行为 |
 | --- | --- |
 | `search_music` | 必填 `query`。可选 `site` 为 `youtube`、`bilibili` 或 `all`，`limit` 上限 20。返回候选链接和未响应的平台。 |
-| `search_library` / `get_track` | 按可选的 `query` 查曲库。用 `track_id` 读详情和所属歌单。 |
+| `search_library` / `get_track` | 按可选的 `query` 查曲库。用 `track_id` 读详情、标签和所属歌单。 |
 | `save_track` / `update_track` | 新增必填 `title`，可带 `artist`、`album`、音源 `url`。更新时提供 `track_id` 及要改的标题、歌手、专辑或 `note`。 |
 | `remove_track` | 用 `track_id` 从曲库和歌单移除曲目。 |
 | `download` | 提供 YouTube、B 站、抖音、TikTok 完整视频 `url` 或已有可下载音源的 `track_id`，二选一。返回 `job_id`。 |

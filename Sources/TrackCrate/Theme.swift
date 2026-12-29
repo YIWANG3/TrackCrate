@@ -231,6 +231,32 @@ struct Card<Content: View>: View {
     }
 }
 
+/// Lines up what it holds, and goes on in the next line when one is full.
+struct Flow: Layout {
+    var spacing: CGFloat = 6
+
+    private func places(_ views: Subviews, width: CGFloat) -> (size: CGSize, points: [CGPoint]) {
+        var points = [CGPoint](), x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for view in views {
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0 && x + size.width > width { (x, y, line) = (0, y + line + spacing, 0) }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (CGSize(width: widest, height: y + line), points)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { places(subviews, width: proposal.width ?? .infinity).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, point) in zip(subviews, places(subviews, width: bounds.width).points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+}
+
 struct CardDivider: View {
     var inset: CGFloat = 14
     @Environment(\.displayScale) private var scale

@@ -56,6 +56,7 @@ struct SongResult: Identifiable {
         didSet {
             if backend != oldValue {
                 if !working && !results.isEmpty { outdated = true }
+                restartTagging()
                 stopWebSearch()
                 check = ""
                 checkError = ""
@@ -167,6 +168,17 @@ struct SongResult: Identifiable {
     }
     @Published private(set) var webSearch: WebSearch?
     private var webJob: Task<Void, Never>?
+    /// The songs an agent is finding tags for.
+    @Published private(set) var tagging = Set<UUID>()
+    /// Why there are no tags. They aren't asked for again by themselves then.
+    @Published private(set) var tagProblem = ""
+    private var tagJob: Task<Void, Never>?
+    /// Songs whose tags the user wants to have found anew.
+    private var toTag = Set<UUID>()
+    /// How many songs are still tagged without being asked to, until the app is opened again.
+    private var tagAllowance = 200
+    /// Songs that are added one after the other share a request.
+    var tagDelay = Duration.seconds(3)
     private var job: Task<Void, Never>?
     private var cancellation: JobCancellation?
 
@@ -304,6 +316,8 @@ struct SongResult: Identifiable {
         self.collection.$playlists.sink { [weak self] lists in
             if case .playlist(let id) = self?.destination, !lists.contains(where: { $0.id == id }) { self?.destination = nil }
         }.store(in: &watching)
+        self.collection.$items.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.tagSoon() }.store(in: &watching)
+        settings.$autoTags.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.restartTagging() }.store(in: &watching)
         refresh()
     }
 
@@ -544,6 +558,7 @@ struct SongResult: Identifiable {
             working = false
             if done { next?() }
             drainDownloads()
+            tagSoon()
         }
     }
 
@@ -885,6 +900,75 @@ struct SongResult: Identifiable {
         let going = working ? status : "已停止"
         clear()
         status = going
+    }
+
+    // MARK: Tags
+
+    var canTag: Bool { !backend.isEmpty && !manualAgent && collection.isWritable }
+
+    /// The songs of the next request: those the user asked about, then new ones.
+    private var untagged: [Favorite] {
+        guard canTag else { return [] }
+        let wanted = collection.items.filter { toTag.contains($0.id) }
+        guard settings.autoTags else { return Array(wanted.prefix(Engine.tagBatch)) }
+        let new = collection.items.lazy.filter { !$0.tagged && !$0.isUntitled && !self.toTag.contains($0.id) }.prefix(max(0, min(tagAllowance, Engine.tagBatch)))
+        return Array((wanted + new).prefix(Engine.tagBatch))
+    }
+
+    private func tagSoon(after delay: Duration? = nil) {
+        guard tagJob == nil, tagProblem.isEmpty, !working, !untagged.isEmpty else { return }
+        let delay = delay ?? tagDelay
+        tagJob = Task {
+            try? await Task.sleep(for: delay)
+            // A download brings more songs. This goes on when it is over.
+            while !Task.isCancelled, !working, await findTags(for: untagged) { }
+            if !Task.isCancelled { tagJob = nil }
+        }
+    }
+
+    /// Whether there may be more to do.
+    private func findTags(for songs: [Favorite]) async -> Bool {
+        guard !songs.isEmpty else { return false }
+        let ids = songs.map(\.id), place = collection.file, engine = engine(quiet: true), stop = engine.cancellation
+        let rows = songs.map { song in
+            (title: song.title, artist: song.artist, album: song.album, genres: collection.audio(song).flatMap { collection.local[$0]?.genres } ?? [])
+        }
+        let known = TagWords.concepts.map(\.name), own = collection.tagsInUse.prefix(60).map(\.name).filter { TagWords.concept($0) == nil }
+        tagging = Set(ids)
+        defer { if !Task.isCancelled { tagging = [] } }
+        do {
+            let found = try await withTaskCancellationHandler {
+                try await Self.inBackground { try engine.tags(for: rows, known: known + own) }
+            } onCancel: { stop.cancel() }
+            guard !Task.isCancelled else { return false }
+            tagAllowance -= ids.count { !toTag.contains($0) }
+            toTag.subtract(ids)
+            guard collection.file == place else { return true }
+            try collection.tag(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, found[$0] ?? []) }))
+            return true
+        } catch {
+            guard !Task.isCancelled else { return false }
+            toTag = []
+            tagProblem = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Ask for the tags of these songs, whether they have any or not.
+    func findTags(of ids: [UUID]) {
+        toTag.formUnion(ids)
+        tagProblem = ""
+        tagSoon(after: .zero)
+    }
+
+    /// Another agent, or the user has changed their mind.
+    private func restartTagging() {
+        tagJob?.cancel()
+        tagJob = nil
+        tagging = []
+        toTag = []
+        tagProblem = ""
+        tagSoon()
     }
 
     /// Leave out a site or take it back, but keep one that can be searched here.

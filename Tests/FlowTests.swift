@@ -783,6 +783,97 @@ func checkFlow(settings: AppSettings) throws {
     print("PASS: MCP search, shared App downloads, deduplication, queued and active cancellation without an Agent")
 }
 
+/// Tags from a fake agent, without being asked, for a choice of songs, and after a failure.
+@MainActor
+func checkTagging(settings: AppSettings) throws {
+    let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), bin = temp.appendingPathComponent("bin")
+    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    let automatic = settings.autoTags
+    defer {
+        settings.autoTags = automatic
+        try? fm.removeItem(at: temp)
+    }
+    let requests = temp.appendingPathComponent("requests"), prompt = temp.appendingPathComponent("prompt"), answer = temp.appendingPathComponent("answer")
+    let codex = bin.appendingPathComponent("codex")
+    try Data("""
+    #!/bin/sh
+    if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
+    cat > '\(prompt.path)'; echo asked >> '\(requests.path)'; sleep 0.2; cat '\(answer.path)'
+    """.utf8).write(to: codex)
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
+    func asked() -> Int { ((try? String(contentsOf: requests, encoding: .utf8)) ?? "").split(separator: "\n").count }
+    func reply(_ json: String) throws { try Data(json.utf8).write(to: answer) }
+    func wait(_ label: String, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(20)
+        while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(done(), label)
+    }
+    func rest(_ seconds: Double = 0.5) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    let library = TrackCollection(at: temp.appendingPathComponent("tags.tccatalog"), folder: temp.appendingPathComponent("BGM"))
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true))
+    let provider = model.backend
+    defer { model.backend = provider }
+    model.tagDelay = .milliseconds(100)
+    model.tools.dirs = [bin.path] + model.tools.dirs
+    model.backend = ""
+    settings.autoTags = true
+    func tags(_ id: UUID) -> [String] { library.items.first { $0.id == id }?.tags.map(\.name) ?? [] }
+
+    // Nothing is asked without an agent. Songs added one after the other share a request.
+    let link = URL(string: youtube + "ABC12345678")!
+    let first = try library.add([Favorite(title: "Night Drive", artist: "Iris", album: "Roads", note: "secret note", recording: link)])
+    rest()
+    precondition(asked() == 0 && !model.canTag)
+    try reply(#"{"songs":[{"id":"S1","tags":["Jazz","夜晚","rain",7]},{"id":"S2","tags":["calm","https://x.example"]},{"id":"S9","tags":["错"]}]}"#)
+    model.backend = "codex"
+    let second = try library.add([Favorite(title: "Rain")])
+    let nameless = try library.add([Favorite.bookmark(Discovery.from("https://www.bilibili.com/video/BV1gb4y127eg/")!)])
+    wait("tags") { !tags(first).isEmpty }
+    rest()
+    let sent = try String(contentsOf: prompt, encoding: .utf8)
+    precondition(asked() == 1 && tags(second) == ["爵士", "夜晚"] && tags(first) == ["宁静"] && tags(nameless).isEmpty && model.tagging.isEmpty)
+    precondition(sent.contains("Night Drive") && sent.contains("Roads") && !sent.contains("secret note") && !sent.contains("ABC12345678") && !sent.contains("BV1gb4y127eg"))
+    precondition(library.search("jazz").count == 1 && model.status.isEmpty && !model.working)
+
+    // Removed ones don't come back until the user asks. Their own stay then.
+    var song = library.items.first { $0.id == second }!
+    song.tags = [SongTag(name: "雨天", source: .user)]
+    try library.edit(song)
+    rest()
+    precondition(asked() == 1 && tags(second) == ["雨天"])
+    try reply(#"{"songs":[{"id":"S1","tags":["钢琴"]}]}"#)
+    model.findTags(of: [second])
+    wait("asked again") { tags(second) == ["雨天", "钢琴"] }
+    precondition(asked() == 2)
+
+    // After a failure nothing more is asked until the user does.
+    try reply("no JSON")
+    let third = try library.add([Favorite(title: "Third")])
+    wait("failure") { !model.tagProblem.isEmpty }
+    try reply(#"{"songs":[{"id":"S1","tags":["摇滚"]}]}"#)
+    let failures = asked()
+    _ = try library.add([Favorite(title: "Fourth")])
+    rest()
+    precondition(asked() == failures && model.tagging.isEmpty && tags(third).isEmpty)
+    model.findTags(of: [third])
+    wait("retry") { tags(third) == ["摇滚"] && model.tagging.isEmpty && !library.items.contains { !$0.tagged && !$0.isUntitled } }
+    precondition(model.tagProblem.isEmpty)
+
+    // Turned off, and with an agent the user has to carry the question to.
+    let before = asked()
+    settings.autoTags = false
+    let fifth = try library.add([Favorite(title: "Fifth")])
+    rest()
+    precondition(asked() == before)
+    model.backend = AgentClient.manual
+    settings.autoTags = true
+    model.findTags(of: [fifth])
+    rest()
+    precondition(asked() == before && !model.canTag && tags(fifth).isEmpty)
+    print("PASS: tags come by themselves in one request, only names are sent, removed ones stay away, failures wait for the user")
+}
+
 /// Songs from several sites, with fake tools that answer like the sites do.
 @MainActor
 func checkSites(settings: AppSettings) throws {

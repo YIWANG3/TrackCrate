@@ -68,6 +68,10 @@ final class AppSettings: ObservableObject {
     @Published var depth: Double {
         didSet { defaults.set(depth, forKey: "depth") }
     }
+    /// New songs get their tags from the selected agent.
+    @Published var autoTags: Bool {
+        didSet { defaults.set(autoTags, forKey: "autoTags") }
+    }
     @Published var autoClearInput: Bool {
         didSet { defaults.set(autoClearInput, forKey: "autoClearInput") }
     }
@@ -91,6 +95,7 @@ final class AppSettings: ObservableObject {
         self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         self.depth = min(1, max(-1, defaults.double(forKey: "depth")))
+        self.autoTags = defaults.object(forKey: "autoTags") as? Bool ?? true
         self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
         let savedBatch = defaults.integer(forKey: "maxBatchSize")
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
@@ -322,6 +327,13 @@ struct SettingsView: View {
 
                 CardDivider()
 
+                SettingRow(title: "自动生成标签", subtitle: "新歌加入曲库后，由选中的 Agent 写上曲风、情绪、场景等标签") {
+                    Toggle("自动生成标签", isOn: $settings.autoTags)
+                        .toggleStyle(GlassSwitch())
+                }
+
+                CardDivider()
+
                 SettingRow(title: "请求超时", subtitle: "单次 CLI 推理最长等待时间") {
                     Menu {
                         ForEach([60, 120, 150, 240, 300], id: \.self) { sec in
@@ -338,6 +350,9 @@ struct SettingsView: View {
                 }
                 if lib.canSearchWeb {
                     Text("勾选抖音后，搜单曲会自动向 \(lib.agentName) 发送搜索词，使用订阅额度。")
+                }
+                if settings.autoTags && !lib.backend.isEmpty && !lib.manualAgent {
+                    Text("生成标签只发送歌名、艺人、专辑和文件里的风格，最多 \(Engine.tagBatch) 首合用一次请求。备注、链接和音频不会发送。")
                 }
                 Text("仅通过已登录的订阅调用，超额费用由服务商管理。")
             }

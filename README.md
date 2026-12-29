@@ -59,7 +59,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 想做什么 | 怎么操作 |
 | --- | --- |
-| 找曲库里的歌 | 按 **⌘F**，输入歌名、歌手、专辑、年份、风格、来源或备注。 |
+| 找曲库里的歌 | 按 **⌘F**，输入歌名、歌手、专辑、年份、标签、来源或备注。常见标签中英文都能搜到，例如 `jazz` 和 `爵士`。 |
 | 播放或暂停 | 点封面或双击歌曲。点播放条右侧的 **… → 停止播放** 可收起播放条。 |
 | 下载记下的歌 | 点行尾下载图标。有音源链接时直接下载，否则先搜索。 |
 | 找类似的歌 | 右键点 **找类似的歌…**。 |
@@ -74,7 +74,8 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 - **播放**　点封面或双击一首歌。用列表上方的 **播放** 或 **随机播放** 可以连播。指向歌曲，点行尾的 **…** 或右键查看歌曲操作。
 - **排序**　点列表上方的排序菜单（↑↓），选择歌名、艺人、专辑或时长，可勾选 **倒序**。选 **默认顺序** 恢复原来的顺序。
 - **歌单**　点 **新建歌单** 或 **＋**。把歌拖到歌单上，或右键选 **加入歌单**。一首歌可以在多个歌单里，没下载的也可以。在歌单的默认顺序下清空筛选，拖动歌曲可以调整顺序，按 **Delete** 移出歌单，歌仍在曲库里。
-- **歌曲信息 (⌘I)**　显示版本、来源、文件和备注。备注直接在那里写，会自动保存。
+- **歌曲信息 (⌘I)**　显示标签、版本、来源、文件和备注。备注直接在那里写，会自动保存。
+- **标签**　选好 Agent 后，新歌和还没有标签的歌会自动得到曲风、情绪、场景、人声和语言等标签。点一个标签就筛选出同类的歌，**+** 手动添加，右键移除。自己加的标签不会被 Agent 改掉。右键歌曲可以重新生成，也可以选中多首一起生成。在 **设置 → AI 与工具** 关闭自动生成。
 
 ### 文件放在哪里
 
@@ -127,6 +128,7 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 - Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin the selected agent searches the web for the song name. TikTok is not searched, the panel only links to its search page. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
 - Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request.
 - For a single song, the selected web-capable agent automatically receives the search phrase and looks for videos on Douyin. This uses your subscription quota. Untick 抖音 under **更多条件 → 来源** to turn off web search.
+- Songs without tags are sent to the selected agent in the background, up to 40 in one request and 200 each time the app runs. The request holds their titles, artists, albums and the genres in their files, and the names of tags in use. Notes, links and audio stay here. This uses your subscription quota. Turn it off with **自动生成标签** in the settings.
 - Other agent tasks start without a confirmation too: a description, clues for a song, or a playlist to check. They send your text, the names of reference songs you picked, and public text or search results about the videos in question. The main button names the agent before you press it, and **找法 → 直接搜索** keeps a description away from it. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development

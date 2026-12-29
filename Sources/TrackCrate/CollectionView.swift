@@ -196,8 +196,21 @@ struct CollectionView: View {
             PromptField(prompt: "筛选歌曲", text: $library.filter)
                 .font(TrackFont.body).focused($filterFocused)
                 .onExitCommand { library.filter = "" }
+            if !library.filter.isEmpty {
+                Button { library.filter = "" } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(PressStyle(scale: 0.9)).foregroundStyle(.secondary).pointerStyle(.link)
+                    .help("清除筛选 (Esc)").accessibilityLabel("清除筛选")
+            } else if !library.tagsInUse.isEmpty {
+                Menu {
+                    ForEach(library.tagsInUse.prefix(30), id: \.name) { tag in
+                        Button("\(tag.name)（\(tag.count)）") { library.filter = tag.name }
+                    }
+                } label: { Image(systemName: "tag").font(TrackFont.detail).frame(width: 18, height: 24).contentShape(Rectangle()) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().foregroundStyle(.secondary)
+                    .pointerStyle(.link).help("按标签筛选").accessibilityLabel("按标签筛选")
+            }
         }
-        .padding(.horizontal, 11)
+        .padding(.leading, 11).padding(.trailing, 8)
         .frame(minWidth: 116, idealWidth: 180, maxWidth: filterFocused || !library.filter.isEmpty ? 220 : 168, minHeight: 32)
         .contentShape(.capsule)
         .controlGlass(interactive: false)
@@ -524,6 +537,7 @@ struct CollectionView: View {
             if !missing.isEmpty { Button(downloadTitle(missing.count)) { model.fetch(missing) }.disabled(!canQueue) }
             playlistMenu(chosen.map(\.id))
             Divider()
+            Button("为 \(chosen.count) 首生成标签") { model.findTags(of: chosen.map(\.id)) }.disabled(!model.canTag)
             Button("从曲库移除 \(chosen.count) 首…", role: .destructive) { removing = Set(chosen.map(\.id)) }
         }
     }
@@ -555,6 +569,7 @@ struct CollectionView: View {
             }
         }
         Button("编辑信息…") { editing = item }
+        Button(item.tagged ? "重新生成标签" : "生成标签") { model.findTags(of: [item.id]) }.disabled(!model.canTag || model.tagging.contains(item.id))
         if let url = item.primaryURL { Button("复制链接") { copyAddress(url) } }
         if let file = library.audio(item) { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
         Button("关联本地文件…") { attempt { try relink(item, nil, in: library) } }
@@ -603,6 +618,7 @@ struct CollectionView: View {
                             roundMenu("ellipsis", "更多操作") { songActions(item) }.controlGlass(in: .circle)
                         }
                     }
+                    TagsField(item: item, model: model, library: library) { failure = $0 }
                     VStack(spacing: 10) {
                         facts(item)
                         NoteField(item: item, library: library) { failure = $0 }
@@ -1009,6 +1025,73 @@ extension FactRow where Extra == EmptyView {
 }
 
 /// Written where it is read, and saved by itself.
+/// The tags of a song. A click on one lists the songs that share it.
+private struct TagsField: View {
+    let item: Favorite
+    @ObservedObject var model: Downloader
+    @ObservedObject var library: TrackCollection
+    let fail: (String) -> Void
+    @State private var adding = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Flow {
+            ForEach(item.tags, id: \.name) { tag in
+                let on = library.filter == tag.name
+                Button(tag.name) { library.filter = on ? "" : tag.name }
+                    .buttonStyle(ChipStyle(selected: on, fill: 0.06))
+                    .lineLimit(1)
+                    .help(on ? "不再按这个标签筛选" : "筛选有这个标签的歌。右键可以移除")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .contextMenu {
+                        Button("移除标签") { change { song in song.tags.removeAll { $0.name == tag.name } } }
+                    }
+                    .transition(.opacity)
+            }
+            if adding {
+                PromptField(prompt: "标签", text: $text)
+                    .font(TrackFont.detail).focused($focused)
+                    .padding(.horizontal, 9).frame(width: 92, height: 24)
+                    .background(Color.ink.opacity(0.1), in: .capsule)
+                    .onAppear { focused = true }
+                    .onSubmit { add(); adding = true; focused = true }
+                    .onExitCommand { text = ""; adding = false }
+                    .onChange(of: focused) { _, now in if !now { add(); adding = false } }
+                    .accessibilityLabel("新标签")
+            } else {
+                Button { adding = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
+                        if item.tags.isEmpty { Text("标签") }
+                    }
+                }
+                .buttonStyle(ChipStyle(selected: false, fill: 0.06)).help("添加标签").accessibilityLabel("添加标签")
+            }
+            if model.tagging.contains(item.id) {
+                Text("正在生成标签…").font(TrackFont.detail).foregroundStyle(.secondary).frame(height: 24).transition(.opacity)
+            } else if !item.tagged && !model.tagProblem.isEmpty {
+                Button("没有生成，重试") { model.findTags(of: [item.id]) }
+                    .buttonStyle(.plain).font(TrackFont.detail).foregroundStyle(.warning).frame(height: 24).pointerStyle(.link).help(model.tagProblem)
+            }
+        }
+        .moves(with: item.tags)
+        .moves(Motion.fade, with: model.tagging)
+    }
+
+    private func add() {
+        let name = text
+        text = ""
+        if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { change { $0.add(tag: name) } }
+    }
+
+    private func change(_ body: (inout Favorite) -> Void) {
+        var updated = item
+        body(&updated)
+        do { try library.edit(updated, from: item) } catch { fail(error.localizedDescription) }
+    }
+}
+
 private struct NoteField: View {
     let item: Favorite
     let library: TrackCollection
