@@ -1,6 +1,46 @@
 import SwiftUI
 import AppKit
 
+/// SwiftUI takes part in sizing the windows only in an app it has started, so this one runs in a process of its own.
+private struct StartedApp: App {
+    private let manager: WindowManager
+
+    init() {
+        let place = URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("started", isDirectory: true)
+        let settings = AppSettings()
+        let library = TrackCollection(at: place.appendingPathComponent("started.tccatalog"), folder: place.appendingPathComponent("Audio"))
+        let manager = WindowManager(settings: settings, downloader: Downloader(settings: settings, collection: library, player: Player(silent: true)))
+        self.manager = manager
+        Task { @MainActor in
+            let key = "NSWindow Frame TrackCrateCollection", saved = UserDefaults.standard.object(forKey: key)
+            @MainActor func size(_ title: String) async -> NSSize {
+                try? await Task.sleep(for: .seconds(0.7))
+                return NSApp.windows.first { $0.isVisible && $0.title.hasPrefix(title) }!.frame.size
+            }
+            manager.setupMainWindow()
+            UserDefaults.standard.set("280 -13377 1087 14273 0 0 2560 1410 ", forKey: key)
+            manager.openCollection()
+            let first = await size("TrackCrate · ")
+            precondition(first == NSSize(width: 960, height: 640), "Library \(first)")
+            let window = NSApp.windows.first { $0.title.hasPrefix("TrackCrate · ") }!
+            window.setContentSize(NSSize(width: 800, height: 500))
+            let resized = await size("TrackCrate · ")
+            window.close()
+            manager.openCollection()
+            let again = await size("TrackCrate · ")
+            precondition(resized == NSSize(width: 800, height: 500) && again == resized, "Library \(resized) \(again)")
+            manager.openSettings()
+            let options = await size("TrackCrate 设置")
+            precondition(options == NSSize(width: 550, height: 556), "Settings \(options)")
+            window.setFrameAutosaveName("")
+            UserDefaults.standard.set(saved, forKey: key)
+            exit(0)
+        }
+    }
+
+    var body: some Scene { MenuBarExtra("TrackCrate", systemImage: "waveform") { EmptyView() } }
+}
+
 @main
 struct PanelTests {
     @MainActor static func main() throws {
@@ -8,6 +48,7 @@ struct PanelTests {
             MCPStdio(endpoint: CommandLine.arguments[2]).run()
             return
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--app-fixture" { return StartedApp.main() }
         _ = NSApplication.shared
         let settings = AppSettings()
         try checkMCP(settings: settings)
@@ -281,6 +322,13 @@ struct PanelTests {
         settingsWindow.performClose(nil)
         precondition(!settingsWindow.isVisible)
         print("PASS: system window controls, library close shortcut and readable contrast")
+        let started = Process()
+        started.executableURL = Bundle.main.executableURL!
+        started.arguments = ["--app-fixture", temp.path]
+        try started.run()
+        started.waitUntilExit()
+        precondition(started.terminationReason == .exit && started.terminationStatus == 0, "Windows in the started app")
+        print("PASS: library and settings windows keep their size in the started app, an impossible size is left behind")
         model.note = "Fixture"
         model.results = [SongResult(query: "Fixture", songs: [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist - Topic")])]
         model.keep(model.results[0].songs[0])
