@@ -110,8 +110,13 @@ struct PanelTests {
         model.selected = Set(0..<20)
         let batch = settle("batch")
         precondition(batch > choices && batch < 520 && model.action == "下载 20 首")
+        // Songs the agent came up with are shown exactly like the versions of one song.
+        model.results = versions.map { SongResult(query: $0.id, songs: [$0], pick: $0.id) }
+        model.offered = true
+        model.selected = []
+        precondition(settle("suggestions") == choices + 93 && model.candidates.map(\.song) == versions && model.action == "搜索")
         model.clear()
-        precondition(settle("cleared results") == empty)
+        precondition(settle("cleared results") == empty && !model.offered)
 
         // The completion message and its file share one row. Dismissing it leaves the player alone.
         let resolve = model.player.resolve

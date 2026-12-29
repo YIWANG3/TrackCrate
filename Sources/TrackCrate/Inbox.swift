@@ -567,11 +567,9 @@ struct Inbox: View {
             if listing && !lib.working {
                 let cap = settings.maxBatchSize
                 let choices = lib.isBatch ? lib.results.indices.filter { lib.results[$0].pick != nil } : Array(lib.playlist.indices)
-                if !lib.choosesOne {
-                    Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
-                    GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
-                        lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
-                    }
+                Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
+                GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
+                    lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
                 }
             }
             if !lib.working && !lib.results.isEmpty {
@@ -604,11 +602,13 @@ struct Inbox: View {
             .disabled(lib.working)
             .padding(.horizontal, 14)
             .padding(.bottom, 2)
-        } else if let result = lib.results.first {
+        } else if !lib.results.isEmpty {
+            let candidates = lib.candidates
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(result.songs) { song in
-                        CandidateRow(song: song, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
+                    ForEach(candidates) { candidate in
+                        let song = candidate.song
+                        CandidateRow(song: song, hint: candidate.hint, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
                                      saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
@@ -619,10 +619,10 @@ struct Inbox: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
-            .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
+            .frame(height: max(0, min(275, CGFloat(candidates.count) * 62 - 4)))
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
-            webRow(result)
+            if let phrase = lib.webPhrase { webRow(phrase) }
         } else if !lib.playlist.isEmpty && !lib.working {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -671,8 +671,8 @@ struct Inbox: View {
     }
 
     /// What the web search found, and the way to TikTok, which can only be searched in the browser.
-    private func webRow(_ result: SongResult) -> some View {
-        let search = lib.webSearch, phrase = search?.phrase ?? lib.options.phrase(result.query)
+    private func webRow(_ phrase: String) -> some View {
+        let search = lib.webSearch
         return HStack(spacing: 8) {
             if let search {
                 if search.state == .searching {
@@ -764,7 +764,7 @@ struct Inbox: View {
             .pointerStyle(lib.testing || lib.working ? .default : .link)
             .disabled(lib.testing || lib.working)
 
-            if listing && !lib.choosesOne {
+            if listing {
                 DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)
             }
             if !listing {
@@ -1019,9 +1019,10 @@ private struct BatchRow: View {
     }
 }
 
-/// One version of the song that was searched for.
+/// One version of the song that was searched for, or a song the agent came up with.
 private struct CandidateRow: View {
     let song: Song
+    let hint: String
     let state: SongState
     let busy: Bool
     /// Tools that a download needs and that aren't there.
@@ -1041,7 +1042,6 @@ private struct CandidateRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(TrackFont.body)
-                    .help(song.title)
                 if case .failed(let reason) = state {
                     Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
@@ -1049,8 +1049,9 @@ private struct CandidateRow: View {
                 }
             }
             .lineLimit(1)
-
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(hint)
 
             if let link = song.link {
                 GhostIconButton(symbol: "arrow.up.right", help: "在 \(song.site.name) 打开", size: 11) { NSWorkspace.shared.open(link) }

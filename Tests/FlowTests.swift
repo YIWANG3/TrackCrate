@@ -268,7 +268,19 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("suggestions")
     precondition(lines(requests) == asked + 1 && model.results.map(\.query) == ["Iris Song31", "Leo Unknown Song39"] && model.results.map(\.certain) == [true, false])
-    precondition(model.selected.isEmpty && model.action == "下载" && model.results[1].reason == "慢板" && model.status.contains("推荐了 2 首") && model.status.contains("1 首待确认"))
+    // They look and work like the versions of a single song: no ticks, and the button searches again.
+    precondition(model.selected.isEmpty && !model.isBatch && !model.submitsDownload && model.action == "请 Codex 找歌" && model.status == "Codex 推荐了 2 首", model.status)
+    precondition(model.candidates.map(\.song.id) == model.results.map(\.pick) && model.candidates[0].hint.hasPrefix("Iris Song31：开阔的弦乐\n") && !model.candidates[0].hint.contains("先试听")
+                 && model.candidates[1].hint.contains("慢板") && model.candidates[1].hint.contains("先试听一下") && model.webPhrase == "适合雪山航拍的歌")
+    model.download(model.candidates[0].song)
+    finish("one suggestion")
+    precondition(model.failures.isEmpty && model.candidates.count == 2 && model.status.hasPrefix("已下载 1 首") && library.download(of: model.candidates[0].song.link) != nil)
+    let had = library.items.count
+    model.keep(model.candidates[1].song)
+    precondition(library.items.count == had + 1 && library.items[0].title == "Leo Unknown Song39" && library.needsDownload(library.items[0]))
+    model.submit()
+    finish("suggestions again")
+    precondition(lines(requests) == asked + 2 && model.candidates.count == 2, "The button asks again instead of downloading")
     model.note = "JVKE的热门BGM"
     precondition(!model.asksAgent && model.results.isEmpty)
     model.options.agent = true
@@ -417,18 +429,14 @@ func checkFlow(settings: AppSettings) throws {
     try Data(#"{"songs":[{"artist":"Iris","title":"Song47","reason":"弦乐"},{"artist":"Leo","title":"Song48"}],"suggested":false}"#.utf8).write(to: answer)
     model.submit()
     finish("guesses")
-    precondition(model.choosesOne && model.selected.isEmpty && model.status.contains("试听后勾选"))
-    model.toggle(0)
-    model.toggle(1)
-    precondition(model.selected == [1] && model.action == "下载 1 首")
+    precondition(model.offered && !model.isBatch && model.selected.isEmpty && model.status == "Codex 列出了 2 首可能的歌" && model.webPhrase == nil, model.status)
     let sofar = library.items.count
-    model.keepInput()
+    model.keep(model.candidates[1].song)
     let solved = library.items.first { $0.id == puzzle }!
     precondition(library.items.count == sofar && solved.title == "Leo Song48" && Engine.videoID(solved.recording!) == "vid0048___0" && solved.sources.count == 1)
     // A song that was removed in the meantime comes back as a new one instead of getting lost.
     try library.remove(puzzle)
-    model.toggle(0)
-    model.keepInput()
+    model.keep(model.candidates[0].song)
     precondition(library.items.count == sofar && library.items[0].id != puzzle && library.items[0].title == "Iris Song47")
     model.note = ""
 
@@ -437,7 +445,7 @@ func checkFlow(settings: AppSettings) throws {
     model.options.evidence = "弦乐开头，女声"
     model.submit()
     finish("free guesses")
-    precondition(model.results.count == 2 && model.selected.isEmpty && !model.choosesOne)
+    precondition(model.candidates.count == 2 && model.selected.isEmpty && model.results.allSatisfy { $0.item == nil })
     model.clear()
 
     // The time belongs to the video. Without one it isn't used, with one it is saved along.
@@ -491,14 +499,12 @@ func checkFlow(settings: AppSettings) throws {
     try Data(#"{"songs":[{"artist":"Iris","title":"Song50","reason":"弦乐"},{"artist":"Leo","title":"Song51"}],"suggested":false}"#.utf8).write(to: answer)
     model.submit()
     finish("more guesses")
-    model.toggle(0)
-    model.submit()
+    model.download(model.candidates[0].song)
     finish("one guess downloaded")
     precondition(library.audio(library.items.first { $0.id == riddle }!) != nil && model.target == nil)
-    precondition(model.results.count == 2 && !model.choosesOne && model.results.allSatisfy { $0.item == nil && !$0.replacing })
+    precondition(model.candidates.count == 2 && model.note == "Iris Song50" && model.results.allSatisfy { $0.item == nil && !$0.replacing })
     let answered = library.items.count
-    model.toggle(1)
-    model.submit()
+    model.download(model.candidates[1].song)
     finish("the other guess")
     precondition(library.items.count == answered + 1 && library.items.first { $0.id == riddle }?.recording?.absoluteString.hasSuffix("vid0050___0") == true)
     model.note = ""
