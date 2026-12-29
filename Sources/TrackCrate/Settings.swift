@@ -143,6 +143,15 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .download: return "waveform"
         }
     }
+
+    var color: Color {
+        switch self {
+        case .general: .pastelBlue
+        case .ai: .agent
+        case .mcp: .pastelCyan
+        case .download: .pastelOrange
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -189,6 +198,7 @@ struct SettingsView: View {
                         HStack(spacing: 6) {
                             Image(systemName: item.symbol)
                                 .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(item.color)
                                 .frame(width: 14, height: 14)
                             Text(item.label)
                                 .font(.system(size: 12.5, weight: active ? .semibold : .regular))
@@ -289,7 +299,7 @@ struct SettingsView: View {
                         Text("浅")
                         Slider(value: Binding(get: { settings.depth }, set: { settings.depth = abs($0) < 0.08 ? 0 : $0 }), in: -1...1)
                             .controlSize(.small)
-                            .tint(trackAccent)
+                            .tint(Color.inkSecondary)
                             .frame(width: 150)
                             .accessibilityLabel("界面深浅")
                         Text("深")
@@ -326,7 +336,7 @@ struct SettingsView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .tint(trackAccent)
+                        .tint(Color.pastelGreen)
                         .pointerStyle(.link)
                 }
             }
@@ -438,7 +448,7 @@ struct SettingsView: View {
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(path == nil ? Color.inkSecondary.opacity(0.32) : Color.success)
+                            .fill(path == nil ? Color.inkSecondary.opacity(0.32) : Color.pastelGreen)
                             .frame(width: 7, height: 7)
                         Text(tool == "bili" ? "bili-cli" : tool)
                             .font(.system(size: 12.5, weight: .medium))
@@ -594,10 +604,10 @@ private struct WindowModeCard: View {
                         .frame(height: 54)
                     if mode == .floating {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(selected ? trackAccent.opacity(0.28) : Color.ink.opacity(0.14))
+                            .fill(Color.ink.opacity(selected ? 0.3 : 0.14))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(selected ? trackAccent : Color.ink.opacity(0.2), lineWidth: 1)
+                                    .stroke(Color.ink.opacity(selected ? 0.8 : 0.2), lineWidth: 1)
                             )
                             .frame(width: 92, height: 26)
                             .padding(.top, 14)
@@ -606,7 +616,7 @@ private struct WindowModeCard: View {
                             .fill(selected ? Color.black : Color.ink.opacity(0.32))
                             .overlay(
                                 NotchShape(topCornerRadius: 4, bottomCornerRadius: 7)
-                                    .stroke(selected ? trackAccent : Color.clear, lineWidth: 1)
+                                    .stroke(Color.ink.opacity(selected ? 0.8 : 0), lineWidth: 1)
                             )
                             .frame(width: 84, height: 22)
                     }
@@ -624,7 +634,7 @@ private struct WindowModeCard: View {
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary.opacity(0.35))
+                        .foregroundStyle(selected ? Color.pastelGreen : Color.inkSecondary.opacity(0.35))
                 }
             }
             .padding(12)
@@ -635,7 +645,7 @@ private struct WindowModeCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(trackAccent.opacity(selected ? 0.75 : 0), lineWidth: 1.2)
+                    .stroke(Color.ink.opacity(selected ? 0.45 : 0), lineWidth: 1.2)
             )
         }
         .buttonStyle(.plain)
@@ -752,7 +762,7 @@ private struct MCPSettings: View {
             SettingsCard {
                 SettingRow(title: "启用 MCP Server", subtitle: "仅限本机 · 允许客户端按需启动 TrackCrate") {
                     Toggle("启用 MCP Server", isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(trackAccent)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Color.pastelGreen)
                         .disabled(busy)
                 }
                 SettingsRowDivider()

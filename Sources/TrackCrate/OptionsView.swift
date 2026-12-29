@@ -22,7 +22,7 @@ struct OptionsView: View {
                 row("来源") {
                     ForEach(Site.allCases, id: \.self) { site in
                         let reachable = site.isOpen || lib.canSearchWeb
-                        Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
+                        Chip(site.name, dot: site.color, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
                             .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "请选择支持网页搜索的 Agent")
                     }
@@ -127,7 +127,7 @@ struct ChipStyle: ButtonStyle {
             .foregroundStyle(selected ? .primary : .secondary)
             .padding(.horizontal, 10)
             .frame(height: 24)
-            .background(selected ? trackAccent.opacity(0.24) : Color.ink.opacity(0.05), in: .capsule)
+            .background(Color.ink.opacity(selected ? 0.18 : 0.05), in: .capsule)
             .contentShape(.capsule)
             .opacity(configuration.isPressed ? 0.7 : 1)
             .pointerStyle(.link)
@@ -136,17 +136,24 @@ struct ChipStyle: ButtonStyle {
 
 private struct Chip: View {
     let title: String
+    let dot: Color?
     let selected: Bool
     let action: () -> Void
 
-    init(_ title: String, selected: Bool, action: @escaping () -> Void) {
+    init(_ title: String, dot: Color? = nil, selected: Bool, action: @escaping () -> Void) {
         self.title = title
+        self.dot = dot
         self.selected = selected
         self.action = action
     }
 
     var body: some View {
-        Button(title, action: action)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let dot { Circle().fill(dot.opacity(selected ? 1 : 0.4)).frame(width: 6, height: 6) }
+                Text(title)
+            }
+        }
             .buttonStyle(ChipStyle(selected: selected))
             .fixedSize()
             .accessibilityAddTraits(selected ? .isSelected : [])

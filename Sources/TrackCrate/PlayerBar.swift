@@ -88,6 +88,7 @@ struct PlayerBar: View {
     @ObservedObject var player: Player
     /// The library window has room for everything in one line. In the panel the progress goes below.
     var wide = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
@@ -137,12 +138,12 @@ struct PlayerBar: View {
             if all { GhostIconButton(symbol: "backward.fill", help: "上一首", size: 15) { player.previous() } }
             Button { player.toggle() } label: {
                 Group {
-                    if player.loading && player.playing { ProgressView().controlSize(.small).environment(\.colorScheme, .dark) }
+                    if player.loading && player.playing { ProgressView().controlSize(.small).environment(\.colorScheme, scheme == .dark ? .light : .dark) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 17, weight: .semibold)) }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(.onInk)
                 .frame(width: 42, height: 42)
-                .background(trackAccent, in: .circle)
+                .background(Color.ink, in: .circle)
                 .contentShape(.circle)
             }
             .buttonStyle(.plain).pointerStyle(.link)
@@ -162,7 +163,10 @@ struct PlayerBar: View {
         let detail = [tune.isPreview ? "试听" : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             Text(tune.title).font(.system(size: 14, weight: .semibold))
-            if !detail.isEmpty { Text(detail).foregroundStyle(.secondary) }
+            HStack(spacing: 6) {
+                Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(.playing).accessibilityHidden(true)
+                Text(detail.isEmpty ? "正在播放" : detail).foregroundStyle(.secondary)
+            }
         }
         .lineLimit(1)
         .help([tune.title, detail].joined(separator: "\n"))
@@ -183,7 +187,7 @@ private struct Scrubber: View {
                 let width = space.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.ink.opacity(0.12)).frame(height: 4)
-                    Capsule().fill(spectrum).frame(width: width * part, height: 4)
+                    Capsule().fill(Color.ink).frame(width: width * part, height: 4)
                     Circle().fill(Color.ink).frame(width: 12, height: 12).offset(x: width * part - 6).opacity(hover || dragged != nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity)

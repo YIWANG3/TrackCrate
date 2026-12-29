@@ -100,9 +100,10 @@ private struct NotchCollapsedContent: View {
                 if lib.working {
                     HStack(spacing: 0) {
                         HStack(spacing: 2) {
-                            ForEach(Array([5, 10, 14, 8].enumerated()), id: \.offset) { idx, h in
+                            ForEach(Array(zip([5, 10, 14, 8], [Color.pastelRed, .pastelYellow, .pastelGreen, .pastelCyan]).enumerated()), id: \.offset) { _, bar in
+                                let (h, color) = bar
                                 Capsule()
-                                    .fill(trackAccent.opacity(0.8 + Double(idx % 2) * 0.2))
+                                    .fill(color)
                                     .frame(width: 2, height: CGFloat(h))
                             }
                         }
@@ -117,7 +118,7 @@ private struct NotchCollapsedContent: View {
                                     .foregroundStyle(.white)
                             } else {
                                 Circle()
-                                    .fill(trackAccent)
+                                    .fill(Color.pastelOrange)
                                     .frame(width: 6, height: 6)
                             }
                         }
@@ -384,8 +385,8 @@ struct WhisperActionButton: View {
             .padding(.horizontal, 14)
             .frame(height: 30)
             .contentShape(Rectangle())
-            .foregroundStyle(enabled ? Color.white : .inkSecondary)
-            .background(enabled ? trackAccent.opacity(hover ? 0.88 : 1) : Color.ink.opacity(0.07), in: .capsule)
+            .foregroundStyle(enabled ? Color.onInk : .inkSecondary)
+            .background(Color.ink.opacity(!enabled ? 0.07 : hover ? 0.9 : 1), in: .capsule)
         }
         .buttonStyle(.plain)
         .pointerStyle(enabled ? .link : .default)
@@ -559,7 +560,7 @@ struct Inbox: View {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(.accentInk)
+                            .foregroundStyle(Site.bilibili.color)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("哔哩哔哩视频")
@@ -588,7 +589,7 @@ struct Inbox: View {
                         .focused($focused)
                         .onAppear { focused = !lib.working }
                         .scrollContentBackground(.hidden)
-                        .tint(trackAccent)
+                        .tint(Color.ink)
                         .font(.system(size: 16, weight: .regular))
                         .lineSpacing(4)
                         .disabled(lib.working)
@@ -812,15 +813,19 @@ struct Inbox: View {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.agent)
                     Text(lib.agentTitle)
                         .lineLimit(1).truncationMode(.tail).frame(maxWidth: 155)
                         .font(.system(size: 12.5))
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
                 .frame(height: 28)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).tint(Color.inkSecondary)
+            // The borderless style would draw the symbol in the color of the text.
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .fixedSize()
             .pointerStyle(lib.testing || lib.working ? .default : .link)
             .disabled(lib.testing || lib.working)
@@ -892,7 +897,7 @@ private struct PlaylistRow: View {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.accentInk)
+                        .foregroundStyle(.pastelGreen)
                         .frame(width: 18)
                 } else {
                     Circle()
@@ -961,7 +966,7 @@ private struct BatchRow: View {
                 HStack(spacing: 11) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 14, weight: selected ? .semibold : .regular, design: .rounded))
-                        .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
+                        .foregroundStyle(selected ? Color.pastelGreen : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.query)
@@ -1043,7 +1048,8 @@ private struct CandidateRow: View {
                     Text(reason).foregroundStyle(.warning).font(.system(size: 11.5)).help(reason)
                 } else {
                     HStack(spacing: 6) {
-                        if recommended { Text("推荐").foregroundStyle(.accentInk) }
+                        Circle().fill(song.site.color).frame(width: 6, height: 6).accessibilityHidden(true)
+                        if recommended { Text("推荐").foregroundStyle(.agent) }
                         Text(song.summary).foregroundStyle(.secondary)
                     }
                     .font(.system(size: 11.5))
@@ -1116,7 +1122,7 @@ private struct ListenButton: View {
                 .frame(width: 12)
                 if named { Text(on ? "暂停" : "试听").font(.system(size: 12.5)) }
             }
-            .foregroundStyle(sound != .idle ? Color.accentInk : hover ? .ink : .inkSecondary)
+            .foregroundStyle(sound != .idle ? Color.playing : hover ? .ink : .inkSecondary)
             .padding(.horizontal, 7)
             .frame(height: 28)
             .contentShape(Rectangle())
@@ -1154,7 +1160,7 @@ private struct DestinationMenu: View {
                 Image(systemName: "music.note.list").font(.system(size: 12, weight: .semibold))
                 Text(name.map { "存进歌单 · " + $0 } ?? "存进歌单").font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
             }
-            .foregroundStyle(name == nil ? Color.inkSecondary : Color.accentInk)
+            .foregroundStyle(name == nil ? Color.inkSecondary : Color.ink)
             .padding(.horizontal, 6)
             .frame(height: 28)
             .frame(maxWidth: 230, alignment: .leading)
@@ -1211,7 +1217,7 @@ private struct DownloadResultRow: View {
             Image(systemName: entry.failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(entry.failed ? Color.warning : Color.success)
+                .foregroundStyle(entry.failed ? Color.warning : Color.pastelGreen)
             Text(entry.text)
                 .font(.system(size: 13))
                 .textSelection(.enabled)

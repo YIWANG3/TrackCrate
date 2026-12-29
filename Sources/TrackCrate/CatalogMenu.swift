@@ -256,7 +256,7 @@ private struct SongRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: file == nil ? "circle.dashed" : pause ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(file != nil && (active || hover) ? Color.accentInk : Color.inkSecondary)
+                        .foregroundStyle(active ? Color.playing : file != nil && hover ? .ink : .inkSecondary)
                         .frame(width: 16)
                     Text(song.title)
                         .font(.system(size: 13.5, weight: .medium))

@@ -230,10 +230,10 @@ struct PanelTests {
                     precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
                 }
                 if depth >= 0 && dark || depth <= 0 && !dark {
-                    precondition(contrast(parts(.accentInk, dark: dark), seen) >= 4.5, "accent \(dark) \(depth)")
+                    for color in [Color.playing, .agent] { precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "mark \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))") }
                 }
             }
-            precondition(contrast(parts(.onInk, dark: dark), parts(.ink, dark: dark)) >= 4.5 && contrast([1, 1, 1], parts(trackAccent, dark: dark)) >= 4.5)
+            precondition(contrast(parts(.onInk, dark: dark), parts(.ink, dark: dark)) >= 4.5)
         }
         let depth = settings.depth
         settings.depth = 0.5

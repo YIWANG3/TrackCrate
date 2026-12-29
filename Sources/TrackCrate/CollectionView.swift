@@ -58,7 +58,7 @@ struct CollectionView: View {
         .clipShape(.rect(cornerRadius: 24, style: .continuous))
         .panelGlass(depth: settings.depth)
         .buttonStyle(PanelButtonStyle())
-        .tint(trackAccent)
+        .tint(Color.ink)
         .alert("操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -143,8 +143,8 @@ struct CollectionView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("曲库").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 10).padding(.top, 4).padding(.bottom, 4)
-            SidebarRow(title: "歌曲", symbol: nil, count: library.items.count, selected: library.scope == .all) { library.scope = .all }
-            SidebarRow(title: "未下载", symbol: "arrow.down.circle", count: library.missingCount,
+            SidebarRow(title: "歌曲", symbol: nil, color: .pastelRed, count: library.items.count, selected: library.scope == .all) { library.scope = .all }
+            SidebarRow(title: "未下载", symbol: "arrow.down.circle", color: .pastelBlue, count: library.missingCount,
                        selected: library.scope == .missing) { library.scope = .missing }
             HStack {
                 Text("歌单").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
@@ -160,7 +160,7 @@ struct CollectionView: View {
             }
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(library.playlists) { list in
+                    ForEach(Array(library.playlists.enumerated()), id: \.element.id) { place, list in
                         if renaming == list.id {
                             RenameField(list: list, library: library) { problem in
                                 // Another one may be renamed already.
@@ -169,7 +169,7 @@ struct CollectionView: View {
                             }
                             .id(list.id)
                         } else {
-                            SidebarRow(title: list.name, symbol: "music.note.list", count: list.songs.count, selected: library.scope == .playlist(list.id)) {
+                            SidebarRow(title: list.name, symbol: "music.note.list", color: Playlist.color(at: place), count: list.songs.count, selected: library.scope == .playlist(list.id)) {
                                 library.scope = .playlist(list.id)
                             } drop: { ids in
                                 attempt { try library.put(ids, in: list.id) }
@@ -352,7 +352,8 @@ struct CollectionView: View {
     /// The page of a playlist: its picture, its name, and what plays it.
     private func playlistHeader(_ playlist: Playlist, _ list: [LibraryEntry], width: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: 20) {
-            ListCover(pictures: playlist.songs.lazy.compactMap { id in library.song(id).flatMap(library.picture) }, side: width < 480 ? 116 : 148)
+            ListCover(pictures: playlist.songs.lazy.compactMap { id in library.song(id).flatMap(library.picture) },
+                      color: Playlist.color(at: library.playlists.firstIndex { $0.id == playlist.id } ?? 0), side: width < 480 ? 116 : 148)
             VStack(alignment: .leading, spacing: 5) {
                 Text("歌单").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 Text(playlist.name).font(.system(size: 26, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7).help(playlist.name)
@@ -609,6 +610,7 @@ private struct SidebarRow: View {
     let title: String
     /// nil for the note that stands for songs.
     let symbol: String?
+    let color: Color
     let count: Int
     let selected: Bool
     let action: () -> Void
@@ -622,13 +624,13 @@ private struct SidebarRow: View {
                 Group {
                     if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) } else { SongNote().frame(width: 13, height: 13) }
                 }
-                .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary).frame(width: 16)
+                .foregroundStyle(color).frame(width: 16)
                 Text(title).font(.system(size: 12.5, weight: selected ? .medium : .regular)).lineLimit(1)
                 Spacer(minLength: 0)
                 Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.inkMuted)
             }
             .padding(.horizontal, 10).frame(height: 30)
-            .background(targeted ? trackAccent.opacity(0.3) : Color.ink.opacity(selected ? 0.1 : hover ? 0.05 : 0), in: .rect(cornerRadius: 8))
+            .background(Color.ink.opacity(targeted ? 0.24 : selected ? 0.1 : hover ? 0.05 : 0), in: .rect(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -665,7 +667,7 @@ private struct RenameField: View {
         TextField("歌单名称", text: $name)
             .textFieldStyle(.plain).font(.system(size: 12.5)).focused($focused)
             .padding(.horizontal, 10).frame(height: 30)
-            .background(trackAccent.opacity(0.16), in: .rect(cornerRadius: 8))
+            .background(Color.ink.opacity(0.14), in: .rect(cornerRadius: 8))
             .onAppear { focused = true }
             // The library keeps it, so that it is saved when the catalog is switched or the app ends.
             .onChange(of: name) { library.write(name: name, for: list.id) }
@@ -730,7 +732,7 @@ private struct TitleCell: View {
             CoverButton(picture: picture, width: 36, height: 36, radius: 6, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 13, weight: state == .idle ? .regular : .semibold))
-                    .foregroundStyle(state == .idle || prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.accentInk))
+                    .foregroundStyle(state == .idle || prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.playing))
                 if byline && !row.artist.isEmpty { Text(row.artist).font(.system(size: 11.5)).foregroundStyle(.secondary) }
             }
             .lineLimit(1)
@@ -744,15 +746,17 @@ private struct TitleCell: View {
 /// The picture of a playlist, made of its first songs.
 private struct ListCover: View {
     let pictures: [URL]
+    let color: Color
     let side: CGFloat
 
-    init(pictures: some Sequence<URL>, side: CGFloat) {
+    init(pictures: some Sequence<URL>, color: Color, side: CGFloat) {
         var shown = [URL]()
         for picture in pictures where !shown.contains(picture) {
             shown.append(picture)
             if shown.count == 4 { break }
         }
         self.pictures = shown
+        self.color = color
         self.side = side
     }
 
@@ -766,7 +770,8 @@ private struct ListCover: View {
                 }
             } else { picture(pictures.first, side) }
         }
-        .background(trackAccent.opacity(0.16))
+        .foregroundStyle(color)
+        .background(color.opacity(0.14))
         .clipShape(.rect(cornerRadius: 12))
         .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
         .accessibilityHidden(true)
