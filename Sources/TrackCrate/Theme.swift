@@ -221,6 +221,27 @@ struct Growing<Content: View>: View {
     }
 }
 
+/// Rows that belong together, with lines between them.
+struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 14))
+    }
+}
+
+struct CardDivider: View {
+    var inset: CGFloat = 14
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        // One pixel. Half a point falls between two of them on an ordinary display.
+        Rectangle().fill(Color.ink.opacity(0.08)).frame(height: 1 / scale).padding(.leading, inset)
+    }
+}
+
 /// The edge of a side panel. Dragging it changes the width, a double click brings the usual one back.
 struct WidthHandle: View {
     @Binding var width: Double

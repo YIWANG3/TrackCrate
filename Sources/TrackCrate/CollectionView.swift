@@ -558,6 +558,7 @@ struct CollectionView: View {
         if let url = item.primaryURL { Button("复制链接") { copyAddress(url) } }
         if let file = library.audio(item) { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
         Button("关联本地文件…") { attempt { try relink(item, nil, in: library) } }
+        ForEach(item.files ?? [], id: \.self) { detachButton($0, of: item) }
         if item.recording != nil && !item.sources.isEmpty {
             Button("去掉版本链接") {
                 var updated = item
@@ -595,13 +596,17 @@ struct CollectionView: View {
                         let byline = [item.artist, item.album].filter { !$0.isEmpty }.joined(separator: " · ")
                         if !byline.isEmpty { Text(byline).font(TrackFont.body).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled) }
                     }
-                    HStack(spacing: 6) {
-                        mainButton(item)
-                        roundMenu("text.badge.plus", "加入歌单") { playlistChoices([item.id]) }
-                        roundMenu("ellipsis", "更多操作") { songActions(item) }
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 8) {
+                            mainButton(item)
+                            roundMenu("text.badge.plus", "加入歌单") { playlistChoices([item.id]) }.controlGlass(in: .circle)
+                            roundMenu("ellipsis", "更多操作") { songActions(item) }.controlGlass(in: .circle)
+                        }
                     }
-                    facts(item)
-                    NoteField(item: item, library: library) { failure = $0 }
+                    VStack(spacing: 10) {
+                        facts(item)
+                        NoteField(item: item, library: library) { failure = $0 }
+                    }
                 }
                 .padding(.horizontal, 16).padding(.bottom, 16)
             }
@@ -614,7 +619,7 @@ struct CollectionView: View {
                 Text(chosen.isEmpty ? "选一首歌查看信息" : "已选 \(chosen.count) 首").foregroundStyle(.secondary)
                 if chosen.count > 1 {
                     Menu("加入歌单") { playlistChoices(rows.map(\.id).filter(Set(chosen).contains)) }
-                        .menuStyle(.button).fixedSize()
+                        .menuStyle(.button).buttonStyle(PanelButtonStyle(glass: true)).menuIndicator(.hidden).fixedSize()
                 }
             }
             .font(TrackFont.body)
@@ -645,39 +650,64 @@ struct CollectionView: View {
         .pointerStyle(.link).help(label).accessibilityLabel(label)
     }
 
+    /// A click on a line does what it is there for. The rest is in its context menu and in "更多操作".
     private func facts(_ item: Favorite) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FactRow(label: "版本", value: item.recording.map { Discovery.from($0.absoluteString)?.platform ?? $0.host ?? "网页" } ?? "没有链接",
-                    help: item.recording?.absoluteString ?? "") {
-                if let url = item.recording { LinkActions(address: url) }
-                Button(item.recording == nil ? "查找" : "更换") { change(item) }.controlSize(.small).disabled(!canDownload)
+        Card {
+            if let url = item.recording {
+                FactRow(label: "版本", value: Discovery.from(url.absoluteString)?.platform ?? url.host ?? "网页", symbol: "arrow.up.right", help: "打开 " + url.absoluteString) {
+                    NSWorkspace.shared.open(url)
+                } menu: {
+                    linkMenu(url)
+                    Button("更换版本…") { change(item) }.disabled(!canDownload)
+                }
+            } else {
+                FactRow(label: "版本", value: "没有链接", title: "查找", help: "找一个能下载的版本", enabled: canDownload) { change(item) }
             }
             ForEach(Array(item.sources.enumerated()), id: \.offset) { _, source in
-                FactRow(label: "来源", value: [source.platform, source.seconds.map(Discovery.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
-                        detail: source.caption, help: source.destination?.absoluteString ?? "") {
-                    if let url = source.destination { LinkActions(address: url) }
+                CardDivider(inset: FactRow<EmptyView>.inset)
+                let value = [source.platform, source.seconds.map(Discovery.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                if let url = source.destination {
+                    FactRow(label: "来源", value: value, detail: item.remark(of: source), symbol: "arrow.up.right", help: "打开 " + url.absoluteString) {
+                        NSWorkspace.shared.open(url)
+                    } menu: { linkMenu(url) }
+                } else {
+                    FactRow(label: "来源", value: value, detail: item.remark(of: source))
                 }
             }
             ForEach(item.files ?? [], id: \.self) { file in
-                let present = fm.fileExists(atPath: file.path)
-                FactRow(label: "文件", value: present ? describe(file) : "找不到文件", warning: !present, help: file.path) {
-                    if present {
-                        GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                    } else {
-                        Button("定位…") { attempt { try relink(item, file, in: library) } }.controlSize(.small)
-                    }
-                    // A file inside the folder would come straight back with the next scan.
-                    if !present || !file.path.hasPrefix(library.folder.path + "/") {
-                        GhostIconButton(symbol: "minus.circle", help: "解除文件关联，保留原文件", size: 12) {
-                            var updated = item
-                            updated.files = (item.files ?? []).filter { $0 != file }
-                            attempt { try library.edit(updated, from: item) }
-                            Task { await library.sync() }
-                        }
-                    }
+                CardDivider(inset: FactRow<EmptyView>.inset)
+                if fm.fileExists(atPath: file.path) {
+                    FactRow(label: "文件", value: describe(file), symbol: "folder", help: "在访达中显示 " + file.path) {
+                        NSWorkspace.shared.activateFileViewerSelecting([file])
+                    } menu: { detachButton(file, of: item) }
+                } else {
+                    FactRow(label: "文件", value: "找不到文件", title: "定位", warning: true, help: file.path) {
+                        attempt { try relink(item, file, in: library) }
+                    } menu: { detachButton(file, of: item) }
                 }
             }
-            FactRow(label: "加入", value: item.created.formatted(date: .abbreviated, time: .shortened)) { }
+            CardDivider(inset: FactRow<EmptyView>.inset)
+            FactRow(label: "加入", value: item.created.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_Hans"))),
+                    help: item.created.formatted(date: .long, time: .shortened))
+        }
+    }
+
+    @ViewBuilder
+    private func linkMenu(_ url: URL) -> some View {
+        Button("打开链接") { NSWorkspace.shared.open(url) }
+        Button("复制链接") { copyAddress(url) }
+    }
+
+    /// A file inside the folder would come straight back with the next scan.
+    @ViewBuilder
+    private func detachButton(_ file: URL, of item: Favorite) -> some View {
+        if !fm.fileExists(atPath: file.path) || !file.path.hasPrefix(library.folder.path + "/") {
+            Button("解除「\(file.lastPathComponent)」的关联") {
+                var updated = item
+                updated.files = (item.files ?? []).filter { $0 != file }
+                attempt { try library.edit(updated, from: item) }
+                Task { await library.sync() }
+            }
         }
     }
 
@@ -919,45 +949,62 @@ private struct ListCover: View {
     }
 }
 
-/// One thing known about a song, with what can be done about it at the end of the line.
-private struct FactRow<Actions: View>: View {
+/// One thing known about a song. The names, the values and the marks at the end each keep to their own line.
+private struct FactRow<Extra: View>: View {
     let label: String
     let value: String
     var detail = ""
+    /// What a click does, as a picture, or in words where something is missing.
+    var symbol: String?
+    var title: String?
     var warning = false
     var help = ""
-    @ViewBuilder let actions: Actions
+    var enabled = true
+    var action: (() -> Void)?
+    @ViewBuilder var menu: Extra
+    @State private var hover = false
+
+    static var inset: CGFloat { 50 }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(label).foregroundStyle(.tertiary).frame(width: 28, alignment: .leading)
+        if let action {
+            Button(action: action) { row }
+                .buttonStyle(PressStyle(scale: 0.99))
+                .disabled(!enabled)
+                .pointerStyle(enabled ? .link : .default)
+                .onHover { hover = $0 }
+                .contextMenu { menu }
+                .accessibilityLabel("\(label)，\(value)")
+        } else { row }
+    }
+
+    private var row: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(label).foregroundStyle(.secondary).frame(width: Self.inset - 12, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(value).foregroundStyle(warning ? Color.warning : Color.ink).lineLimit(1)
-                if !detail.isEmpty { Text(detail).font(TrackFont.detail).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled) }
+                if !detail.isEmpty { Text(detail).foregroundStyle(.secondary).lineLimit(2) }
             }
-            .help(help)
-            Spacer(minLength: 0)
-            HStack(spacing: 0) { actions }.fixedSize().frame(height: 16)
+            Spacer(minLength: 8)
+            if let title {
+                Text(title).fontWeight(.medium).foregroundStyle(Color.ink.opacity(enabled ? 1 : 0.5))
+            } else if let symbol {
+                Image(systemName: symbol).font(.system(size: 11, weight: .medium)).frame(width: 14)
+                    .foregroundStyle(hover ? .primary : .secondary)
+            }
         }
         .font(TrackFont.detail)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Color.ink.opacity(hover && enabled ? 0.05 : 0))
+        .contentShape(Rectangle())
+        .moves(Motion.hover, with: hover)
+        .help(help)
     }
 }
 
-private struct LinkActions: View {
-    let address: URL
-    @State private var copied = false
-
-    var body: some View {
-        GhostIconButton(symbol: copied ? "checkmark" : "doc.on.doc", help: copied ? "已复制" : "复制链接", size: 11) {
-            copyAddress(address)
-            copied = true
-        }
-        .task(id: copied) {
-            guard copied else { return }
-            try? await Task.sleep(for: .seconds(1.4))
-            if !Task.isCancelled { copied = false }
-        }
-        GhostIconButton(symbol: "arrow.up.right", help: "打开链接", size: 11) { NSWorkspace.shared.open(address) }
+extension FactRow where Extra == EmptyView {
+    init(label: String, value: String, detail: String = "", title: String? = nil, help: String = "", enabled: Bool = true, action: (() -> Void)? = nil) {
+        self.init(label: label, value: value, detail: detail, title: title, help: help, enabled: enabled, action: action) { EmptyView() }
     }
 }
 
@@ -977,14 +1024,14 @@ private struct NoteField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("备注").font(TrackFont.detail).foregroundStyle(.tertiary)
-            PromptField(prompt: "用在哪、什么感觉，之后能搜到", text: $text, axis: .vertical)
-                .font(TrackFont.body).lineLimit(3...12).focused($focused)
-                .padding(10)
-                .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 10))
+        Card {
+            PromptField(prompt: "备注：用在哪、什么感觉", text: $text, axis: .vertical)
+                .font(TrackFont.detail).lineLimit(3...12).focused($focused)
+                .padding(.horizontal, 12).padding(.vertical, 10)
                 .contentShape(Rectangle())
                 .onTapGesture { focused = true }
+                .help("之后可以按备注筛选歌曲")
+                .accessibilityLabel("备注")
         }
         .onChange(of: text) { _, now in library.write(now, for: item.id, failed: fail) }
         .onChange(of: focused) { _, now in if !now { save() } }

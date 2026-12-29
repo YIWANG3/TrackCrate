@@ -219,7 +219,7 @@ struct SettingsView: View {
             BrowserSettings(service: lib.browser)
 
             SettingsSectionLabel("偏好设置")
-            SettingsCard {
+            Card {
                 SettingRow(title: "「\(library.file.name)」的音乐文件夹", subtitle: library.folder.tildePath, monospacedSubtitle: true) {
                     HStack(spacing: 6) {
                         GhostButton("更改…") { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
@@ -227,7 +227,7 @@ struct SettingsView: View {
                     }
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "外观") {
                     HStack(spacing: 2) {
@@ -263,7 +263,7 @@ struct SettingsView: View {
                     .moves(with: settings.appearance)
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "界面深浅", subtitle: settings.windowMode == .notch ? "刘海浮窗保持黑色" : "") {
                     HStack(spacing: 8) {
@@ -279,7 +279,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "单次批量上限") {
                     Menu {
@@ -290,7 +290,7 @@ struct SettingsView: View {
                     .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "下载链接后清空输入", subtitle: "搜到的结果不会自动收起") {
                     Toggle("下载链接后清空输入", isOn: $settings.autoClearInput)
@@ -305,7 +305,7 @@ struct SettingsView: View {
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsSectionLabel("Agent 与登录")
-            SettingsCard {
+            Card {
                 SettingRow(title: "本机 Agent", subtitle: lib.manualAgent ? "自行复制和粘贴，不会自动发送" : "检查登录不会发送搜歌请求") {
                     HStack(spacing: 8) {
                         Menu {
@@ -320,7 +320,7 @@ struct SettingsView: View {
                     }
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "请求超时", subtitle: "单次 CLI 推理最长等待时间") {
                     Menu {
@@ -362,9 +362,9 @@ struct SettingsView: View {
                 Text("未检测到本机客户端，仍可直接搜索或手动交接。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                SettingsCard {
+                Card {
                     ForEach(lib.agents) { agent in
-                        if agent.id != lib.agents.first?.id { SettingsRowDivider() }
+                        if agent.id != lib.agents.first?.id { CardDivider() }
                         SettingRow(title: agent.client.name, subtitle: agent.location, monospacedSubtitle: true) {
                             Text(agent.automatic && (lib.backend != agent.id || lib.check.isEmpty)
                                  ? "待检查 · " + agent.detail : agent.detail)
@@ -378,9 +378,9 @@ struct SettingsView: View {
             }
 
             SettingsSectionLabel("本地依赖检测")
-            SettingsCard {
+            Card {
                 ForEach(["yt-dlp", "bili", "ffmpeg", "ffprobe"], id: \.self) { tool in
-                    if tool != "yt-dlp" { SettingsRowDivider() }
+                    if tool != "yt-dlp" { CardDivider() }
                     DependencyRow(name: tool == "bili" ? "bili-cli" : tool, path: lib.tools.find(tool))
                 }
             }
@@ -393,7 +393,7 @@ struct SettingsView: View {
     private var downloadTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsSectionLabel("B 站画面 OCR 识曲")
-            SettingsCard {
+            Card {
                 SettingRow(title: "抽帧间隔", subtitle: "间隔越短越不易漏歌名卡片，耗时略增") {
                     Menu {
                         ForEach([3, 6, 10, 15], id: \.self) { sec in
@@ -403,7 +403,7 @@ struct SettingsView: View {
                     .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "识别最大时长", subtitle: "超长合集视频的抽帧截断上限") {
                     Menu {
@@ -414,7 +414,7 @@ struct SettingsView: View {
                     .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: "画面裁剪区域", subtitle: "歌名卡片出现在上方或全屏时可切换") {
                     Menu {
@@ -557,7 +557,7 @@ private struct BrowserSettings: View {
 
     var body: some View {
         SettingsSectionLabel("浏览器扩展")
-        SettingsCard {
+        Card {
             SettingRow(title: "Google Chrome", subtitle: "点扩展图标，将当前视频的音轨存入曲库") {
                 Toggle("连接 Chrome 扩展", isOn: Binding(get: { service.enabled }, set: { on in
                     service.setEnabled(on)
@@ -565,7 +565,7 @@ private struct BrowserSettings: View {
                 })).toggleStyle(GlassSwitch())
             }
             if service.enabled {
-                SettingsRowDivider()
+                CardDivider()
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 4) {
                         Text("在 Chrome 打开")
@@ -598,26 +598,6 @@ private struct SettingsSectionLabel: View {
             .font(TrackFont.detail)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
-    }
-}
-
-private struct SettingsCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .background(Color.ink.opacity(0.045), in: .rect(cornerRadius: 14))
-    }
-}
-
-private struct SettingsRowDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.ink.opacity(0.065))
-            .frame(height: 0.5)
-            .padding(.leading, 14)
     }
 }
 
@@ -789,9 +769,9 @@ private struct MCPSettings: View {
     }
 
     private var accessPicker: some View {
-        SettingsCard {
+        Card {
             ForEach(accessRows, id: \.access) { row in
-                if row.access != .read { SettingsRowDivider() }
+                if row.access != .read { CardDivider() }
                 Button { service.access = row.access } label: {
                     HStack(spacing: 12) {
                         Image(systemName: row.access == service.access ? "checkmark.circle.fill" : "circle")
@@ -846,7 +826,7 @@ private struct MCPSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SettingsCard {
+            Card {
                 SettingRow(title: "MCP 服务", subtitle: "开启后，本机客户端可读取曲库和备注") {
                     Toggle("MCP 服务", isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
                         .toggleStyle(GlassSwitch())
@@ -869,9 +849,9 @@ private struct MCPSettings: View {
             if !busy && clients.isEmpty {
                 Text("未检测到客户端").font(TrackFont.detail).foregroundStyle(.secondary)
             } else if !clients.isEmpty {
-                SettingsCard {
+                Card {
                     ForEach(clients) { client in
-                        if client.id != clients.first?.id { SettingsRowDivider() }
+                        if client.id != clients.first?.id { CardDivider() }
                         SettingRow(title: client.name, subtitle: client.problem ?? client.file.tildePath,
                                    monospacedSubtitle: client.problem == nil) {
                             if client.problem == nil {
@@ -888,7 +868,7 @@ private struct MCPSettings: View {
                 }
             }
             SettingsSectionLabel("手动配置")
-            SettingsCard {
+            Card {
                 SettingRow(title: "stdio", subtitle: "启动参数 --mcp") {
                     GhostButton("复制路径") { copy(MCPClient.executable) }
                     GhostButton("复制 JSON") {

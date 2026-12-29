@@ -147,6 +147,12 @@ struct Favorite: Identifiable, Equatable, Sendable {
         return Favorite(title: Bili.query(normalized), sources: [cue])
     }
 
+    /// What the source said about the song, without the time and the name that are shown already.
+    func remark(of source: Discovery) -> String {
+        let text = source.caption.replacing(/^\s*(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d\s*/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text == title ? "" : text
+    }
+
     var searchable: String {
         let values = [title, artist, album, note, recording?.absoluteString ?? ""] + sources.flatMap {
             [$0.caption, $0.platform, $0.destination?.absoluteString ?? "", $0.seconds.map(Discovery.clock) ?? ""]
