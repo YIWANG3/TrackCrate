@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 
 @main
@@ -124,7 +125,7 @@ struct PanelTests {
             let area = NSRect(x: all.minX + 40, y: all.minY, width: 80, height: all.height)
             let image = root.bitmapImageRepForCachingDisplay(in: area)!
             root.cacheDisplay(in: area, to: image)
-            let shades = (0..<image.pixelsHigh).flatMap { y in (0..<image.pixelsWide).map { image.colorAt(x: $0, y: y)!.alphaComponent } }
+            let shades = (0..<image.pixelsHigh).flatMap { y in (0..<image.pixelsWide).map { image.colorAt(x: $0, y: y)!.usingColorSpace(.sRGB)!.greenComponent } }
             return shades.max()! - shades.min()! > 0.1
         }
         func compose(in field: NSView, _ name: String, text: () -> String) {
@@ -201,18 +202,38 @@ struct PanelTests {
         _ = settle("unfolded")
         precondition(panel.isVisible)
 
-        // Text stays readable at both ends of the shade setting, on the glass as it was measured over a dark desktop.
-        func luminance(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        for (dark, glass) in [(true, 23.0 / 255), (false, 133.0 / 255)] {
+        // Text stays readable at both ends of the setting, whatever is behind the panel.
+        func luminance(_ parts: [Double]) -> Double {
+            zip([0.2126, 0.7152, 0.0722], parts).map { $0 * ($1 <= 0.04045 ? $1 / 12.92 : pow(($1 + 0.055) / 1.055, 2.4)) }.reduce(0, +)
+        }
+        func contrast(_ a: [Double], _ b: [Double]) -> Double {
+            let (one, two) = (luminance(a), luminance(b))
+            return (max(one, two) + 0.05) / (min(one, two) + 0.05)
+        }
+        func parts(_ color: Color, dark: Bool) -> [Double] {
+            var found = [Double]()
+            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                let color = NSColor(color).usingColorSpace(.sRGB)!
+                found = [color.redComponent, color.greenComponent, color.blueComponent]
+            }
+            return found
+        }
+        for dark in [true, false] {
             var last = 2.0
             for depth in [-1, -0.5, 0, 0.5, 1] {
-                let shade = Shade(depth: depth, dark: dark)
-                let level = glass * (1 - shade.opacity) + (shade.color == .white ? shade.opacity : 0)
-                let contrast = dark ? 1.05 / (luminance(level) + 0.05) : (luminance(level) + 0.05) / 0.05
-                precondition(level < last && contrast >= 4.5, "\(dark) \(depth) \(contrast)")
-                precondition(depth != 0 || shade.opacity == 0)
-                last = level
+                let surface = Surface(depth: depth, dark: dark), own = [surface.red, surface.green, surface.blue]
+                precondition(luminance(own) < last, "Every step is darker")
+                last = luminance(own)
+                // A white page behind the dark panel and a black one behind the light panel are the hardest.
+                let seen = own.map { $0 * Surface.opacity + (dark ? 1 - Surface.opacity : 0) }
+                for (name, color) in [("ink", Color.ink), ("secondary", .inkSecondary), ("warning", .warning)] {
+                    precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
+                }
+                if depth >= 0 && dark || depth <= 0 && !dark {
+                    for color in [Color.playing, .agent] { precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "mark \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))") }
+                }
             }
+            precondition(contrast(parts(.onInk, dark: dark), parts(.ink, dark: dark)) >= 4.5)
         }
         let depth = settings.depth
         settings.depth = 0.5

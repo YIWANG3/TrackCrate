@@ -176,21 +176,21 @@ struct SongList: View {
         let listHeight = CGFloat(rows) * 36
         let height = listHeight + (rows == 0 ? 44 : 50)
         VStack(spacing: 0) {
-            Divider().padding(.horizontal, 22)
+            Hairline().padding(.horizontal, 22)
             HStack(spacing: 6) {
                 if let problem = library.problem {
-                    Text(problem).lineLimit(1).truncationMode(.middle).foregroundStyle(.orange).help(problem)
+                    Text(problem).lineLimit(1).truncationMode(.middle).foregroundStyle(.warning).help(problem)
                     GhostButton("重试") {
                         library.load()
                         Task { await library.sync() }
                     }
                 } else if let error = library.scanProblem {
-                    Text(error).lineLimit(1).foregroundStyle(.orange).help(error)
+                    Text(error).lineLimit(1).foregroundStyle(.warning).help(error)
                 } else if library.items.isEmpty {
                     Text(library.syncing ? "正在读取音乐文件夹…" : "曲库里还没有歌")
                 } else if songs.isEmpty {
                     Text("曲库里没有匹配的歌")
-                    Text("共 \(library.items.count) 首").foregroundStyle(.tertiary)
+                    Text("共 \(library.items.count) 首").foregroundStyle(.inkMuted)
                 } else if exact.isEmpty {
                     Text("没有完全匹配的，这些比较接近")
                 } else {
@@ -256,7 +256,7 @@ private struct SongRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: file == nil ? "circle.dashed" : pause ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(file != nil && (active || hover) ? trackAccent : Color.secondary)
+                        .foregroundStyle(active ? Color.playing : file != nil && hover ? .ink : .inkSecondary)
                         .frame(width: 16)
                     Text(song.title)
                         .font(.system(size: 13.5, weight: .medium))
@@ -295,7 +295,7 @@ private struct SongRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
             } else {
-                Text(song.missingLabel).foregroundStyle(.tertiary).fixedSize()
+                Text(song.missingLabel).foregroundStyle(.inkMuted).fixedSize()
                 GhostButton("下载", action: download)
                     .disabled(busy)
                     .accessibilityLabel("下载 " + song.title)
@@ -303,7 +303,7 @@ private struct SongRow: View {
         }
         .font(.system(size: 11.5))
         .padding(.horizontal, 10)
-        .background(Color.primary.opacity(hover ? 0.065 : 0), in: .rect(cornerRadius: 10))
+        .background(Color.ink.opacity(hover ? 0.065 : 0), in: .rect(cornerRadius: 10))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
     }

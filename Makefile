@@ -1,6 +1,6 @@
 AGENTS := Agents.swift AgentSession.swift Subscription.swift
 SOURCES := $(wildcard Sources/TrackCrate/*.swift)
-ASSETS := Resources/Assets.xcassets/Contents.json $(wildcard Resources/Assets.xcassets/AppIcon.appiconset/*)
+ASSETS := Resources/Assets.xcassets/Contents.json $(wildcard Resources/Assets.xcassets/*/*)
 OUT := .build
 APP := $(OUT)/TrackCrate.app
 BINARY := $(APP)/Contents/MacOS/TrackCrate
@@ -27,7 +27,7 @@ test-bili:
 
 $(ASSETS_CAR): $(ASSETS) Resources/Info.plist
 	mkdir -p $(APP)/Contents/Resources
-	xcrun actool Resources/Assets.xcassets --compile $(APP)/Contents/Resources --platform macosx --minimum-deployment-target $(MACOS_MIN) --app-icon AppIcon --output-partial-info-plist $(OUT)/assetcatalog_info.plist >/dev/null
+	xcrun actool Resources/Assets.xcassets --compile $(APP)/Contents/Resources --platform macosx --minimum-deployment-target $(MACOS_MIN) --app-icon AppIcon --accent-color AccentColor --output-partial-info-plist $(OUT)/assetcatalog_info.plist >/dev/null
 
 build: $(ASSETS_CAR)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
