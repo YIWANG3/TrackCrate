@@ -145,71 +145,50 @@ struct SettingsView: View {
     @ObservedObject var library: TrackCollection
     @ObservedObject var settings: AppSettings
     @State private var tab: SettingsTab = .general
-    @Namespace private var tabNamespace
     @Namespace private var appearanceNamespace
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch tab {
-                    case .general: generalTab
-                    case .ai: aiTab
-                    case .mcp: MCPSettings(lib: lib, service: lib.mcp)
-                    case .download: downloadTab
+        HStack(spacing: 0) {
+            sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tab.label)
+                    .font(TrackFont.heading)
+                    .allowsHitTesting(false)
+                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .background { WindowDragArea() }
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch tab {
+                        case .general: generalTab
+                        case .ai: aiTab
+                        case .mcp: MCPSettings(lib: lib, service: lib.mcp)
+                        case .download: downloadTab
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 22)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 22)
+                .id(tab)
             }
-            .id(tab)
         }
-        .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .frame(minWidth: 670, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .panelGlass(depth: settings.depth)
     }
 
-    private var header: some View {
-        HStack {
-            Spacer(minLength: 0)
-            HStack(spacing: 2) {
-                ForEach(SettingsTab.allCases) { item in
-                    let active = tab == item
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { tab = item }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: item.symbol)
-                                .font(TrackFont.body)
-                                .foregroundStyle(active ? .primary : .secondary)
-                                .frame(width: 14, height: 14)
-                            Text(item.label)
-                                .font(active ? TrackFont.emphasis : TrackFont.body)
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                        .foregroundStyle(active ? .primary : .secondary)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(Color.ink.opacity(0.11))
-                                    .matchedGeometryEffect(id: "settingsTab", in: tabNamespace)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                }
+    /// The same column as in the library window, below the window's buttons.
+    private var sidebar: some View {
+        VStack(spacing: 2) {
+            WindowDragArea().frame(height: 51)
+            ForEach(SettingsTab.allCases) { item in
+                SidebarRow(title: item.label, symbol: item.symbol, selected: tab == item) { tab = item }
             }
-            .padding(3)
-            .background(Color.ink.opacity(0.05), in: .capsule)
-            Spacer(minLength: 0)
+            WindowDragArea()
         }
-        .padding(.leading, 92).padding(.trailing, 16)
-        .frame(height: 56)
-        .background { WindowDragArea() }
+        .padding(.horizontal, 10)
+        .frame(width: 170)
+        .background { Rectangle().fill(Color.ink.opacity(0.035)) }
     }
 
     // MARK: - General Tab
@@ -316,8 +295,8 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "下载后清空输入") {
-                    Toggle("下载后清空输入", isOn: $settings.autoClearInput)
+                SettingRow(title: "下载链接后清空输入", subtitle: "搜到的结果不会自动收起") {
+                    Toggle("下载链接后清空输入", isOn: $settings.autoClearInput)
                         .toggleStyle(GlassSwitch())
                 }
             }

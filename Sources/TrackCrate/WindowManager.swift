@@ -473,10 +473,10 @@ final class WindowManager: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 556))
+        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 556))
         panel.title = "TrackCrate 设置"
-        panel.minSize = NSSize(width: 500, height: 420)
-        panel.maxSize = NSSize(width: 720, height: 640)
+        panel.minSize = NSSize(width: 670, height: 420)
+        panel.maxSize = NSSize(width: 900, height: 680)
         panel.level = .floating
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

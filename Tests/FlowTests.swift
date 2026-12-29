@@ -99,20 +99,17 @@ func checkFlow(settings: AppSettings) throws {
     model.keep(model.results[0].songs[0])
     precondition(library.items.count == 2 && library.audio(library.items[0]) == nil)
     let noted = library.items[0].id
-    try Data(#"{"songs":[{"id":"S1","picks":["vid0001___5"],"certain":true}]}"#.utf8).write(to: answer)
-    model.recommend()
-    finish("recommendation")
-    precondition(lines(requests) == 1 && model.results[0].recommended && model.results[0].songs.count == 8 && model.results[0].songs[0].id == "vid0001___5")
     settings.autoClearInput = true
-    model.download(model.results[0].songs[0])
+    model.download(model.results[0].songs.first { $0.id == "vid0001___5" }!)
     var measurements: [Double] = []
     let meter = model.$active.compactMap { id in id == nil ? nil : model.progress.$fraction }
         .switchToLatest().compactMap { $0 }.sink { measurements.append($0) }
     finish("last download")
     meter.cancel()
     precondition(measurements.contains(0.25) && measurements.last == 1, "Byte progress then processing: \(measurements)")
-    precondition(model.note.isEmpty && model.results.isEmpty && model.entries.count == 1 && library.items.count == 3)
-    print("PASS: a search lists versions, only the chosen one is downloaded, the agent is asked on request")
+    precondition(model.note == "Song1" && model.results.count == 1 && model.results[0].songs.count == 8 && model.entries.isEmpty, "What was found stays until the user closes it")
+    precondition(model.status.hasPrefix("已下载 1 首") && library.items.count == 3 && lines(requests) == 0)
+    print("PASS: a search lists versions, only the chosen one is downloaded, the agent is never asked to compare them")
 
     // A noted song is downloaded into its own entry, by link or after a search.
     model.fetch(library.items.first { $0.id == noted }!)
@@ -190,7 +187,7 @@ func checkFlow(settings: AppSettings) throws {
     // A playlist is searched at once, with one version chosen per song.
     try Data(#"{"songs":[{"id":"S1","picks":["vid0011___4"],"certain":true},{"id":"S2","picks":["vid0012___9"]},{"id":"S3","picks":[]}]}"#.utf8).write(to: answer)
     submit("00:10 Song11\n01:20 Song12\n02:30 Song13\n03:40 Broken")
-    precondition(model.playlist.isEmpty && model.results.map(\.pick) == ["vid0011___4", "vid0012___9", nil, nil] && lines(requests) == 2)
+    precondition(model.playlist.isEmpty && model.results.map(\.pick) == ["vid0011___4", "vid0012___9", nil, nil] && lines(requests) == 1)
     precondition(model.selected == [0, 1] && model.action == "下载 2 首" && model.results[3].failure != nil && model.results.map(\.certain) == [true, false, false, false])
     model.submit()
     finish("batch")
@@ -207,11 +204,11 @@ func checkFlow(settings: AppSettings) throws {
     let link = model.results[1].picked?.link
     model.submit()
     finish("another version")
-    precondition(library.download(of: link) != nil && model.results.count == 4 && !model.note.isEmpty, "Song13 is still to do")
+    precondition(library.download(of: link) != nil && model.results.count == 4 && !model.note.isEmpty)
     model.choose(model.results[2].songs[0], at: 2)
     model.submit()
     finish("last of the batch")
-    precondition(model.results.isEmpty && model.note.isEmpty)
+    precondition(model.results.count == 4 && !model.note.isEmpty && model.selected.isEmpty && model.action == "下载", "A finished list stays too")
     try Data(#"{"songs":[{"id":"S1","picks":[]},{"id":"S2","picks":["made-up"]}]}"#.utf8).write(to: answer)
     submit("1. Song21 Iris\n2. Song22 Iris")
     precondition(model.results.count == 2 && model.selected.isEmpty && model.status.hasPrefix("没有找到合适的版本"))
@@ -337,6 +334,10 @@ func checkFlow(settings: AppSettings) throws {
     model.change(current)
     finish("other versions")
     precondition(model.results.first?.item == apple && model.results[0].replacing && model.note == "Iris Song7")
+    model.download(model.results[0].songs[2])
+    finish("first replacement")
+    precondition(library.items.first { $0.id == apple }?.recording?.absoluteString.hasSuffix("vid0007___2") == true)
+    precondition(model.target == nil && model.results.count == 1, "The next search is about any song, and these results stay")
     model.download(model.results[0].songs[3])
     finish("replacement")
     var replaced = library.items.first { $0.id == apple }!
@@ -368,6 +369,7 @@ func checkFlow(settings: AppSettings) throws {
     finish("noted moment downloaded")
     let named = library.items.first { $0.id == moment }!
     precondition(library.audio(named) != nil && !named.isUntitled && named.sources.count == 1 && model.options == SearchOptions(sites: [.youtube]))
+    precondition(model.results.count == 1 && model.note == "Song43" && !model.hasClues && model.action == "搜索", "Its time isn't used for the next video")
     print("PASS: length and version filters, replacing a version and naming a noted moment")
 
     // The song a version is wanted for isn't forgotten when the search is changed or fails.
@@ -400,12 +402,10 @@ func checkFlow(settings: AppSettings) throws {
     model.note = ""
     precondition(model.target == nil && model.results.isEmpty)
     // Asked for a preferred version, the agent is told which.
-    submit("Song46")
-    try Data(#"{"songs":[{"id":"S1","picks":["vid0046___2"],"certain":true}]}"#.utf8).write(to: answer)
-    model.recommend()
-    finish("live version")
+    try Data(#"{"songs":[{"id":"S1","picks":["vid0046___2"],"certain":true},{"id":"S2","picks":["vid0049___3"],"certain":true}]}"#.utf8).write(to: answer)
+    submit("00:10 Song46\n01:20 Song49\n02:30 Broken")
     let question = try String(contentsOf: prompt, encoding: .utf8)
-    precondition(question.contains("Song46 live") && model.results[0].songs[0].id == "vid0046___2")
+    precondition(question.contains("Song46 live") && question.contains("Song49 live") && model.results.map(\.pick) == ["vid0046___2", "vid0049___3", nil])
     model.options = SearchOptions(sites: [.youtube])
 
     // Several guesses for one moment. Only one of them can be the song.
@@ -483,6 +483,27 @@ func checkFlow(settings: AppSettings) throws {
     model.note = ""
     model.forget()
 
+    // One guess is downloaded. The other ones stay, and are songs of their own from then on.
+    let riddle = try library.add([.bookmark(Discovery(link: URL(string: "https://youtu.be/ABC12345678"), seconds: 200, caption: ""))])
+    model.fetch(library.items.first { $0.id == riddle }!)
+    finish("another unreadable video")
+    model.options.evidence = "弦乐开头，女声"
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song50","reason":"弦乐"},{"artist":"Leo","title":"Song51"}],"suggested":false}"#.utf8).write(to: answer)
+    model.submit()
+    finish("more guesses")
+    model.toggle(0)
+    model.submit()
+    finish("one guess downloaded")
+    precondition(library.audio(library.items.first { $0.id == riddle }!) != nil && model.target == nil)
+    precondition(model.results.count == 2 && !model.choosesOne && model.results.allSatisfy { $0.item == nil && !$0.replacing })
+    let answered = library.items.count
+    model.toggle(1)
+    model.submit()
+    finish("the other guess")
+    precondition(library.items.count == answered + 1 && library.items.first { $0.id == riddle }?.recording?.absoluteString.hasSuffix("vid0050___0") == true)
+    model.note = ""
+    model.forget()
+
     // Without an agent the button doesn't promise one.
     model.note = "晴天"
     model.options.agent = true
@@ -532,7 +553,9 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("a pasted list into a new playlist")
     precondition(library.playlists.map(\.name) == ["Road Trip", "Road Trip 2"] && library.playlists[1].songs.count == 3)
-    precondition(model.results.isEmpty && model.destination == nil && model.note.isEmpty, "The next list starts without a playlist")
+    precondition(model.results.count == 3 && model.destination == .playlist(library.playlists[1].id))
+    model.note = ""
+    precondition(model.results.isEmpty && model.destination == nil, "The next list starts without a playlist")
     // Several noted songs whose links say what to download need no search.
     let soFar = lines(searches)
     try library.add([Favorite(title: "N1", recording: URL(string: youtube + "vid0081___0")), Favorite(title: "N2", recording: URL(string: youtube + "vid0082___0")), Favorite(title: "N3")])

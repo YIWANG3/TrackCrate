@@ -31,7 +31,7 @@ private struct StartedApp: App {
             precondition(resized == NSSize(width: 800, height: 500) && again == resized, "Library \(resized) \(again)")
             manager.openSettings()
             let options = await size("TrackCrate 设置")
-            precondition(options == NSSize(width: 550, height: 556), "Settings \(options)")
+            precondition(options == NSSize(width: 720, height: 556), "Settings \(options)")
             window.setFrameAutosaveName("")
             UserDefaults.standard.set(saved, forKey: key)
             exit(0)

@@ -346,6 +346,17 @@ struct SongResult: Identifiable {
         clueProblem = ""
     }
 
+    /// The song of the catalog has its file. What is typed next is about any song again.
+    /// Another version from these results takes the place of that one, another guess is a song of its own.
+    private func settleTarget() {
+        // The conditions were about that song. The name that was found says more than the link of its video.
+        options.forgetSong()
+        if !isBatch, hasVideo, let found = results.first?.query { note = found }
+        if choosesOne { return dropTarget() }
+        target = nil
+        for index in results.indices where results[index].item != nil { results[index].replacing = true }
+    }
+
     /// Look for any song again. What is found becomes a song of its own.
     func dropTarget() {
         target = nil
@@ -861,25 +872,6 @@ struct SongResult: Identifiable {
         if !selected.contains(index) { toggle(index) }
     }
 
-    /// Ask the agent to compare the versions of the one song on screen.
-    func recommend() {
-        guard results.count == 1, let result = results.first, !backend.isEmpty else { return }
-        let wanted = options.phrase(result.query)
-        run("正在核对版本…") { engine in
-            let match = SongMatch(query: wanted, browse: result.browse, songs: result.songs)
-            let reply = try await Self.inBackground { try engine.check([match]) }
-            try engine.cancellation.check()
-            guard reply.problem == nil, reply.songs[0].checked else {
-                self.status = "没有推荐 · " + (reply.problem ?? "这些版本都不合适")
-                return
-            }
-            // Others may have been found on the web since.
-            self.results[0].songs = reply.songs[0].songs + self.results[0].songs.filter { song in !match.songs.contains { $0.id == song.id } }
-            self.results[0].recommended = true
-            self.status = AgentClient.title(engine.backend) + " 推荐第一个版本"
-        }
-    }
-
     // MARK: Download
 
     struct Download {
@@ -1174,11 +1166,14 @@ struct SongResult: Identifiable {
                     failed.append(Entry(text: job.query + " · " + error.localizedDescription, file: nil, failed: true))
                 }
             }
-            // The list stays when something is left to do in it: a retry, or more songs to choose from.
-            if fromInput && failed.isEmpty && self.settings.autoClearInput && !self.hasMore {
-                self.note = ""
-                self.forget()
-                self.clear()
+            // What was found stays until the user closes it. A link has nothing else to show.
+            if fromInput && failed.isEmpty {
+                if jobs.contains(where: { $0.item != nil }) { self.settleTarget() }
+                if self.results.isEmpty && self.settings.autoClearInput {
+                    self.note = ""
+                    self.forget()
+                    self.clear()
+                }
             }
             // A song from the catalog has no row in the results that could show what went wrong.
             let reason = !fromInput && !self.results.isEmpty ? failed.first?.text : nil
@@ -1190,15 +1185,6 @@ struct SongResult: Identifiable {
 
     private func saved(_ count: Int) -> String {
         count == 0 ? "" : "已下载 \(count) 首到「\(collection.file.name)」"
-    }
-
-    /// Songs in the results that could still be downloaded.
-    private var hasMore: Bool {
-        guard isBatch else { return results.first?.browse == true }
-        if choosesOne { return false }
-        return results.contains { result in
-            !result.songs.isEmpty && !result.songs.contains { collection.download(of: $0.link) != nil }
-        }
     }
 
     // MARK: Save without downloading

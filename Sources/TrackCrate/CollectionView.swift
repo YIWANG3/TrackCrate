@@ -169,7 +169,7 @@ struct CollectionView: View {
         VStack(alignment: .leading, spacing: 2) {
             WindowDragArea().frame(height: 51)
             HStack(spacing: 2) {
-                BrandIcon(size: 26)
+                BrandIcon(size: 24)
                 CatalogMenu(library: library, busy: model.working)
             }
             .padding(.leading, 7).padding(.bottom, 8)
@@ -646,7 +646,7 @@ private func copyAddress(_ url: URL) {
     Task { await library.sync() }
 }
 
-private struct SidebarRow: View {
+struct SidebarRow: View {
     let title: String
     /// nil for the note that stands for songs.
     let symbol: String?

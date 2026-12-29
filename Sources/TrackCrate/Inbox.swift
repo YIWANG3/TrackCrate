@@ -455,7 +455,7 @@ struct Inbox: View {
                 GhostIconButton(symbol: "chevron.up", help: "收起到顶部", action: onDismiss)
             }
             Button { wm.openCollection() } label: {
-                BrandIcon(size: 30)
+                BrandIcon(size: 28)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -574,12 +574,7 @@ struct Inbox: View {
                     }
                 }
             }
-            if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
-                GhostButton("请 \(lib.agentName) 推荐", symbol: "sparkles") { lib.recommend() }
-                    .fixedSize()
-                    .help("把这些候选交给 Agent 比较，发送前会先让你确认")
-            }
-            if !lib.working && !listing && !lib.results.isEmpty {
+            if !lib.working && !lib.results.isEmpty {
                 GhostButton("收起结果", action: dismissResults)
                     .fixedSize()
             }
@@ -612,8 +607,8 @@ struct Inbox: View {
         } else if let result = lib.results.first {
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
-                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
+                    ForEach(result.songs) { song in
+                        CandidateRow(song: song, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
                                      saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
@@ -1015,7 +1010,6 @@ private struct BatchRow: View {
 /// One version of the song that was searched for.
 private struct CandidateRow: View {
     let song: Song
-    let recommended: Bool
     let state: SongState
     let busy: Bool
     /// Tools that a download needs and that aren't there.
@@ -1039,11 +1033,7 @@ private struct CandidateRow: View {
                 if case .failed(let reason) = state {
                     Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
-                    HStack(spacing: 6) {
-                        if recommended { Text("推荐").foregroundStyle(.primary) }
-                        Text(song.summary).foregroundStyle(.secondary)
-                    }
-                    .font(TrackFont.detail)
+                    Text(song.summary).foregroundStyle(.secondary).font(TrackFont.detail)
                 }
             }
             .lineLimit(1)

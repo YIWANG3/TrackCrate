@@ -19,7 +19,7 @@
 | 11 | 播放 | `waveform` | 播放中、菜单栏、刘海、下载与识别 |
 | 12 | 播放 | `play.circle` | B 站视频链接 |
 | 13 | 找歌 | `magnifyingglass` | 找歌、曲库筛选、无匹配结果 |
-| 14 | 找歌 | `sparkles` | Agent 选择、推荐版本 |
+| 14 | 找歌 | `sparkles` | Agent 选择 |
 | 15 | 找歌 | `photo.badge.plus` | 添加图片、识别图片文字 |
 | 16 | 找歌 | `pencil` | 编辑歌单原文 |
 | 17 | 找歌 | `minus` | 移除参考曲或图片 |
