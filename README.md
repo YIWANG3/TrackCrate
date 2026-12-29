@@ -37,7 +37,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
 | 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音的版本。TikTok 要登录才能搜，点结果下方的 **去 TikTok 搜** 在浏览器里找，再把视频链接贴回来下载。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点 **＋** 只记进曲库，不下载。 |
-| 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
+| 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。描述会直接发送，不再弹窗确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。取消勾选不需要的曲目，点 **换版本** 调整，再点右下角的下载图标。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
 | YouTube、抖音、TikTok 链接，包括 App 里分享出来的短链接和文字 | 下载图标 | 链接已经指明是哪一条，直接下载，不看 **来源** 里勾了哪些平台。 |
@@ -125,9 +125,9 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
 - Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin the selected agent searches the web for the song name. TikTok is not searched, the panel only links to its search page. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
-- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
+- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request.
 - For a single song, the selected web-capable agent automatically receives the search phrase and looks for videos on Douyin. This uses your subscription quota. Untick 抖音 under **更多条件 → 来源** to turn off web search.
-- For other agent tasks, the panel shows the text and asks for confirmation. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
+- Other agent tasks start without a confirmation too: a description, clues for a song, or a playlist to check. They send your text, the names of reference songs you picked, and public text or search results about the videos in question. The main button names the agent before you press it, and **找法 → 直接搜索** keeps a description away from it. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 

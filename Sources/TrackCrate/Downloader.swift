@@ -124,8 +124,6 @@ struct SongResult: Identifiable {
     @Published var testing = false { didSet { if oldValue && !testing { drainDownloads() } } }
     @Published var checkError = ""
     @Published var collectionError = ""
-    /// Non-search agent jobs get one confirmation per job.
-    private let review: () -> (String, String) -> Bool
     private let session: SiteSession
     private let readVideo: ((VideoSource) async throws -> VideoClues)?
     private let readList: (String, Engine) async throws -> TrackList
@@ -240,7 +238,7 @@ struct SongResult: Identifiable {
     }
 
     init(settings: AppSettings, collection: TrackCollection? = nil,
-         player: Player? = nil, session: SiteSession = SiteSession(), review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm },
+         player: Player? = nil, session: SiteSession = SiteSession(),
          readVideo: ((VideoSource) async throws -> VideoClues)? = nil,
          readList: @escaping (String, Engine) async throws -> TrackList = { try await Bili.fetch($0, engine: $1) },
          douyinFile: @escaping (String) async throws -> URL = { try await DouyinPage.file($0) },
@@ -251,7 +249,6 @@ struct SongResult: Identifiable {
         self.douyinFile = douyinFile
         self.followLink = followLink
         self.readVideo = readVideo
-        self.review = review
         self.collection = collection ?? TrackCollection()
         self.player = player ?? Player()
         self.player.resolve = { [weak self] video in
@@ -435,13 +432,10 @@ struct SongResult: Identifiable {
     // MARK: Jobs
 
     /// Work beside the panel's own job is `quiet`, the status line belongs to that job.
-    private func engine(asking: Bool = true, quiet: Bool = false) -> Engine {
+    private func engine(quiet: Bool = false) -> Engine {
         var config = settings.engineConfig
         config.sites = options.sites
-        if asking {
-            config.review = review()
-            if manualAgent { config.handoff = LegacyReview.handoff }
-        }
+        if manualAgent { config.handoff = Handoff.ask }
         if options.short { config.longest = SearchOptions.longest }
         return Engine(tools: tools, backend: backend, root: collection.folder, config: config, session: session, pictureReady: { [weak collection] file in
             DispatchQueue.main.async { collection?.coverArrived(for: file) }
@@ -455,7 +449,7 @@ struct SongResult: Identifiable {
     func test() {
         guard !testing, !working, !backend.isEmpty, !manualAgent else { return }
         checkError = ""
-        let engine = engine(asking: false)
+        let engine = engine()
         testing = true
         check = "检查中…"
         Task {
@@ -810,7 +804,7 @@ struct SongResult: Identifiable {
         let sites = webSites
         guard results.count == 1, let result = results.first, !sites.isEmpty else { return }
         // Web search is automatic for the selected sources, regardless of the supported provider.
-        let engine = engine(asking: false, quiet: true)
+        let engine = engine(quiet: true)
         let wanted = options.phrase(result.query), stop = engine.cancellation, options = options, waiting = waiting
         if !working && status == Self.nothing { status = waiting }
         let search = WebSearch(sites: sites, phrase: wanted)

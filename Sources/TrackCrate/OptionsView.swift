@@ -34,7 +34,7 @@ struct OptionsView: View {
                     Chip("直接搜索", selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip("请 \(lib.agentName) 找", selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                        .help(lib.manualAgent ? "复制提问，粘贴 Agent 的回复" : "按描述列出歌曲，发送前会问你")
+                        .help(lib.manualAgent ? "复制提问，粘贴 Agent 的回复" : "按描述列出歌曲，使用订阅额度")
                 }
             }
             if lib.choosesSites {

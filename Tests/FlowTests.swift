@@ -57,7 +57,7 @@ func checkFlow(settings: AppSettings) throws {
 
     let library = TrackCollection(at: temp.appendingPathComponent("flow.tccatalog"), folder: folder)
     var reads = 0
-    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), review: { { _, _ in true } }, readVideo: { source in
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), readVideo: { source in
         reads += 1
         guard source == .bili("BV12g4y137UA", page: 1) else { throw Failure("offline") }
         return VideoClues(label: "B 站简介", title: "Trip", rows: ["00:00 Song41", "03:18 Song42", "06:00 Song43"])
@@ -824,16 +824,11 @@ func checkSites(settings: AppSettings) throws {
     func called(_ text: String) -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "\n").count { $0.contains(text) } }
 
     let library = TrackCollection(at: temp.appendingPathComponent("sites.tccatalog"), folder: folder)
-    var questions = 0, opened = 0
+    var opened = 0
     var list = TrackList(source: "视频标题", rows: [])
     var now = 0.0
     let session = SiteSession(now: { now })
-    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), session: session, review: {
-        { _, _ in
-            questions += 1
-            return false
-        }
-    }, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), session: session, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
         opened += 1
         guard id == clip else { throw Failure("offline") }
         return URL(string: "https://f.zjcdn.com/v?mime_type=video_mp4")!
@@ -889,7 +884,7 @@ func checkSites(settings: AppSettings) throws {
     let bili = model.results[0].songs[1]
     precondition(bili.title == "Song1 & more" && bili.duration == 206 && bili.site == .bilibili && bili.link?.absoluteString == "https://www.bilibili.com/video/BV1gb4y127eg/")
     precondition(bili.picture?.absoluteString == "https://i1.hdslb.com/a.jpg@336w_190h_1c.jpg" && model.results[0].songs[3].duration == 6008)
-    precondition(model.status == "5 个版本" && model.webSearch == nil && questions == 0)
+    precondition(model.status == "5 个版本" && model.webSearch == nil && called("codex exec") == 0)
     model.options.short = true
     submit("Song1")
     precondition(!model.results[0].songs.contains { $0.id == "BV1iR4y127wd" })
@@ -928,7 +923,7 @@ func checkSites(settings: AppSettings) throws {
     submit("Song1")
     precondition(model.results[0].songs.count == 5 && model.webSearch?.sites == [.douyin], "The first results are there already")
     wait("web search") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(1) && questions == 0, "\(String(describing: model.webSearch))")
+    precondition(model.webSearch?.state == .found(1) && called("codex exec") == 1, "\(String(describing: model.webSearch))")
     let found = [model.results[0].songs.last!, Song(id: one, title: "Song1 on TikTok", channel: "T", duration: 34, site: .tiktok)]
     precondition(found[0].id == clip && found[0].title == "Song1 live #十年")
     let sent = try String(contentsOf: prompt, encoding: .utf8)
@@ -971,7 +966,7 @@ func checkSites(settings: AppSettings) throws {
     model.options.sites = [.douyin]
     submit("Song1")
     wait("one automatic site") { model.webSearch?.state == .found(1) }
-    precondition(model.status == "1 个版本" && questions == 0, model.status)
+    precondition(model.status == "1 个版本", model.status)
     // Why another site didn't answer is still said when the web had something.
     now += 121
     try Data().write(to: refuses)
@@ -1042,22 +1037,31 @@ func checkSites(settings: AppSettings) throws {
     model.toggle(.youtube)
     model.toggle(.bilibili)
     precondition(model.options.sites.contains(.bilibili) && !model.options.sites.contains(.youtube) && !model.hasNoSite)
-    // Nobody is asked about a search that was stopped.
-    var config = EngineConfig()
-    config.review = { _, _ in
-        questions += 1
-        return true
-    }
-    let stopped = Engine(tools: model.tools, backend: "codex", root: folder, config: config, report: { _ in }), asked = questions
+    // A search that was stopped asks nobody.
+    let stopped = Engine(tools: model.tools, backend: "codex", root: folder, report: { _ in }), asked = called("codex")
     stopped.cancellation.cancel()
-    precondition((try? stopped.searchWeb("Song1", sites: [.douyin])) == nil && questions == asked)
+    precondition((try? stopped.searchWeb("Song1", sites: [.douyin])) == nil && called("codex") == asked)
     // Versions of every site can be downloaded and are known by their link afterwards.
     model.options.sites = Set(Site.searched)
     model.backend = "codex"
     submit("Song1")
     wait("all versions") { model.webSearch?.state == .found(1) }
     model.results[0].songs.append(found[1])
-    precondition(questions == 0)
+    // The agent that has read the list of a video isn't asked again about its versions. Another list is checked at once.
+    list = TrackList(source: "简介与评论", rows: ["Song1 - A", "Song1 - B"], spent: Engine.requestSpent)
+    var before1 = called("codex exec")
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 2 && called("codex exec") == before1 && model.status.contains(Engine.requestSpent), model.status)
+    list.spent = nil
+    model.clear()
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 2 && called("codex exec") == before1 + 1, model.status)
+    before1 = called("codex exec")
+    model.clear()
+    submit("Song1")
+    wait("all versions again") { model.webSearch?.state == .found(1) }
+    precondition(called("codex exec") == before1 + 1)
+    model.results[0].songs.append(found[1])
     print("PASS: automatic web search before and after switching agents, unverified links excluded")
     for song in [bili] + found {
         model.download(song)

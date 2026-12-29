@@ -354,6 +354,9 @@ struct SettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
+                if !lib.backend.isEmpty && !lib.manualAgent {
+                    Text("描述找歌和核对歌单时，相关文字会直接发给 \(lib.agentName)，不再逐次询问。")
+                }
                 if lib.canSearchWeb {
                     Text("勾选抖音后，搜单曲会自动向 \(lib.agentName) 发送搜索词，使用订阅额度。")
                 }

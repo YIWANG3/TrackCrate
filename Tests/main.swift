@@ -100,12 +100,10 @@ func requests() -> [String] {
     let text = (try? String(contentsOf:log,encoding:.utf8)) ?? ""
     return text.components(separatedBy:"\n#END\n").filter{!$0.isEmpty}
 }
-func matching(_ songs:[(query:String,browse:Bool?)], reply:String, allow:Bool = true, asking:Bool = true) throws -> (songs:[SongMatch],problem:String?) {
+func matching(_ songs:[(query:String,browse:Bool?)], reply:String, asking:Bool = true) throws -> (songs:[SongMatch],problem:String?) {
     try? fm.removeItem(at:log)
     try Data(reply.utf8).write(to:answer)
-    var config = EngineConfig()
-    config.review = {_,_ in allow}
-    return try Engine(tools:fakeTools,backend:"codex",root:temp,config:config,report:{_ in}).match(songs,asking:asking)
+    return try Engine(tools:fakeTools,backend:"codex",root:temp,report:{_ in}).match(songs,asking:asking)
 }
 let batch: [(query:String,browse:Bool?)] = [("Song1",false),("Song2",nil),("Broken",false),("Song4",true),("Song5",false),("Song6",false)]
 let checked = try matching(batch,reply:#"""
@@ -128,8 +126,6 @@ print("PASS: one request for the whole batch, strict per-song IDs, failed search
 
 let limited = try matching(batch,reply:"")
 precondition(requests().count == 1 && limited.problem?.contains("额度") == true && limited.songs[0].songs.count == 5 && !limited.songs.contains{$0.certain})
-let declined = try matching(batch,reply:"{}",allow:false)
-precondition(requests().isEmpty && declined.problem == "已取消发送" && declined.songs[0].songs.count == 5)
 let used = try matching(batch,reply:"{}",asking:false)
 precondition(requests().isEmpty && used.problem != nil && used.songs[0].songs.count == 5)
 let stopped = Engine(tools:fakeTools,backend:"codex",root:temp,report:{_ in})
