@@ -355,7 +355,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 if lib.canSearchWeb {
-                    Text("勾选抖音或 TikTok 后，搜单曲会自动向 \(lib.agentName) 发送搜索词和所选站点，使用订阅额度。")
+                    Text("勾选抖音后，搜单曲会自动向 \(lib.agentName) 发送搜索词，使用订阅额度。")
                 }
                 Text("仅通过已登录的订阅调用，超额费用由服务商管理。")
             }

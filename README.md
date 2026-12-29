@@ -36,7 +36,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音和 TikTok 的版本。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点 **＋** 只记进曲库，不下载。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音的版本。TikTok 要登录才能搜，点结果下方的 **去 TikTok 搜** 在浏览器里找，再把视频链接贴回来下载。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点 **＋** 只记进曲库，不下载。 |
 | 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。取消勾选不需要的曲目，点 **换版本** 调整，再点右下角的下载图标。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
@@ -92,14 +92,14 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 | 条件 | 作用 |
 | --- | --- |
 | 找法 | **直接搜索** 用原话去搜。**请 Codex 找** 会读懂描述，再列出歌曲。不选时按输入自动决定：简单的歌名直接搜，成句的描述或一行多首歌请 Agent。主按钮会写明这次用哪一种。 |
-| 来源 | YouTube、B 站、抖音和 TikTok，默认全选，会记住你的选择。YouTube 和 B 站直接搜。搜单曲时，支持网页搜索的 Agent 会自动接收搜索词和勾选的抖音、TikTok 站点，使用订阅额度，首次搜索和切换 Agent 后都不再弹窗。取消勾选这两个来源即可停用网页搜歌。贴链接时不用选。 |
+| 来源 | YouTube、B 站和抖音，默认全选，会记住你的选择。YouTube 和 B 站直接搜。搜单曲时，支持网页搜索的 Agent 会自动接收搜索词去找抖音视频，使用订阅额度，首次搜索和切换 Agent 后都不再弹窗。取消勾选抖音即可停用网页搜歌。贴链接时不用选。 |
 | 版本 | 原版、现场、伴奏或翻唱。会加进搜索词，标题标明是这个版本的排在前面，其他版本排在后面，不会删掉。 |
 | 10 分钟内 | 去掉合集、串烧和循环播放的长视频。 |
 | 参考 | 点 **相似歌曲…** 从曲库选最多三首参考曲。点 **添加图片** 在本机识别截图文字，原图不会发送。点识别结果可以移除图片。 |
 | 时间点 | 输入视频链接后出现。填上听到歌的时间，例如 `03:42`，只找那一刻的歌。先读视频的简介、章节和评论，里面写了歌名就不用 Agent。点 **只记下** 时，时间点会一起保存。 |
 
 - 画面文字、评论或歌单直接粘贴到主输入框。按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，会标上“待确认”，请先试听。
-- 抖音和 TikTok 的视频链接会先到原平台核对。结果下方分站显示找到的版本数、搜索限制或链接校验情况。点带箭头的站点状态可以在浏览器里继续搜，也可以点 **重试**。
+- Agent 找到的抖音链接会先到原平台核对。结果下方显示找到的版本数、搜索限制或链接校验情况。点带箭头的文字可以在浏览器里继续搜，也可以点 **重试**。
 - YouTube 和 B 站独立搜索，先有结果就可以试听。歌单里的相同查询共用一次搜索，每个时间点仍然保留。成功的结果在内存中复用两分钟。
 - 遇到限流、验证或网络超时，只暂停受影响的平台。其他平台照常工作。B 站的搜索、试听、下载和画面识别都使用 bilibili-cli，不自动切换到 yt-dlp。
 - 归档保留音频原编码。每首完成后立即更新曲库里的这首歌，远程封面在后台保存。用曲库刷新功能同步其他应用增删的文件。
@@ -124,9 +124,9 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
-- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
+- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin the selected agent searches the web for the song name. TikTok is not searched, the panel only links to its search page. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
 - Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
-- For a single song, the selected web-capable agent automatically receives the search phrase and the selected Douyin or TikTok domains. This uses your subscription quota. Deselect both sites under **更多条件 → 来源** to turn off web search.
+- For a single song, the selected web-capable agent automatically receives the search phrase and looks for videos on Douyin. This uses your subscription quota. Untick 抖音 under **更多条件 → 来源** to turn off web search.
 - For other agent tasks, the panel shows the text and asks for confirmation. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development

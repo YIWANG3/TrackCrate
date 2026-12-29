@@ -622,7 +622,7 @@ struct Inbox: View {
             .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
-            if let search = lib.webSearch { webRow(search) }
+            webRow(result)
         } else if !lib.playlist.isEmpty && !lib.working {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -658,36 +658,48 @@ struct Inbox: View {
         return lib.collection.download(of: song.link).map(SongState.downloaded) ?? .idle
     }
 
-    private func webRow(_ search: Downloader.WebSearch) -> some View {
-        HStack(spacing: 8) {
-            if search.state == .searching {
-                ProgressView().controlSize(.small)
-                Text("正在搜索" + search.sites.map(\.name).joined(separator: "、"))
-                Spacer(minLength: 0)
-                GhostButton("停止") { lib.giveUpWebSearch() }
-            } else {
-                if case .failed(let reason) = search.state, search.counts.isEmpty {
-                    Text(reason).foregroundStyle(.warning).lineLimit(1).help(reason)
+    private func pageLink(_ title: String, to page: URL) -> some View {
+        Link(destination: page) {
+            HStack(spacing: 3) {
+                Text(title)
+                Image(systemName: "arrow.up.right").font(.system(size: 10))
+            }
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .fixedSize()
+    }
+
+    /// What the web search found, and the way to TikTok, which can only be searched in the browser.
+    private func webRow(_ result: SongResult) -> some View {
+        let search = lib.webSearch, phrase = search?.phrase ?? lib.options.phrase(result.query)
+        return HStack(spacing: 8) {
+            if let search {
+                if search.state == .searching {
+                    ProgressView().controlSize(.small)
+                    Text("正在搜索" + search.sites.map(\.name).joined(separator: "、"))
+                } else if case .failed(let reason) = search.state, search.counts.isEmpty {
+                    Text(reason).foregroundStyle(.warning).help(reason)
                 } else {
                     ForEach(search.sites, id: \.self) { site in
                         if site != search.sites.first { Text("·") }
-                        if search.counts[site] == 0, let page = site.searchPage(search.phrase) {
-                            Link(destination: page) {
-                                HStack(spacing: 3) {
-                                    Text(search.label(site))
-                                    Image(systemName: "arrow.up.right").font(.system(size: 10))
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .pointerStyle(.link)
-                            .help("在\(site.name)搜索「\(search.phrase)」")
+                        if search.counts[site] == 0, let page = site.searchPage(phrase) {
+                            pageLink(search.label(site), to: page).help("在\(site.name)搜索「\(phrase)」")
                         } else {
                             Text(search.label(site))
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                if search.canRetry {
+                Text("·")
+            }
+            if let page = Site.tiktok.searchPage(phrase) {
+                pageLink("去 TikTok 搜", to: page).help("在浏览器里搜索「\(phrase)」，把视频链接贴回来就能下载")
+            }
+            Spacer(minLength: 0)
+            if let search {
+                if search.state == .searching {
+                    GhostButton("停止") { lib.giveUpWebSearch() }
+                } else if search.canRetry {
                     GhostButton("重试") { lib.searchWeb() }.disabled(lib.working)
                 }
             }

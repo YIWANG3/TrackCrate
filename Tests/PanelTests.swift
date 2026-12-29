@@ -236,8 +236,9 @@ struct PanelTests {
         let again = settle("again")
         settings.windowMode = .floating
         let restored = settle("restored")
-        precondition(choices > empty + 170 && choices < empty + 258)
-        precondition(playlist > choices && playlist < 470)
+        // With the line below the versions that links to TikTok.
+        precondition(choices > empty + 202 && choices < empty + 290, "\(choices) \(empty)")
+        precondition(playlist > choices && playlist < 470, "\(playlist) \(choices)")
         precondition(reset == empty && restored == empty)
         precondition(collapsed == again && expanded > collapsed && expanded < 220)
         precondition(hasControls(panel))

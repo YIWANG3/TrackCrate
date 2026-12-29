@@ -30,16 +30,22 @@ struct SearchOptions: Equatable {
     /// Leaves out compilations and hour-long loops.
     var short = false
     /// Where to look for versions.
-    var sites = Set(Site.allCases)
+    var sites = Set(Site.searched)
     var references: [SavedReference] = []
     /// Where in the linked video the song is heard.
     var position = ""
     /// Only locally recognized image text. Typed hints belong to the main editor.
     var evidence = ""
 
+    /// The sites without those the user left out before. When none would be left, all of them are back.
+    static func sites(without skipped: [String]) -> Set<Site> {
+        let sites = Set(Site.searched).subtracting(skipped.compactMap(Site.init))
+        return sites.isEmpty ? Set(Site.searched) : sites
+    }
+
     /// How many conditions are set, for when they are folded away.
     func count(video: Bool) -> Int {
-        [version != .any, short, sites.count < Site.allCases.count, !references.isEmpty, video && !position.isEmpty].count { $0 }
+        [version != .any, short, sites.count < Site.searched.count, !references.isEmpty, video && !position.isEmpty].count { $0 }
     }
 
     /// The version, length and sites stay for the next search, the rest was about this one.
@@ -48,7 +54,7 @@ struct SearchOptions: Equatable {
     }
 
     /// Leave out a site or take it back. One that can be searched always stays.
-    mutating func toggle(_ site: Site, usable: Set<Site> = Set(Site.allCases)) {
+    mutating func toggle(_ site: Site, usable: Set<Site> = Set(Site.searched)) {
         if !sites.contains(site) { sites.insert(site) } else if !sites.intersection(usable).subtracting([site]).isEmpty { sites.remove(site) }
     }
 

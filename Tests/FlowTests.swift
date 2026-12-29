@@ -763,7 +763,7 @@ func checkSites(settings: AppSettings) throws {
         try? fm.removeItem(at: temp)
     }
     let calls = temp.appendingPathComponent("calls"), refuses = temp.appendingPathComponent("refuses")
-    let blocked = temp.appendingPathComponent("blocked"), slow = temp.appendingPathComponent("slow")
+    let slow = temp.appendingPathComponent("slow")
     let prompt = temp.appendingPathComponent("prompt"), answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.m4a")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
@@ -778,8 +778,6 @@ func checkSites(settings: AppSettings) throws {
     for last; do :; done
     case " $* " in *" -o "*) [ -f '\(slow.path)' ] && sleep 1.5;; esac
     case " $* " in
-    *" --print "*) [ -f '\(blocked.path)' ] && { echo 'ERROR: blocked' >&2; exit 1; }
-       printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
     *ytsearch*) case "$last" in *NoTube*) echo '{"entries":[]}';; *) echo '{"entries":[{"id":"vid0001___0","title":"Song1 A","channel":"C","duration":200},{"id":"vid0001___1","title":"Song1 B","channel":"C","duration":201},{"id":"vid0001___2","title":"Song1 C","channel":"C","duration":202}]}';; esac;;
     *bilibili.com*) exit 90;;
     *tiktok.com*) cp '\(sound.path)' source.m4a; echo '{"id":"\(one)","title":"Song1 on TikTok #x","track":"original sound - T","artist":"T","album":"T"}';;
@@ -854,7 +852,7 @@ func checkSites(settings: AppSettings) throws {
     }
     model.tools.dirs = [bin.path] + real.dirs
     model.backend = ""
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     settings.autoClearInput = false
     func wait(_ label: String, until done: () -> Bool) {
         let deadline = Date().addingTimeInterval(20)
@@ -912,7 +910,7 @@ func checkSites(settings: AppSettings) throws {
 
     // One site only.
     let tube = called("ytsearch")
-    for site in [Site.youtube, .douyin, .tiktok] { model.options.toggle(site) }
+    for site in [Site.youtube, .douyin] { model.options.toggle(site) }
     model.options.toggle(.bilibili)
     precondition(model.options.sites == [.bilibili], "One site always stays")
     submit("Song1")
@@ -921,23 +919,26 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.options.sites == [.bilibili] && model.options.count(video: false) == 1)
     print("PASS: YouTube and Bilibili are searched together, a refusal is named, sites can be left out")
 
-    // The agent looks for the others on the web. Every link is looked up, and only those of the ticked sites count.
-    model.options.sites = Set(Site.allCases)
+    // The agent looks for videos on Douyin on the web. Every link is looked up, and only those of the ticked sites count.
+    // TikTok is never searched, also when an older version was told to search nothing else.
+    precondition(SearchOptions().sites == [.youtube, .bilibili, .douyin] && SearchOptions().count(video: false) == 0)
+    precondition(SearchOptions.sites(without: ["youtube", "bilibili", "douyin"]) == Set(Site.searched) && SearchOptions.sites(without: ["tiktok", "douyin"]) == [.youtube, .bilibili])
+    model.options.sites = Set(Site.searched)
     model.backend = "codex"
     submit("Song1")
-    precondition(model.results[0].songs.count == 5 && model.webSearch?.sites == [.douyin, .tiktok], "The first results are there already")
+    precondition(model.results[0].songs.count == 5 && model.webSearch?.sites == [.douyin], "The first results are there already")
     wait("web search") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(2) && questions == 0, "\(String(describing: model.webSearch))")
-    let found = Array(model.results[0].songs.suffix(2))
-    precondition(found.map(\.id) == [clip, one] && found.map(\.title) == ["Song1 live #十年", "Song1 on TikTok"] && found[1].duration == 34)
+    precondition(model.webSearch?.state == .found(1) && questions == 0, "\(String(describing: model.webSearch))")
+    let found = [model.results[0].songs.last!, Song(id: one, title: "Song1 on TikTok", channel: "T", duration: 34, site: .tiktok)]
+    precondition(found[0].id == clip && found[0].title == "Song1 live #十年")
     let sent = try String(contentsOf: prompt, encoding: .utf8)
     precondition(sent.contains(#""query":"Song1""#) && sent.contains("douyin.com") && called("--web-search live") == 1)
     precondition(sent.contains("site:douyin.com/video/") && sent.contains("blocked"))
-    precondition(called("https://www.tiktok.com/@t/video/\(one)") == 1 && called("/\(one)?x=1") == 0)
-    precondition(model.webSearch?.label(.tiktok) == "TikTok 1 个" && model.webSearch?.canRetry == false)
+    precondition(!sent.lowercased().contains("tiktok") && called("tiktok.com") == 0, "Its link in the reply isn't opened either")
+    precondition(model.webSearch?.label(.douyin) == "抖音 1 个" && model.webSearch?.canRetry == false)
     model.searchWeb()
     wait("same verified links twice") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(2) && model.results[0].songs.count == 7 && model.status == "7 个版本")
+    precondition(model.webSearch?.state == .found(1) && model.results[0].songs.count == 6 && model.status == "6 个版本")
 
     let firstReply = try Data(contentsOf: answer)
     func webReply(_ json: String) throws {
@@ -945,17 +946,17 @@ func checkSites(settings: AppSettings) throws {
         submit("王力宏")
         wait("web report") { model.webSearch?.state != .searching }
     }
-    model.options.sites = [.douyin, .tiktok]
+    model.options.sites = [.douyin]
     try webReply("""
-    {"videos":[{"url":" https://www.douyin.com/video/\(clip) "},{"url":"https://www.douyin.com/video/\(clip)"}],"blocked":["tiktok.com"]}
+    {"videos":[{"url":" https://www.douyin.com/video/\(clip) "},{"url":"https://www.douyin.com/video/\(clip)"}],"blocked":["douyin.com"]}
     """)
-    precondition(model.results[0].songs.map(\.id) == [clip] && model.webSearch?.state == .found(1))
-    precondition(model.webSearch?.issues[.tiktok] == .restricted && model.webSearch?.canRetry == true)
-    try webReply("""
-    {"videos":[{"url":"https://www.douyin.com/video/\(gone)"},{"url":"https://www.tiktok.com/@t"}]}
-    """)
+    precondition(model.results[0].songs.map(\.id) == [clip] && model.webSearch?.state == .found(1) && model.webSearch?.issues.isEmpty == true)
+    try webReply(#"{"videos":[],"blocked":["douyin.com"]}"#)
+    precondition(model.webSearch?.issues[.douyin] == .restricted && model.webSearch?.canRetry == true)
+    try webReply(#"{"videos":[{"url":"https://www.douyin.com/video/\#(gone)"}]}"#)
     precondition(model.results[0].songs.isEmpty && model.webSearch?.issues[.douyin] == .unverified(1))
-    precondition(model.webSearch?.issues[.tiktok] == .invalid && model.status == "暂无可用版本")
+    try webReply(#"{"videos":[{"url":"https://www.douyin.com/user/someone"}]}"#)
+    precondition(model.webSearch?.issues[.douyin] == .invalid && model.status == "暂无可用版本")
     try webReply(#"{"videos":[],"blocked":[]}"#)
     precondition(model.webSearch?.state == .found(0) && model.webSearch?.label(.douyin) == "抖音 未返回链接")
     try webReply(#"{"other":[]}"#)
@@ -980,32 +981,23 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.status.hasPrefix("1 个版本 · ") && model.status.contains("频繁"), model.status)
     try fm.removeItem(at: refuses)
     now += 46
-    model.options.sites = Set(Site.allCases)
+    // None of the videos opens here. What the other sites have stays, and it can be tried again.
+    model.options.sites = Set(Site.searched)
+    try Data(#"{"videos":[{"url":"https://www.douyin.com/video/\#(gone)"}]}"#.utf8).write(to: answer)
     submit("Song1")
-    wait("automatic web search") { model.webSearch?.state == .found(2) }
-    precondition(questions == 0)
-    // None of TikTok's videos opens here. What was found on Douyin stays.
-    try Data().write(to: blocked)
-    submit("Song1")
-    wait("TikTok is blocked") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(1) && model.results[0].songs.last?.id == clip && model.status == "6 个版本", model.status)
-    precondition(model.webSearch?.issues[.tiktok] == .unverified(2) && model.webSearch?.canRetry == true)
-    // Without anything else that is why there is nothing, and it can be tried again.
-    model.options.sites = [.tiktok]
-    submit("Song1")
-    wait("nothing but TikTok") { model.webSearch?.state != .searching }
+    wait("nothing opens") { model.webSearch?.state != .searching }
+    precondition(model.results[0].songs.count == 5 && model.status == "5 个版本" && model.webSearch?.canRetry == true, model.status)
     if case .failed = model.webSearch?.state {} else { preconditionFailure("\(String(describing: model.webSearch))") }
-    model.options.sites = Set(Site.allCases)
-    try fm.removeItem(at: blocked)
+    try firstReply.write(to: answer)
     // The search goes on beside a download and leaves the status line to it.
     try Data().write(to: slow)
     var said = [String]()
     submit("Song1")
     let watch = model.$status.sink { said.append($0) }
     model.download(model.results[0].songs[1])
-    wait("both") { !model.working && model.webSearch?.state == .found(2) }
+    wait("both") { !model.working && model.webSearch?.state == .found(1) }
     watch.cancel()
-    precondition(!said.contains { $0.contains("核对") } && said.contains { $0.hasPrefix("正在下载") } && model.results[0].songs.count == 7, "\(said)")
+    precondition(!said.contains { $0.contains("核对") } && said.contains { $0.hasPrefix("正在下载") } && model.results[0].songs.count == 6, "\(said)")
     // Another list ends it.
     submit("Song1")
     list = TrackList(source: "画面", rows: ["Song1 - A", "Song1 - B"])
@@ -1029,11 +1021,10 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.status.hasPrefix("已下载 1 首"), model.status)
     try library.remove(noted)
     try fm.removeItem(at: slow)
-    // Only these two, and a search that is given up.
-    model.options.sites = [.douyin, .tiktok]
+    // Only the web, and a search that is given up.
     submit("Song1")
-    wait("web only") { model.webSearch?.state == .found(2) }
-    precondition(model.results[0].songs.map(\.id) == [clip, one] && model.status == "2 个版本", model.status)
+    wait("web only") { model.webSearch?.state == .found(1) }
+    precondition(model.results[0].songs.map(\.id) == [clip] && model.status == "1 个版本", model.status)
     submit("Song1 - A\nSong1 - B")
     precondition(model.results.isEmpty && model.entries.first?.text.contains("至少勾上一个") == true)
     submit("Song1")
@@ -1047,7 +1038,7 @@ func checkSites(settings: AppSettings) throws {
     submit("Song1")
     precondition(model.entries.first?.text.contains("请先安装并登录") == true && model.hasNoSite)
     // Without an agent one of the sites that work without it stays.
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     model.toggle(.youtube)
     model.toggle(.bilibili)
     precondition(model.options.sites.contains(.bilibili) && !model.options.sites.contains(.youtube) && !model.hasNoSite)
@@ -1059,12 +1050,13 @@ func checkSites(settings: AppSettings) throws {
     }
     let stopped = Engine(tools: model.tools, backend: "codex", root: folder, config: config, report: { _ in }), asked = questions
     stopped.cancellation.cancel()
-    precondition((try? stopped.searchWeb("Song1", sites: [.tiktok])) == nil && questions == asked)
+    precondition((try? stopped.searchWeb("Song1", sites: [.douyin])) == nil && questions == asked)
     // Versions of every site can be downloaded and are known by their link afterwards.
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     model.backend = "codex"
     submit("Song1")
-    wait("all versions") { model.webSearch?.state == .found(2) }
+    wait("all versions") { model.webSearch?.state == .found(1) }
+    model.results[0].songs.append(found[1])
     precondition(questions == 0)
     print("PASS: automatic web search before and after switching agents, unverified links excluded")
     for song in [bili] + found {
@@ -1168,7 +1160,7 @@ func checkSites(settings: AppSettings) throws {
     model.keepInput()
     wait("noted link") { !model.working && model.note.hasSuffix(clip) }
     precondition(library.items.contains { $0.sources.first?.link?.absoluteString == "https://www.douyin.com/video/\(clip)" || $0.recording?.absoluteString.hasSuffix(clip) == true })
-    print("PASS: versions and links from Bilibili, Douyin and TikTok are downloaded, short links are followed")
+    print("PASS: versions from Bilibili and Douyin and links of every site are downloaded, short links are followed")
 }
 
 @MainActor

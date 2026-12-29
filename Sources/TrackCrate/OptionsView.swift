@@ -39,14 +39,14 @@ struct OptionsView: View {
             }
             if lib.choosesSites {
                 row("来源") {
-                    ForEach(Site.allCases, id: \.self) { site in
+                    ForEach(Site.searched, id: \.self) { site in
                         let reachable = site.isOpen || lib.canSearchWeb
                         Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
                             .help(site.isOpen ? "直接搜索" : reachable ? "单曲由 \(lib.agentName) 在网页搜索" : "请选择支持网页搜索的 Agent")
                     }
                     if lib.hasNoSite { hint("请选择来源") }
-                    else if !lib.canSearchWeb { hint("抖音和 TikTok 需要支持网页搜索的 Agent") }
+                    else if !lib.canSearchWeb { hint("抖音需要支持网页搜索的 Agent") }
                 }
             }
             row("版本") {

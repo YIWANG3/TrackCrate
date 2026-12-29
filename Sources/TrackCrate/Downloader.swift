@@ -68,11 +68,11 @@ struct SongResult: Identifiable {
             if oldValue != note && !working { clear() }
         }
     }
-    @Published var options = SearchOptions(sites: Set(Site.allCases).subtracting((UserDefaults.standard.stringArray(forKey: "skippedSites") ?? []).compactMap(Site.init))) {
+    @Published var options = SearchOptions(sites: SearchOptions.sites(without: UserDefaults.standard.stringArray(forKey: "skippedSites") ?? [])) {
         didSet {
             guard options.sites != oldValue.sites else { return }
             // A site that is added later starts ticked.
-            UserDefaults.standard.set(Site.allCases.filter { !options.sites.contains($0) }.map(\.rawValue), forKey: "skippedSites")
+            UserDefaults.standard.set(Site.searched.filter { !options.sites.contains($0) }.map(\.rawValue), forKey: "skippedSites")
         }
     }
     /// A song of the catalog that is looked for, until the user is done with it or starts over.
@@ -151,7 +151,7 @@ struct SongResult: Identifiable {
             issues = reply.issues
             for site in sites { counts[site] = songs.count { $0.site == site } }
             let visible = counts.values.reduce(0, +)
-            if visible == 0 && issues.values.contains(where: { $0 != .tooLong }) {
+            if visible == 0 && !issues.isEmpty {
                 state = .failed(sites.map(label).joined(separator: " · "))
             } else {
                 state = .found(visible)
@@ -715,7 +715,7 @@ struct SongResult: Identifiable {
         let options = options, open = options.sites.count { $0.isOpen }, web = requests.count == 1 ? webSites : []
         let own = requests.count == 1 ? video.flatMap { !options.short || ($0.duration ?? 0) <= SearchOptions.longest ? $0 : nil } : nil
         if open == 0 && web.isEmpty && own == nil {
-            throw Failure(requests.count > 1 ? "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" : "抖音和 TikTok 需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源")
+            throw Failure(requests.count > 1 ? "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" : "抖音需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源")
         }
         let songs = requests.map { (query: options.phrase($0.query), browse: $0.browse) }
         // A partially rendered batch is not a selection. Stopping a search
@@ -796,7 +796,7 @@ struct SongResult: Identifiable {
     // MARK: Search on the web
 
     /// Ticked sites that only the agent can search. It is asked about one song at a time.
-    private var webSites: [Site] { !canSearchWeb ? [] : Site.allCases.filter { !$0.isOpen && options.sites.contains($0) } }
+    private var webSites: [Site] { !canSearchWeb ? [] : Site.searched.filter { !$0.isOpen && options.sites.contains($0) } }
 
     /// None of the ticked sites can be searched, for example because there is no agent any more.
     var hasNoSite: Bool { webSites.isEmpty && !options.sites.contains(where: \.isOpen) }
@@ -851,7 +851,7 @@ struct SongResult: Identifiable {
 
     /// Leave out a site or take it back, but keep one that can be searched here.
     func toggle(_ site: Site) {
-        options.toggle(site, usable: Set(Site.allCases.filter { $0.isOpen || canSearchWeb }))
+        options.toggle(site, usable: Set(Site.searched.filter { $0.isOpen || canSearchWeb }))
     }
 
     func stopWebSearch() {
