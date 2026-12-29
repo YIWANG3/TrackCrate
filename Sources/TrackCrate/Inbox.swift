@@ -455,7 +455,7 @@ struct Inbox: View {
                 GhostIconButton(symbol: "chevron.up", help: "收起到顶部", action: onDismiss)
             }
             Button { wm.openCollection() } label: {
-                BrandIcon(size: 26)
+                BrandIcon(size: 30)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }

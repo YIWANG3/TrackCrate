@@ -169,7 +169,7 @@ struct CollectionView: View {
         VStack(alignment: .leading, spacing: 2) {
             WindowDragArea().frame(height: 51)
             HStack(spacing: 2) {
-                BrandIcon(size: 22)
+                BrandIcon(size: 26)
                 CatalogMenu(library: library, busy: model.working)
             }
             .padding(.leading, 7).padding(.bottom, 8)
