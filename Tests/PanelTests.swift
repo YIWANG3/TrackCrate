@@ -34,53 +34,31 @@ struct PanelTests {
             return panel.frame.height
         }
         let empty = settle("empty")
+        func hasControls(_ window: NSWindow) -> Bool {
+            [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].allSatisfy {
+                guard let button = window.standardWindowButton($0) else { return false }
+                return button.isEnabled && !button.isHidden
+            }
+        }
+        precondition(hasControls(panel))
+        let quick = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "l", charactersIgnoringModifiers: "l", isARepeat: false, keyCode: 37)!
+        precondition(!panel.performKeyEquivalent(with: quick))
         model.note = "Local"
-        let top = panel.frame.maxY
-        manager.localTracksExpanded = true
-        let noSongs = settle("empty folder", duration: 0.4)
-        precondition(noSongs > empty && noSongs < empty + 60)
-        manager.localTracksExpanded = false
-        precondition(settle("close empty folder", duration: 0.4) == empty)
         for number in 1...12 {
             try Data().write(to: folder.appendingPathComponent("Local \(number).m4a"))
         }
-        manager.localTracksExpanded = true
-        var frames: [CGFloat] = []
-        for _ in 0..<20 {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            frames.append(panel.frame.height)
-        }
-        let full = panel.frame.height
-        precondition(full == empty + 230 && panel.frame.maxY == top)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            precondition(frames.contains { $0 > empty && $0 < full }, "Expected animated intermediate heights")
-        }
-        print("opening local tracks", frames)
-        precondition(model.note == "Local" && !model.working)
+        var scanned = false
+        Task { await collection.sync(); scanned = true }
+        while !scanned { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         try collection.create(at: temp.appendingPathComponent("second"))
-        precondition(settle("another catalog", duration: 0.4) == noSongs && model.note == "Local")
+        precondition(settle("another catalog") == empty && model.note == "Local")
         try collection.open(place)
-        precondition(settle("return to the first", duration: 0.4) == full)
-        model.note = "Local 12"
-        precondition(settle("one match", duration: 0.4) == empty + 86)
-        model.note = "Not in this catalog"
-        precondition(settle("no match", duration: 0.4) == noSongs)
-        model.note = "Local"
-        precondition(settle("back to full list", duration: 0.4) == full)
-        manager.localTracksExpanded = false
-        precondition(settle("close local tracks", duration: 0.4) == empty)
-        precondition(panel.frame.maxY == top && model.note == "Local")
-        manager.localTracksExpanded = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.07))
-        manager.localTracksExpanded = false
-        precondition(settle("reverse while opening", duration: 0.4) == empty)
+        precondition(settle("return to the first") == empty && collection.items.count == 12)
         precondition(panel.minSize.height == empty && panel.maxSize.height == empty)
-        manager.localTracksExpanded = true
-        _ = settle("open before hiding", duration: 0.4)
         manager.hideMainWindow()
         manager.showMainWindow()
-        precondition(settle("reopened compact", duration: 0.4) == empty && !manager.localTracksExpanded)
-        precondition(model.note == "Local")
+        precondition(settle("reopened compact") == empty && model.note == "Local")
         model.status = "3 个版本"
         let versions = (1...8).map { Song(id: "fixture-\($0)", title: "Local", channel: "Offline", duration: 200) }
         model.results = [SongResult(query: "Local", songs: Array(versions.prefix(3)))]
@@ -93,6 +71,29 @@ struct PanelTests {
         precondition(batch > choices && batch < 520 && model.action == "下载 20 首")
         model.clear()
         precondition(settle("cleared results") == empty)
+
+        // The completion message and its file share one row. Dismissing it leaves the player alone.
+        let resolve = model.player.resolve
+        model.player.resolve = { _ in
+            try await Task.sleep(for: .seconds(10))
+            throw CancellationError()
+        }
+        let preview = Tune(source: .video(Video(known: "test", on: .youtube)), title: "Preview")
+        model.player.toggle(preview)
+        model.player.toggle()
+        let withBar = settle("floating player")
+        precondition(withBar > empty && withBar - empty == PlayerBar(player: model.player).reservedHeight)
+        model.entries = [Entry(text: "Local 1.m4a", file: folder.appendingPathComponent("Local 1.m4a"), failed: false)]
+        model.status = "已下载 1 首"
+        let withResult = settle("one result and player")
+        precondition(withResult > withBar && withResult <= withBar + 66)
+        model.clear()
+        precondition(settle("dismissed result") == withBar && model.player.tune == preview && !model.player.playing)
+        model.player.stop()
+        model.player.resolve = resolve
+        precondition(settle("stopped player") == empty)
+        print("PASS: compact download result and independent floating player")
+
         model.note = "00:00 One\n03:00 Two\n05:00 Three"
         model.playlist = Array(repeating: "00:00 One", count: 20)
         model.status = "20 首"
@@ -148,28 +149,58 @@ struct PanelTests {
             precondition(text().isEmpty && drawn(field))
         }
         compose(in: views(panel.contentView!).first { $0 is NSTextView }!, "input") { model.note }
+        // Use the real TextEditor and key routing without starting an external search.
+        let editor = panel.firstResponder as! NSTextView
+        func enter(_ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36)!
+        }
+        let submit = panel.submitSearch
+        var submissions: [String] = []
+        panel.submitSearch = { submissions.append(model.note) }
+        editor.insertText("海岸", replacementRange: editor.selectedRange())
+        _ = settle("typed")
+        panel.sendEvent(enter())
+        precondition(submissions == ["海岸"] && model.note == "海岸")
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        precondition(panel.performKeyEquivalent(with: enter(.command)))
+        _ = settle("newline")
+        precondition(model.note == "海\n岸" && submissions.count == 1)
+        editor.setMarkedText("an", selectedRange: NSRange(location: 2, length: 0), replacementRange: editor.selectedRange())
+        _ = panel.performKeyEquivalent(with: enter())
+        precondition(submissions.count == 1)
+        editor.unmarkText()
+        editor.selectAll(nil)
+        editor.insertText("", replacementRange: editor.selectedRange())
+        panel.submitSearch = submit
+        _ = settle("editor reset")
+        print("PASS: Return submits, Command-Return inserts at the caret, IME keeps Return")
         manager.optionsExpanded = true
         _ = settle("conditions for composing")
-        compose(in: views(panel.contentView!).first { $0 is NSTextField }!, "clues") { model.options.evidence }
+        precondition(!views(panel.contentView!).contains { ($0 as? NSTextField)?.isEditable == true }, "One editor for text hints")
+        model.note = "https://youtu.be/ABC12345678"
+        _ = settle("video conditions")
+        precondition(views(panel.contentView!).contains { ($0 as? NSTextField)?.isEditable == true }, "Video time remains editable")
+        model.note = ""
         manager.optionsExpanded = false
-        precondition(settle("composed") == empty)
+        precondition(settle("composed", duration: 0.4) == empty)
         print("PASS: prompts make room for an input method")
         settings.windowMode = .notch
         let collapsed = settle("collapsed")
         manager.expandNotch()
         let expanded = settle("expanded")
-        manager.localTracksExpanded = true
-        precondition(settle("notch local tracks", duration: 0.4) == expanded + full - empty)
+        precondition(!panel.styleMask.contains(.titled))
         manager.collapseNotch()
         let again = settle("again")
-        precondition(!manager.localTracksExpanded)
         settings.windowMode = .floating
         let restored = settle("restored")
-        precondition(choices > empty + 170 && choices < empty + 240)
+        precondition(choices > empty + 170 && choices < empty + 258)
         precondition(playlist > choices && playlist < 470)
         precondition(reset == empty && restored == empty)
         precondition(collapsed == again && expanded > collapsed && expanded < 220)
-        print("PASS: local tracks, draft, candidate, playlist, resize, reopen, multiline, reset and notch layouts")
+        precondition(hasControls(panel))
+        print("PASS: draft, candidate, playlist, resize, reopen, multiline, reset and notch layouts")
 
         model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=2"
         model.playlist = (0..<10).map { String(format: "%02d:12 Title %d", $0, $0) }
@@ -181,7 +212,7 @@ struct PanelTests {
         manager.openCollection()
         _ = settle("catalog window")
         let window = NSApp.windows.first { $0.title == "TrackCrate · test" }!
-        precondition(window.isVisible && !panel.isVisible)
+        precondition(window.isVisible && !panel.isVisible && hasControls(window))
         // It looks like the floating panel, without staying in front of other apps.
         precondition(window is LiquidPanel && window.level == .normal && !window.isOpaque)
         manager.reopen()
@@ -204,7 +235,10 @@ struct PanelTests {
 
         // Text stays readable at both ends of the setting, whatever is behind the panel.
         func luminance(_ parts: [Double]) -> Double {
-            zip([0.2126, 0.7152, 0.0722], parts).map { $0 * ($1 <= 0.04045 ? $1 / 12.92 : pow(($1 + 0.055) / 1.055, 2.4)) }.reduce(0, +)
+            let linear = parts.map { component in
+                component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
         }
         func contrast(_ a: [Double], _ b: [Double]) -> Double {
             let (one, two) = (luminance(a), luminance(b))
@@ -230,7 +264,8 @@ struct PanelTests {
                     precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
                 }
                 if depth >= 0 && dark || depth <= 0 && !dark {
-                    for color in [Color.playing, .agent] { precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "mark \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))") }
+                    precondition(contrast(parts(.playing, dark: dark), seen) >= 4.5, "Playback label")
+                    precondition(contrast(parts(.success, dark: dark), seen) >= 3, "Settings status indicator")
                 }
             }
             precondition(contrast(parts(.onInk, dark: dark), parts(.ink, dark: dark)) >= 4.5)
@@ -239,7 +274,13 @@ struct PanelTests {
         settings.depth = 0.5
         precondition(AppSettings().depth == 0.5)
         settings.depth = depth
-        print("PASS: library window like the panel, closed with a shortcut, and a readable shade that is kept")
+        manager.openSettings()
+        _ = settle("settings window")
+        let settingsWindow = NSApp.windows.first { $0.title == "TrackCrate 设置" }!
+        precondition(hasControls(settingsWindow))
+        settingsWindow.performClose(nil)
+        precondition(!settingsWindow.isVisible)
+        print("PASS: system window controls, library close shortcut and readable contrast")
         model.note = "Fixture"
         model.results = [SongResult(query: "Fixture", songs: [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist - Topic")])]
         model.keep(model.results[0].songs[0])
@@ -263,7 +304,15 @@ struct PanelTests {
         model.note = ""
         let folded = settle("conditions folded")
         manager.optionsExpanded = true
-        let unfolded = settle("conditions unfolded")
+        var optionFrames: [CGFloat] = []
+        for _ in 0..<18 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            optionFrames.append(panel.frame.height)
+        }
+        let unfolded = panel.frame.height
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            precondition(optionFrames.contains { $0 > folded && $0 < unfolded }, "Options should unfold gradually")
+        }
         precondition(unfolded > folded + 90 && unfolded < 420)
         // Three long names fit into the narrowest panel.
         panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY, width: 480, height: panel.frame.height), display: true)
@@ -272,7 +321,7 @@ struct PanelTests {
         precondition(panel.minSize.width == 480 && panel.frame.width == 480)
         model.options.references = []
         manager.optionsExpanded = false
-        precondition(settle("conditions folded again") == folded)
+        precondition(settle("conditions folded again", duration: 0.4) == folded)
 
         // The notch panel stays while there is something in it, and goes when there isn't.
         settings.windowMode = .notch

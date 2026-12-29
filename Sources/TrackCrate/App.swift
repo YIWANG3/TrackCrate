@@ -7,13 +7,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? fm.removeItem(at: Engine.samples)
-        windowManager?.setupMainWindow()
+        if !CommandLine.arguments.contains("--browser-background") {
+            windowManager?.setupMainWindow()
+        }
         windowManager?.downloader.collection.load()
         windowManager?.downloader.mcp.restore()
+        windowManager?.downloader.browser.restore()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         windowManager?.downloader.mcp.shutdown()
+        windowManager?.downloader.browser.shutdown()
         try? windowManager?.downloader.collection.saveDrafts()
     }
 
@@ -37,8 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 #if !PANEL_TESTS
 @main enum TrackCrateEntry {
     @MainActor static func main() {
-        if CommandLine.arguments.dropFirst().first == "--mcp" {
+        let argument = CommandLine.arguments.dropFirst().first ?? ""
+        if argument == "--mcp" {
             MCPStdio().run()
+        } else if argument.hasPrefix("chrome-extension://") {
+            BrowserHost.run(origin: argument)
         } else { TrackCrateApp.main() }
     }
 }
@@ -66,7 +73,7 @@ struct TrackCrateApp: App {
             Button("打开 TrackCrate") {
                 windowManager.showMainWindow()
             }
-            Button("整理曲库") {
+            Button("我的曲库") {
                 windowManager.openCollection()
             }
             Button("打开音乐文件夹") {

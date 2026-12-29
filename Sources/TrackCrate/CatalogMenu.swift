@@ -95,38 +95,36 @@ struct CatalogMenu: View {
     @ObservedObject var library: TrackCollection
     /// A download belongs to the catalog it was started in.
     let busy: Bool
-    var manage: (() -> Void)?
     @State private var hover = false
 
     var body: some View {
         Menu {
-            ForEach(library.catalogs, id: \.url) { catalog in
-                Toggle(isOn: Binding(get: { catalog == library.file }, set: { _ in
-                    if catalog != library.file { CatalogPanels.open(catalog.url, in: library) }
-                })) {
-                    Text(catalog.name)
-                    Text(library.summary(catalog))
+            Group {
+                ForEach(library.catalogs, id: \.url) { catalog in
+                    Toggle(isOn: Binding(get: { catalog == library.file }, set: { _ in
+                        if catalog != library.file { CatalogPanels.open(catalog.url, in: library) }
+                    })) {
+                        Text(catalog.name)
+                        Text(library.summary(catalog))
+                    }
                 }
-            }
-            Divider()
-            Button("新建曲库…", systemImage: "plus") { CatalogPanels.create(in: library) }
-            Button("打开曲库…", systemImage: "folder") { CatalogPanels.open(in: library) }
-            if let manage {
                 Divider()
-                Button("整理曲库…", systemImage: "list.bullet", action: manage)
+                Button("新建曲库…", systemImage: "plus") { CatalogPanels.create(in: library) }
+                Button("打开曲库…", systemImage: "folder") { CatalogPanels.open(in: library) }
             }
+            .disabled(busy)
         } label: {
             HStack(spacing: 5) {
                 Text(library.file.name)
-                    .font(.system(size: 12.5))
+                    .font(TrackFont.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
             }
             .padding(.horizontal, 6)
             .frame(height: 28)
-            .frame(maxWidth: 160, alignment: .trailing)
+            .frame(maxWidth: 118, alignment: .leading)
             .foregroundStyle(hover && !busy ? .primary : .secondary)
             .contentShape(Rectangle())
         }
@@ -139,173 +137,6 @@ struct CatalogMenu: View {
         .onHover { hover = $0 }
         .help(busy ? "下载完成后可以切换曲库" : "切换、新建或打开曲库")
         .accessibilityLabel("当前曲库 " + library.file.name)
-    }
-}
-
-// Interpolate the layout itself so the host panel measures every intermediate height.
-private struct TrackReveal: ViewModifier, Animatable {
-    var height: CGFloat
-    var animatableData: CGFloat {
-        get { height }
-        set { height = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.frame(height: height.rounded(), alignment: .top).clipped()
-    }
-}
-
-/// The songs of the open catalog, below the panel's input.
-struct SongList: View {
-    @ObservedObject var library: TrackCollection
-    let expanded: Bool
-    let maxRows: Int
-    let query: String
-    let busy: Bool
-    let download: (Favorite) -> Void
-    let similar: (Favorite) -> Void
-    let play: (Favorite, [Favorite]) -> Void
-    let openFolder: () -> Void
-    @ObservedObject var player: Player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let exact = library.search(query)
-        let songs = exact.isEmpty ? library.closest(to: query) : exact
-        let rows = min(songs.count, maxRows)
-        let listHeight = CGFloat(rows) * 36
-        let height = listHeight + (rows == 0 ? 44 : 50)
-        VStack(spacing: 0) {
-            Hairline().padding(.horizontal, 22)
-            HStack(spacing: 6) {
-                if let problem = library.problem {
-                    Text(problem).lineLimit(1).truncationMode(.middle).foregroundStyle(.warning).help(problem)
-                    GhostButton("重试") {
-                        library.load()
-                        Task { await library.sync() }
-                    }
-                } else if let error = library.scanProblem {
-                    Text(error).lineLimit(1).foregroundStyle(.warning).help(error)
-                } else if library.items.isEmpty {
-                    Text(library.syncing ? "正在读取音乐文件夹…" : "曲库里还没有歌")
-                } else if songs.isEmpty {
-                    Text("曲库里没有匹配的歌")
-                    Text("共 \(library.items.count) 首").foregroundStyle(.inkMuted)
-                } else if exact.isEmpty {
-                    Text("没有完全匹配的，这些比较接近")
-                } else {
-                    Text(songs.count == library.items.count ? library.summary(library.file) : "\(songs.count) / \(library.items.count) 首")
-                }
-                Spacer()
-                GhostButton("在访达中打开", action: openFolder)
-            }
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 24)
-            .padding(.trailing, 18)
-            .frame(height: 38)
-            if !songs.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(songs) { song in
-                            let file = library.audio(song)
-                            SongRow(song: song, file: file, length: file.flatMap { library.local[$0]?.duration },
-                                    state: player.state(of: file.map(Tune.Source.file), song: song.id), busy: busy) {
-                                play(song, songs)
-                            } download: {
-                                download(song)
-                            } similar: {
-                                similar(song)
-                            }
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: listHeight)
-                .padding(.horizontal, 14)
-            }
-        }
-        .frame(height: height, alignment: .top)
-        .modifier(TrackReveal(height: expanded ? height : 0))
-        .opacity(expanded ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded ? height : 0)
-        .disabled(!expanded)
-        .allowsHitTesting(expanded)
-        .accessibilityHidden(!expanded)
-        .task(id: expanded ? [library.file.url, library.folder] : nil) {
-            if expanded { await library.sync() }
-        }
-    }
-}
-
-private struct SongRow: View {
-    let song: Favorite
-    let file: URL?
-    let length: String?
-    let state: Player.State
-    let busy: Bool
-    let toggle: () -> Void
-    let download: () -> Void
-    let similar: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let active = state != .idle, pause = state == .playing || state == .loading
-        HStack(spacing: 6) {
-            Button(action: toggle) {
-                HStack(spacing: 10) {
-                    Image(systemName: file == nil ? "circle.dashed" : pause ? "pause.fill" : "play.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(active ? Color.playing : file != nil && hover ? .ink : .inkSecondary)
-                        .frame(width: 16)
-                    Text(song.title)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(file == nil ? .secondary : .primary)
-                    if !song.artist.isEmpty, song.artist != song.title {
-                        Text(song.artist)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 140, alignment: .leading)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .lineLimit(1)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(file == nil ? .default : .link)
-            .disabled(file == nil)
-            .accessibilityLabel((file == nil ? song.missingLabel + " " : pause ? "暂停 " : "播放 ") + song.title)
-            .help([song.title, song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · "))
-
-            if SavedReference(song) != nil {
-                GhostIconButton(symbol: "sparkles", help: "找类似的歌", size: 12, action: similar)
-                    .disabled(busy)
-                    .opacity(hover || active ? 1 : 0)
-            }
-            if let file {
-                GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) {
-                    NSWorkspace.shared.activateFileViewerSelecting([file])
-                }
-                .opacity(hover || active ? 1 : 0)
-                Text(length ?? file.pathExtension.uppercased())
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            } else {
-                Text(song.missingLabel).foregroundStyle(.inkMuted).fixedSize()
-                GhostButton("下载", action: download)
-                    .disabled(busy)
-                    .accessibilityLabel("下载 " + song.title)
-            }
-        }
-        .font(.system(size: 11.5))
-        .padding(.horizontal, 10)
-        .background(Color.ink.opacity(hover ? 0.065 : 0), in: .rect(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
     }
 }
 

@@ -2,6 +2,11 @@ import SwiftUI
 import AppKit
 import Combine
 
+/// One instance per transfer. A late update cannot affect the next song in the queue.
+@MainActor final class DownloadProgress: ObservableObject {
+    @Published var fraction: Double?
+}
+
 struct Entry: Identifiable {
     let id = UUID()
     let text: String
@@ -42,6 +47,7 @@ struct SongResult: Identifiable {
 @MainActor final class Downloader: ObservableObject {
     let settings: AppSettings
     lazy var mcp = MCPService(self)
+    lazy var browser = BrowserService(self)
     let collection: TrackCollection
     let player: Player
     @Published var tools = Tools()
@@ -50,7 +56,6 @@ struct SongResult: Identifiable {
         didSet {
             if backend != oldValue {
                 stopWebSearch()
-                settings.asksBeforeWeb = true
                 check = ""
                 checkError = ""
             }
@@ -104,6 +109,7 @@ struct SongResult: Identifiable {
     @Published var working = false
     @Published var stopping = false
     @Published var entries: [Entry] = []
+    private(set) var progress = DownloadProgress()
     @Published var active: Song.ID?
     /// The song of the catalog that is being downloaded.
     @Published private(set) var activeItem: UUID?
@@ -118,8 +124,8 @@ struct SongResult: Identifiable {
     @Published var testing = false { didSet { if oldValue && !testing { drainDownloads() } } }
     @Published var checkError = ""
     @Published var collectionError = ""
-    /// Makes the question asked before an agent request, once per job. Searches on the web can be allowed for good.
-    private let review: (_ always: (() -> Void)?) -> (String, String) -> Bool
+    /// Non-search agent jobs get one confirmation per job.
+    private let review: () -> (String, String) -> Bool
     private let session: SiteSession
     private let readVideo: ((VideoSource) async throws -> VideoClues)?
     private let readList: (String, Engine) async throws -> TrackList
@@ -129,7 +135,28 @@ struct SongResult: Identifiable {
     struct WebSearch: Equatable {
         enum State: Equatable { case searching, found(Int), failed(String) }
         let sites: [Site]
+        let phrase: String
         var state = State.searching
+        var issues = [Site: Engine.WebMatches.Issue]()
+        var counts = [Site: Int]()
+
+        func label(_ site: Site) -> String {
+            if let count = counts[site], count > 0 { return "\(site.name) \(count) 个" }
+            return "\(site.name) " + (issues[site]?.label ?? "未返回链接")
+        }
+
+        var canRetry: Bool { sites.contains { counts[$0, default: 0] == 0 } }
+
+        mutating func complete(_ reply: Engine.WebMatches, showing songs: [Song]) {
+            issues = reply.issues
+            for site in sites { counts[site] = songs.count { $0.site == site } }
+            let visible = counts.values.reduce(0, +)
+            if visible == 0 && issues.values.contains(where: { $0 != .tooLong }) {
+                state = .failed(sites.map(label).joined(separator: " · "))
+            } else {
+                state = .found(visible)
+            }
+        }
     }
     @Published private(set) var webSearch: WebSearch?
     private var webJob: Task<Void, Never>?
@@ -152,7 +179,13 @@ struct SongResult: Identifiable {
     /// The song isn't named, but there are hints: a moment in a video, or text about it.
     var hasClues: Bool {
         if !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
-        return hasVideo && (!options.position.isEmpty || Discovery.from(note).flatMap { Discovery.timestamp($0.caption) } != nil)
+        guard hasVideo else { return false }
+        if !options.position.isEmpty || Discovery.from(note).flatMap({ Discovery.timestamp($0.caption) }) != nil { return true }
+        // A comment pasted below a video belongs to that video. Leave lists of
+        // links and full timestamped playlists on their dedicated paths.
+        guard input.contains("\n"), ShortLink.only(input) == nil, Bili.timedRows(input).count < 3 else { return false }
+        let text = SongClues(input)
+        return !text.question.isEmpty || !text.evidence.isEmpty
     }
     /// Links and playlists are taken as they are, and what the agent has to work out can't be searched for.
     /// Otherwise the user can choose between a plain search and the agent.
@@ -183,6 +216,19 @@ struct SongResult: Identifiable {
     var isReady: Bool {
         isBatch || !playlist.isEmpty || !input.isEmpty || !options.references.isEmpty || !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    /// Shared by the primary button and Return in the search editor.
+    var canSubmit: Bool {
+        guard !testing, !working, !reading, isReady else { return false }
+        if !playlist.isEmpty || isBatch {
+            return tools.missing.isEmpty && !selected.isEmpty && selected.count <= settings.maxBatchSize
+        }
+        return tools.missing.isEmpty || isPlaylist && !hasClues && options.references.isEmpty
+    }
+
+    var submitsDownload: Bool {
+        isBatch || (playlist.isEmpty && !asksAgent && !hasClues && !isPlaylistLink && namesVideos)
+    }
+
     var action: String {
         if isBatch { return selected.isEmpty ? "下载" : "下载 \(selected.count) 首" }
         if !playlist.isEmpty { return "搜索 \(selected.count) 首" }
@@ -194,7 +240,7 @@ struct SongResult: Identifiable {
     }
 
     init(settings: AppSettings, collection: TrackCollection? = nil,
-         player: Player? = nil, session: SiteSession = SiteSession(), review: @escaping (_ always: (() -> Void)?) -> (String, String) -> Bool = { LegacyReview(always: $0).confirm },
+         player: Player? = nil, session: SiteSession = SiteSession(), review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm },
          readVideo: ((VideoSource) async throws -> VideoClues)? = nil,
          readList: @escaping (String, Engine) async throws -> TrackList = { try await Bili.fetch($0, engine: $1) },
          douyinFile: @escaping (String) async throws -> URL = { try await DouyinPage.file($0) },
@@ -326,7 +372,14 @@ struct SongResult: Identifiable {
         filed = [:]
     }
 
-    /// Add the text of a screenshot to the clues, unless the user has started over by then.
+    func removeImage() {
+        options.evidence = ""
+        clueProblem = ""
+        clear()
+    }
+
+    /// Keep the locally recognized text separate from the main editor. A screenshot
+    /// of URLs or a list must never start a direct download or become a batch.
     func readClues(_ text: @escaping () async throws -> String) {
         readingJob?.cancel()
         reading = true
@@ -335,7 +388,13 @@ struct SongResult: Identifiable {
             var found = "", problem = "这张截图里没有读到文字。"
             do { found = try await text() } catch { problem = error.localizedDescription }
             guard !Task.isCancelled else { return }
-            if found.isEmpty { clueProblem = problem } else { options.evidence += (options.evidence.isEmpty ? "" : "\n") + found }
+            found = found.trimmingCharacters(in: .whitespacesAndNewlines)
+            if found.isEmpty {
+                clueProblem = problem
+            } else {
+                clear()
+                options.evidence = found
+            }
             reading = false
         }
     }
@@ -369,7 +428,7 @@ struct SongResult: Identifiable {
         var config = settings.engineConfig
         config.sites = options.sites
         if asking {
-            config.review = review(nil)
+            config.review = review()
             if manualAgent { config.handoff = LegacyReview.handoff }
         }
         if options.short { config.longest = SearchOptions.longest }
@@ -557,7 +616,7 @@ struct SongResult: Identifiable {
                     else { clues.video = try await source.read(engine: engine, at: clues.seconds) }
                 } catch {
                     try engine.cancellation.check()
-                    if clues.evidence.isEmpty && clues.question.isEmpty { throw Failure("读取失败，\(error.localizedDescription) 可以在线索里粘贴歌单或评论。") }
+                    if clues.evidence.isEmpty && clues.question.isEmpty { throw Failure("读取失败，\(error.localizedDescription) 可以在输入框粘贴歌单或评论。") }
                 }
                 try engine.cancellation.check()
             }
@@ -711,7 +770,7 @@ struct SongResult: Identifiable {
             status = ([results[0].songs.isEmpty && !missed.isEmpty ? "" : "\(results[0].songs.count) 个版本"] + missed).filter { !$0.isEmpty }.joined(separator: " · ")
             if own != nil { status = "\(results[0].songs.count) 个版本 · 第一个是链接里的视频" + missed.map { " · " + $0 }.joined() }
             if own != nil && hasNoSite { status += " · 没有勾选能搜的来源" }
-            if results[0].songs.isEmpty && missed.isEmpty { status = waiting }
+            if results[0].songs.isEmpty && missed.isEmpty { status = web.isEmpty ? Self.nothing : waiting }
             searchWeb()
         } else if let problem = reply.problem {
             status = "未经 Agent 核对 · " + (spent ?? problem)
@@ -732,38 +791,40 @@ struct SongResult: Identifiable {
     var hasNoSite: Bool { webSites.isEmpty && !options.sites.contains(where: \.isOpen) }
     /// What the status line says while there is no version yet, and when the search has ended without one.
     private var waiting: String { "由 \(agentName) 上网找" }
-    private static let nothing = "没有找到版本", unfinished = "还没有版本"
+    private static let nothing = "暂无可用版本"
 
     /// Let the agent look for more versions of the one song on screen, which can be used in the meantime.
     func searchWeb() {
         stopWebSearch()
         let sites = webSites
         guard results.count == 1, let result = results.first, !sites.isEmpty else { return }
-        var engine = engine(asking: false, quiet: true)
-        if settings.asksBeforeWeb { engine.config.review = review { [settings] in settings.asksBeforeWeb = false } }
+        // Web search is automatic for the selected sources, regardless of the supported provider.
+        let engine = engine(asking: false, quiet: true)
         let wanted = options.phrase(result.query), stop = engine.cancellation, options = options, waiting = waiting
-        if !working && [Self.nothing, Self.unfinished].contains(status) { status = waiting }
-        webSearch = WebSearch(sites: sites)
+        if !working && status == Self.nothing { status = waiting }
+        let search = WebSearch(sites: sites, phrase: wanted)
+        webSearch = search
         webJob = Task { [engine] in
-            let state: WebSearch.State
+            var report = search
             do {
                 let found = try await withTaskCancellationHandler {
                     try await Self.inBackground { try engine.searchWeb(wanted, sites: sites) }
                 } onCancel: { stop.cancel() }
                 guard !Task.isCancelled, results.count == 1, results[0].id == result.id else { return }
-                let new = options.ordered(found, for: result.query).filter { song in !results[0].songs.contains { $0.id == song.id } }
                 let known = results[0].songs.count
+                var seen = Set(results[0].songs.map(\.id))
+                let new = options.ordered(found.songs, for: result.query).filter { seen.insert($0.id).inserted }
                 results[0].songs += new
-                state = .found(new.count)
+                report.complete(found, showing: results[0].songs)
                 let count = "\(known + new.count) 个版本"
                 if working {} else if known > 0 { status = status.replacingOccurrences(of: "\(known) 个版本", with: count) }
                 // Why a site didn't answer, or which song the agent took it for, is still worth knowing.
                 else if !new.isEmpty { status = [waiting, ""].contains(status) ? count : count + " · " + status }
                 else if status == waiting { status = Self.nothing }
-            } catch { state = .failed(error.localizedDescription) }
+            } catch { report.state = .failed(error.localizedDescription) }
             guard !Task.isCancelled, results.count == 1, results[0].id == result.id else { return }
-            if case .failed = state, status == waiting, !working { status = Self.unfinished }
-            webSearch?.state = state
+            if case .failed = report.state, status == waiting, !working { status = Self.nothing }
+            webSearch = report
         }
     }
 
@@ -923,8 +984,18 @@ struct SongResult: Identifiable {
     /// The song of a line of the list has been downloaded.
     private func isHere(_ line: Int) -> Bool { collection.download(of: results[line].picked?.link) != nil }
 
-    /// The panel, library and every MCP client feed the same serial worker.
+    /// The panel, library, browser and MCP clients feed the same serial worker.
     struct Batch: Identifiable {
+        enum Source: String {
+            case app, mcp, browser
+            var prefix: String {
+                switch self {
+                case .app: ""
+                case .mcp: "MCP · "
+                case .browser: "浏览器 · "
+                }
+            }
+        }
         struct Filing {
             let destination: Destination
             let listed: [(line: Int, link: URL)]
@@ -939,18 +1010,20 @@ struct SongResult: Identifiable {
         let folder: URL
         let fromInput: Bool
         let filing: Filing?
-        let external: Bool
+        let source: Source
+        var external: Bool { source != .app }
         var state = State.queued
         var completed = 0
         var failed = 0
+        var sourceIssue: AudioSourceIssue?
         var tracks = [UUID]()
-        var title: String { (external ? "MCP · " : "") + (jobs.count == 1 ? jobs[0].query : "\(jobs.count) 首") }
+        var title: String { source.prefix + (jobs.count == 1 ? jobs[0].query : "\(jobs.count) 首") }
     }
 
     @Published private(set) var downloads = [Batch]()
     var pendingDownloads: [Batch] { downloads.filter { $0.state.pending } }
 
-    func enqueueExternal(url: URL?, track: UUID?) throws -> UUID {
+    func enqueueExternal(url: URL?, track: UUID?, source: Batch.Source = .mcp) throws -> UUID {
         let job: Download
         if let track, let item = collection.song(track), let direct = direct(item) {
             job = direct
@@ -963,7 +1036,7 @@ struct SongResult: Identifiable {
         } else { throw Failure("请提供有效的视频链接，或指定已有音源的曲目。") }
         let missing = tools.missing(for: job.video.site)
         guard missing.isEmpty else { throw Failure("缺少下载工具 " + missing.joined(separator: "、")) }
-        return try enqueue([job], fromInput: false, filing: false, external: true)
+        return try enqueue([job], fromInput: false, filing: false, source: source)
     }
 
     func cancelDownload(_ id: UUID) throws {
@@ -974,7 +1047,7 @@ struct SongResult: Identifiable {
 
     private func download(_ jobs: [Download], fromInput: Bool = true, filing: Bool = false) {
         guard !jobs.isEmpty else { return }
-        do { _ = try enqueue(jobs, fromInput: fromInput, filing: filing, external: false) }
+        do { _ = try enqueue(jobs, fromInput: fromInput, filing: filing, source: .app) }
         catch {
             if fromInput {
                 status = error.localizedDescription
@@ -983,7 +1056,7 @@ struct SongResult: Identifiable {
         }
     }
 
-    private func enqueue(_ jobs: [Download], fromInput: Bool, filing: Bool, external: Bool) throws -> UUID {
+    private func enqueue(_ jobs: [Download], fromInput: Bool, filing: Bool, source: Batch.Source) throws -> UUID {
         guard jobs.count <= settings.maxBatchSize else { throw Failure("一次最多 \(settings.maxBatchSize) 首，请分批添加") }
         let pending = pendingDownloads
         // A panel selection may carry playlist order or discovery metadata.
@@ -991,11 +1064,11 @@ struct SongResult: Identifiable {
         if !fromInput, jobs.count == 1, let existing = pending.first(where: {
             $0.catalog == collection.file.url && $0.folder == collection.folder &&
             $0.jobs.count == 1 && $0.jobs[0].video == jobs[0].video &&
-            ($0.jobs[0].item == jobs[0].item || (external && jobs[0].item == nil))
+            ($0.jobs[0].item == jobs[0].item || (source != .app && jobs[0].item == nil))
         }) { return existing.id }
         guard pending.count < settings.maxBatchSize else { throw Failure("下载队列已满，请稍后重试") }
         let batch = Batch(jobs: jobs, catalog: collection.file.url, folder: collection.folder,
-                          fromInput: fromInput, filing: filing ? filingPlan() : nil, external: external)
+                          fromInput: fromInput, filing: filing ? filingPlan() : nil, source: source)
         // Bound completed history without dropping queued work.
         if downloads.count >= 80, let old = downloads.firstIndex(where: { !$0.state.pending }) {
             downloads.remove(at: old)
@@ -1055,10 +1128,12 @@ struct SongResult: Identifiable {
             for job in jobs {
                 try engine.cancellation.check()
                 self.current += 1
+                self.progress = DownloadProgress()
                 self.active = job.key
-                self.activeItem = job.item
+                let existing = self.song(job.item) ?? self.collection.items.first { $0.hasRecording(job.video.link) }
+                self.activeItem = job.item ?? existing?.id
                 self.failures[job.key] = nil
-                self.status = (batch.external ? "MCP · " : "") + "正在下载 · " + job.query
+                self.status = batch.source.prefix + "正在下载 · " + job.query
                 do {
                     if let item = job.item {
                         guard let current = self.song(item), fromInput || self.direct(current)?.video == job.video else {
@@ -1069,10 +1144,13 @@ struct SongResult: Identifiable {
                     let known = job.video.site == .douyin ? try await Self.inBackground { try engine.archived(job.video) } : nil
                     let remote = job.video.site == .douyin && known == nil ? try await self.douyinFile(job.key) : nil
                     // The file gets the names the song has in the catalog.
-                    let song = self.song(job.item) ?? self.collection.items.first { $0.hasRecording(job.video.link) }
-                    let title = song.map { $0.isUntitled ? "" : $0.title } ?? "", artist = song?.artist ?? ""
+                    let title = existing.map { $0.isUntitled ? "" : $0.title } ?? "", artist = existing?.artist ?? ""
+                    var transfer = engine
+                    transfer.transferProgress = { [weak progress = self.progress] fraction in
+                        DispatchQueue.main.async { progress?.fraction = fraction }
+                    }
                     let file = try await Self.inBackground {
-                        try engine.archive(job.video, query: job.query, file: remote, discovery: job.discovery, title: title, artist: artist)
+                        try transfer.archive(job.video, query: job.query, file: remote, discovery: job.discovery, title: title, artist: artist)
                     }
                     await self.collection.sync([CatalogFile.Claim(file: file.canonical, item: job.item, origin: job.origin)])
                     if batch.external, self.collection.problem != nil || self.collection.scanProblem != nil {
@@ -1088,7 +1166,10 @@ struct SongResult: Identifiable {
                     if !batch.external { self.selected.subtract(self.results.indices.filter { self.results[$0].pick == job.key }) }
                 } catch {
                     try engine.cancellation.check()
-                    if let i = self.downloads.firstIndex(where: { $0.id == batch.id }) { self.downloads[i].failed += 1 }
+                    if let i = self.downloads.firstIndex(where: { $0.id == batch.id }) {
+                        self.downloads[i].failed += 1
+                        self.downloads[i].sourceIssue = error as? AudioSourceIssue
+                    }
                     self.failures[job.key] = error.localizedDescription
                     failed.append(Entry(text: job.query + " · " + error.localizedDescription, file: nil, failed: true))
                 }

@@ -1,14 +1,16 @@
 import Foundation
 import Darwin
 
-/// The stdio process only speaks MCP and forwards individual tool calls.
-/// Neither side exposes a TCP port. Require the same uid AND TrackCrate executable.
-enum MCPChannel {
-    static let path: String = {
+/// Separate sockets share the same peer checks, never the same handlers.
+/// Both peers must be the same uid AND TrackCrate executable.
+enum LocalChannel {
+    static let mcp = directory.appendingPathComponent("mcp.sock").path
+    static let browser = directory.appendingPathComponent("browser.sock").path
+    private static let directory: URL = {
         var bytes = [CChar](repeating: 0, count: Int(PATH_MAX))
         let n = confstr(_CS_DARWIN_USER_TEMP_DIR, &bytes, bytes.count)
         let root = n > 0 && n <= bytes.count ? String(cString: bytes) : fm.temporaryDirectory.path
-        return URL(fileURLWithPath: root).appendingPathComponent("local.yiwang.trackcrate/mcp.sock").path
+        return URL(fileURLWithPath: root).appendingPathComponent("local.yiwang.trackcrate")
     }()
     static let unavailable = Failure("无法连接 TrackCrate。请在当前版本的设置中开启 MCP 服务。")
     static let maxRequest = 256 * 1024
@@ -87,9 +89,9 @@ enum MCPChannel {
 }
 
 /// Each connection carries one operation. The app owns accepted downloads
-/// even after their MCP clients have exited. Disconnect cancels pending RPCs.
-final class MCPListener {
-    typealias Handler = @MainActor (MCPTool, Object, JobCancellation) async throws -> Object
+/// even after their clients have exited. Disconnect cancels pending RPCs.
+final class LocalListener {
+    typealias Handler = @MainActor (Object, JobCancellation) async throws -> Object
     private let source: DispatchSourceRead
     private let path: String
     private let lock: Int32
@@ -100,22 +102,22 @@ final class MCPListener {
         var info = stat()
         guard mkdir(directory, 0o700) == 0 || errno == EEXIST,
               lstat(directory,&info) == 0, info.st_uid == geteuid(),
-              info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o077 == 0 else { throw MCPChannel.unavailable }
+              info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o077 == 0 else { throw LocalChannel.unavailable }
         let lock = open(path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard lock >= 0 else { throw MCPChannel.unavailable }
+        guard lock >= 0 else { throw LocalChannel.unavailable }
         var ready = false
         defer { if !ready { Darwin.close(lock) } }
-        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw MCPChannel.unavailable }
-        let fd = try MCPChannel.socket()
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw LocalChannel.unavailable }
+        let fd = try LocalChannel.socket()
         defer { if !ready { Darwin.close(fd) } }
         if lstat(path,&info) == 0 {
-            guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(), unlink(path) == 0 else { throw MCPChannel.unavailable }
+            guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(), unlink(path) == 0 else { throw LocalChannel.unavailable }
         }
-        try MCPChannel.address(path) { Darwin.bind(fd, $0, $1) }
-        guard chmod(path,0o600) == 0, listen(fd, 16) == 0, fcntl(fd,F_SETFL,O_NONBLOCK) != -1 else { throw MCPChannel.unavailable }
+        try LocalChannel.address(path) { Darwin.bind(fd, $0, $1) }
+        guard chmod(path,0o600) == 0, listen(fd, 16) == 0, fcntl(fd,F_SETFL,O_NONBLOCK) != -1 else { throw LocalChannel.unavailable }
         self.path = path
         self.lock = lock
-        let queue = DispatchQueue(label:"TrackCrate.MCP.listener")
+        let queue = DispatchQueue(label:"TrackCrate.local.listener")
         let source = DispatchSource.makeReadSource(fileDescriptor:fd, queue:queue)
         self.source = source
         let slots = DispatchSemaphore(value: 12)
@@ -142,13 +144,11 @@ final class MCPListener {
 
     deinit { close() }
 
-    private static func receive(_ fd: Int32, handler: @escaping Handler, finished: @escaping () -> Void) {
+    static func receive(_ fd: Int32, handler: @escaping Handler, finished: @escaping () -> Void) {
         do {
             _ = fcntl(fd, F_SETFL, 0)
-            try MCPChannel.check(fd, timeout: 4)
-            let frame = try MCPChannel.read(fd, limit: MCPChannel.maxRequest)
-            guard let name = frame["name"] as? String, let tool = MCPTool(rawValue:name), let args = frame["arguments"] as? Object
-            else { throw MCPChannel.unavailable }
+            try LocalChannel.check(fd, timeout: 4)
+            let frame = try LocalChannel.read(fd, limit: LocalChannel.maxRequest)
             let token = JobCancellation()
             let watch = DispatchSource.makeReadSource(fileDescriptor:fd, queue: .global())
             watch.setEventHandler { token.cancel(); watch.cancel() }
@@ -160,12 +160,12 @@ final class MCPListener {
                 defer { exchange.leave(); watch.cancel() }
                 let response: Object
                 do {
-                    let value = try await handler(tool,args,token)
+                    let value = try await handler(frame,token)
                     response = ["value":value]
                 } catch {
                     response = ["failure": (error as? Failure)?.message ?? "操作未完成，请在 TrackCrate 中检查。"]
                 }
-                if (try? token.check()) != nil { try? MCPChannel.write(response,to:fd) }
+                if (try? token.check()) != nil { try? LocalChannel.write(response,to:fd) }
             }
         } catch {
             Darwin.close(fd)
@@ -175,7 +175,7 @@ final class MCPListener {
 }
 
 /// The front-end can cancel a pending call without touching any other client's connection.
-final class MCPRelay: @unchecked Sendable {
+final class LocalRelay: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var descriptor: Int32 = -1
@@ -188,10 +188,10 @@ final class MCPRelay: @unchecked Sendable {
     }
 
     private func connect(_ path: String) throws -> Int32 {
-        let fd = try MCPChannel.socket()
+        let fd = try LocalChannel.socket()
         do {
-            try MCPChannel.address(path) { Darwin.connect(fd,$0,$1) }
-            try MCPChannel.check(fd, timeout: 120)
+            try LocalChannel.address(path) { Darwin.connect(fd,$0,$1) }
+            try LocalChannel.check(fd, timeout: 120)
             return fd
         } catch {
             Darwin.close(fd)
@@ -201,15 +201,16 @@ final class MCPRelay: @unchecked Sendable {
 
     private static let launchLock = NSLock()
     private static var lastLaunch = Date.distantPast
-    private static func launch() throws {
+    private static func launch(browser: Bool) throws {
         try launchLock.withLock {
-            guard Bundle.main.bundleURL.pathExtension == "app", UserDefaults.standard.bool(forKey:"mcpEnabled") else {
-                throw MCPChannel.unavailable
+            guard Bundle.main.bundleURL.pathExtension == "app",
+                  browser ? BrowserRegistration().installed : UserDefaults.standard.bool(forKey:"mcpEnabled") else {
+                throw LocalChannel.unavailable
             }
             if Date().timeIntervalSince(lastLaunch) < 8 { return }
             let open = Process()
             open.executableURL = URL(fileURLWithPath:"/usr/bin/open")
-            open.arguments = ["-g", Bundle.main.bundleURL.path]
+            open.arguments = ["-g", Bundle.main.bundleURL.path] + (browser ? ["--args", "--browser-background"] : [])
             open.standardInput = FileHandle.nullDevice
             open.standardOutput = FileHandle.nullDevice
             open.standardError = FileHandle.nullDevice
@@ -218,10 +219,14 @@ final class MCPRelay: @unchecked Sendable {
         }
     }
 
-    func invoke(_ tool: MCPTool, _ args: Object, path: String = MCPChannel.path) throws -> Object {
+    func invoke(_ tool: MCPTool, _ args: Object, path: String = LocalChannel.mcp) throws -> Object {
+        try request(["name":tool.rawValue,"arguments":args], path:path, launch:path == LocalChannel.mcp)
+    }
+
+    func request(_ frame: Object, path: String, launch: Bool = false) throws -> Object {
         var socket = try? connect(path)
-        if socket == nil && path == MCPChannel.path {
-            try Self.launch()
+        if socket == nil && launch {
+            try Self.launch(browser:path == LocalChannel.browser)
             for _ in 0..<80 {
                 if lock.withLock({ cancelled }) { throw CancellationError() }
                 Thread.sleep(forTimeInterval:0.1)
@@ -229,14 +234,18 @@ final class MCPRelay: @unchecked Sendable {
                 if socket != nil { break }
             }
         }
-        guard let fd = socket else { throw MCPChannel.unavailable }
+        guard let fd = socket else { throw LocalChannel.unavailable }
+        return try exchange(frame, on: fd)
+    }
+
+    func exchange(_ frame: Object, on fd: Int32) throws -> Object {
         defer { lock.withLock { descriptor = -1 }; Darwin.close(fd) }
         try lock.withLock {
             if cancelled { throw CancellationError() }
             descriptor = fd
         }
-        try MCPChannel.write(["name":tool.rawValue,"arguments":args], to:fd)
-        let response = try MCPChannel.read(fd, limit:MCPChannel.maxReply)
+        try LocalChannel.write(frame, to:fd)
+        let response = try LocalChannel.read(fd, limit:LocalChannel.maxReply)
         if let value = response["value"] as? Object { return value }
         throw Failure(response["failure"] as? String ?? "请求没有完成。")
     }
@@ -246,15 +255,15 @@ final class MCPRelay: @unchecked Sendable {
 final class MCPStdio: @unchecked Sendable {
     private let lock = NSLock()
     private let writing = NSLock()
-    private var calls = [String:MCPRelay]()
+    private var calls = [String:LocalRelay]()
     private let running = DispatchGroup()
     private let endpoint: String
 
-    init(endpoint: String = MCPChannel.path) { self.endpoint = endpoint }
+    init(endpoint: String = LocalChannel.mcp) { self.endpoint = endpoint }
 
     private func output(_ value: Object?) {
         guard let value else { return }
-        writing.withLock { try? MCPChannel.write(value,to:STDOUT_FILENO) }
+        writing.withLock { try? LocalChannel.write(value,to:STDOUT_FILENO) }
     }
 
     private func handle(_ frame: Object) {
@@ -264,10 +273,10 @@ final class MCPStdio: @unchecked Sendable {
             return
         }
         guard frame["method"] as? String == "tools/call", let key = MCPProtocol.requestKey(frame["id"]) else {
-            output(MCPProtocol.answer(frame) { _,_ in throw MCPChannel.unavailable })
+            output(MCPProtocol.answer(frame) { _,_ in throw LocalChannel.unavailable })
             return
         }
-        let relay = MCPRelay()
+        let relay = LocalRelay()
         guard lock.withLock({
             guard calls.count < 12, calls[key] == nil else { return false }
             calls[key] = relay
@@ -292,7 +301,7 @@ final class MCPStdio: @unchecked Sendable {
             if n <= 0 { break }
             for byte in block.prefix(n) {
                 if byte != 10 {
-                    if data.count < MCPChannel.maxRequest { data.append(byte) } else { overflow = true }
+                    if data.count < LocalChannel.maxRequest { data.append(byte) } else { overflow = true }
                     continue
                 }
                 if overflow { output(MCPProtocol.error(nil,-32600,"Request too large")) }

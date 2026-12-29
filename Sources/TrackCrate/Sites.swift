@@ -17,6 +17,23 @@ enum Site: String, CaseIterable, Sendable {
     /// so an agent looks for their videos with its web search.
     var isOpen: Bool { self == .youtube || self == .bilibili }
 
+    /// Open a search on the platform only when the user clicks the corresponding status.
+    func searchPage(_ phrase: String) -> URL? {
+        switch self {
+        case .douyin:
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "/;")
+            guard let query = phrase.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+            return URL(string: "https://www.douyin.com/search/" + query)
+        case .tiktok:
+            var url = URLComponents(string: "https://www.tiktok.com/search")!
+            url.queryItems = [URLQueryItem(name: "q", value: phrase)]
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            return url.url
+        case .youtube, .bilibili: return nil
+        }
+    }
+
     /// What the agent's web search is limited to.
     var domain: String { self == .douyin ? "douyin.com" : self == .tiktok ? "tiktok.com" : self == .bilibili ? "bilibili.com" : "youtube.com" }
 }
@@ -226,49 +243,120 @@ extension Engine {
     // MARK: Search through the agent
 
     static let webInstruction = """
-    在 sites 列出的站点里找 query 这首歌的视频。每个站点各用网页搜索搜一次，用搜索工具的域名限制（例如 allowed_domains）只搜该站点。
-    只列搜索结果里真实出现的单个视频链接（douyin.com/video/数字，或 tiktok.com/@用户/video/数字），不要自己拼写链接，也不要列主页、话题和合集。
-    每站最多 5 条。标题或话题里有这首歌名的都可以列，原唱和完整的排前面，明显是别的歌就不列。
-    仅返回 {"videos":[{"url":"","title":"","author":""}]}
+    分别在 sites 指定的每个域名内用网页搜索查找 query 的音乐视频。query 可以是歌手、歌名、歌词或版本。只有歌手名时，收录该歌手的演出或歌曲。
+    使用搜索工具的域名限制。抖音优先搜 site:douyin.com/video/ 加关键词，TikTok 搜 site:tiktok.com 加关键词和 video。没有视频链接时可在该站换用艺人的中英文名或精简关键词重试。
+    只列搜索结果里真实出现的单个视频链接（douyin.com/video/数字，或 tiktok.com/@用户/video/数字），保留原作者路径，不要拼接链接，不列主页、话题、搜索页或合集。每站最多 5 条，原唱和完整版本优先。
+    如果搜索工具报告 robots.txt、访问受限、不可用或未能执行搜索，把对应域名放入 blocked。一个站点受限时继续搜其余站点。正常搜索无结果时该站不放入 blocked。
+    仅返回 {"videos":[{"url":"视频原链接"}],"blocked":[]}。没有链接时 videos 为空数组。
     """
 
-    /// Versions on sites that visitors can't search. The agent searches the web for them, then each link is looked up on its own site.
-    func searchWeb(_ query: String, sites: [Site]) throws -> [Song] {
-        let reply = try ask(Self.webInstruction, ["query": query, "sites": sites.map(\.domain)], web: true)
-        var found = [Video]()
-        for row in reply["videos"] as? [Object] ?? [] {
-            guard let video = (row["url"] as? String).flatMap(URL.init(string:)).flatMap(Video.init), sites.contains(video.site),
-                  !found.contains(video), found.count(where: { $0.site == video.site }) < 5 else { continue }
-            found.append(video)
-        }
-        guard !found.isEmpty else { return [] }
-        report("核对链接…")
-        let douyin = try found.filter { $0.site == .douyin }.compactMap { video -> Song? in
-            do { return Song(id: video.id, title: try douyinTitle(video.id), channel: "", site: .douyin) } catch {
-                try cancellation.check()
-                return nil
+    struct WebMatches {
+        enum Issue: Equatable {
+            case restricted, invalid, unverified(Int), tooLong
+
+            var label: String {
+                switch self {
+                case .restricted: "搜索受限"
+                case .invalid: "链接无效"
+                case .unverified(let count): "\(count) 条未能验证"
+                case .tooLong: "超出时长"
+                }
             }
         }
-        var songs = douyin
-        // None of them may open here. That says nothing about the others, but without others it is the reason.
-        do { songs += try tiktoks(found.filter { $0.site == .tiktok }) } catch {
-            try cancellation.check()
-            if songs.isEmpty { throw error }
+
+        var songs = [Song]()
+        var issues = [Site: Issue]()
+    }
+
+    /// The search tool supplies links, never trusted metadata or addresses to execute.
+    /// Preserve TikTok's creator path when possible, discarding the host, query and fragment.
+    private struct WebLink {
+        let video: Video
+        let lookup: URL
+
+        init(_ video: Video, from url: URL) {
+            self.video = video
+            if video.site == .tiktok,
+               let path = url.path.wholeMatch(of: /\/@([A-Za-z0-9_.]{1,64})\/video\/([0-9]{15,21})\/?/),
+               String(path.2) == video.id,
+               let address = URL(string: "https://www.tiktok.com/@\(path.1)/video/\(video.id)") {
+                lookup = address
+            } else {
+                lookup = video.link
+            }
         }
-        return songs.filter { config.longest == nil || ($0.duration ?? 0) <= config.longest! }
+    }
+
+    func searchWeb(_ query: String, sites: [Site]) throws -> WebMatches {
+        let reply = try ask(Self.webInstruction, ["query": query, "sites": sites.map(\.domain)], web: true)
+        guard let rows = reply["videos"] as? [Object],
+              reply["blocked"] == nil || reply["blocked"] is [String] else {
+            throw Failure("网页搜索返回格式有误")
+        }
+        let blocked = Set((reply["blocked"] as? [String] ?? []).map { $0.lowercased() })
+        var matches = WebMatches()
+        var links = [Site: [WebLink]]()
+        for row in rows {
+            guard let text = row["url"] as? String, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+            guard let video = Video(url) else {
+                if let site = sites.first(where: { ShortLink.stays(url, on: $0) }) {
+                    matches.issues[site] = .invalid
+                }
+                continue
+            }
+            guard sites.contains(video.site), !video.site.isOpen,
+                  (links[video.site]?.count ?? 0) < 5,
+                  links[video.site]?.contains(where: { $0.video == video }) != true else { continue }
+            links[video.site, default: []].append(WebLink(video, from: url))
+        }
+        if !rows.isEmpty && links.isEmpty && matches.issues.isEmpty && blocked.isEmpty {
+            throw Failure("网页搜索没有返回有效的视频链接")
+        }
+        if !links.isEmpty { report("核对链接…") }
+        for site in sites {
+            try cancellation.check()
+            guard let candidates = links[site] else {
+                if blocked.contains(site.domain) { matches.issues[site] = .restricted }
+                continue
+            }
+            let verified: [Song]
+            switch site {
+            case .douyin:
+                verified = try candidates.compactMap { link in
+                    let id = link.video.id
+                    do { return Song(id: id, title: try douyinTitle(id), channel: "", site: .douyin) }
+                    catch { try cancellation.check(); return nil }
+                }
+            case .tiktok:
+                do { verified = try tiktoks(candidates) }
+                catch { try cancellation.check(); verified = [] }
+            case .bilibili, .youtube: continue
+            }
+            let eligible = verified.filter { ($0.duration ?? 0) <= (config.longest ?? .infinity) }
+            if verified.isEmpty {
+                matches.issues[site] = .unverified(candidates.count)
+            } else if eligible.isEmpty {
+                matches.issues[site] = .tooLong
+            } else {
+                matches.issues[site] = nil
+                matches.songs += eligible
+            }
+        }
+        return matches
     }
 
     /// The TikTok videos of a list that can be opened.
-    func tiktoks(_ videos: [Video]) throws -> [Song] {
+    private func tiktoks(_ videos: [WebLink]) throws -> [Song] {
         guard !videos.isEmpty else { return [] }
         let fields = "%(.{id,title,uploader,channel,duration,thumbnail})j"
         let text = try session.perform(.tiktok) {
-            try run("yt-dlp", yt + ["--ignore-errors", "--print", fields, "--"] + videos.map(\.link.absoluteString), timeout: 45, partial: true)
+            try run("yt-dlp", yt + ["--skip-download", "--ignore-errors", "--print", fields, "--"] + videos.map(\.lookup.absoluteString), timeout: 45, partial: true)
         }
+        var remaining = Set(videos.map(\.video.id))
         return text.split(separator: "\n").compactMap { line in
-            guard let row = try? parse(String(line)), let id = row["id"] as? String, let video = videos.first(where: { $0.id == id }) else { return nil }
+            guard let row = try? parse(String(line)), let id = row["id"] as? String, remaining.remove(id) != nil else { return nil }
             let title = Self.oneLine(row["title"] as? String ?? "")
-            return Song(id: video.id, title: title.isEmpty ? "TikTok 视频 " + id : title, channel: row["channel"] as? String ?? row["uploader"] as? String ?? "",
+            return Song(id: id, title: title.isEmpty ? "TikTok 视频 " + id : title, channel: row["channel"] as? String ?? row["uploader"] as? String ?? "",
                         duration: (row["duration"] as? NSNumber)?.doubleValue, site: .tiktok, picture: (row["thumbnail"] as? String).flatMap(URL.init(string:)))
         }
     }

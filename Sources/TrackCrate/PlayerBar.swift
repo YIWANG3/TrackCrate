@@ -1,41 +1,30 @@
 import SwiftUI
 
-/// Two notes under one beam, which stand for songs. The system's symbols only have a single note.
-struct SongNote: Shape {
-    func path(in rect: CGRect) -> Path {
-        let side = min(rect.width, rect.height)
-        let place = CGAffineTransform(translationX: rect.midX - side / 2, y: rect.midY - side / 2).scaledBy(x: side, y: side)
-        func head(_ x: CGFloat, _ y: CGFloat) -> CGPath {
-            var turn = CGAffineTransform(translationX: x, y: y).rotated(by: -0.32)
-            return CGPath(ellipseIn: CGRect(x: -0.17, y: -0.13, width: 0.34, height: 0.26), transform: &turn)
+/// Use the same monochrome double note that Music uses for unillustrated songs.
+/// The system app's artwork can vary by OS release. Keep a system-symbol fallback.
+struct SongNote: View {
+    static let template = Bundle(path: "/System/Applications/Music.app")?.image(forResource: "Empty_Music_Note")
+
+    var body: some View {
+        if let image = Self.template {
+            Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+        } else {
+            Image(systemName: "music.note").resizable().scaledToFit()
         }
-        // The stems end where the heads are widest.
-        let frame = CGMutablePath()
-        frame.move(to: CGPoint(x: 0.295, y: 0.823))
-        frame.addArc(tangent1End: CGPoint(x: 0.295, y: 0.15), tangent2End: CGPoint(x: 0.93, y: 0.015), radius: 0.055)
-        frame.addArc(tangent1End: CGPoint(x: 0.93, y: 0.015), tangent2End: CGPoint(x: 0.93, y: 0.693), radius: 0.045)
-        for (x, y) in [(0.93, 0.693), (0.85, 0.693), (0.85, 0.255), (0.375, 0.357), (0.375, 0.823)] { frame.addLine(to: CGPoint(x: x, y: y)) }
-        frame.closeSubpath()
-        return Path(frame.union(head(0.209, 0.845)).union(head(0.764, 0.715))).applying(place)
     }
 }
 
 /// The picture of a song, taken from its video.
 struct Cover: View {
     let picture: URL?
-    /// Shown while there is no picture, instead of the note.
-    var glyph: String?
     var size: CGFloat = 14
 
     var body: some View {
         AsyncImage(url: picture) { image in
             image.resizable().scaledToFill()
         } placeholder: {
-            Group {
-                if let glyph { Image(systemName: glyph).font(.system(size: size, weight: .light)) }
-                else { SongNote().frame(width: size * 1.15, height: size * 1.15) }
-            }
-            .foregroundStyle(.tertiary)
+            SongNote().frame(width: size * 1.15, height: size * 1.15)
+                .foregroundStyle(.tertiary)
         }
         // Without it, a song that has no picture would keep the one from before.
         .id(picture)
@@ -65,6 +54,9 @@ struct CoverButton: View {
                         Color.black.opacity(0.42)
                         if state == .loading {
                             ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
+                        } else if state == .playing && !hover {
+                            Image(systemName: "waveform")
+                                .font(.system(size: small ? 16 : 26, weight: .medium)).foregroundStyle(.white)
                         } else {
                             Image(systemName: state == .playing ? "pause.fill" : "play.fill")
                                 .font(.system(size: small ? 14 : 26, weight: .semibold)).foregroundStyle(.white)
@@ -83,93 +75,117 @@ struct CoverButton: View {
     }
 }
 
-/// What is playing, with its progress. Not there while nothing is.
+/// One transport in both windows. Only the time labels and seek bar observe the playback clock.
 struct PlayerBar: View {
     @ObservedObject var player: Player
-    /// The library window has room for everything in one line. In the panel the progress goes below.
-    var wide = false
     @Environment(\.colorScheme) private var scheme
 
+    private let inset: CGFloat = 12
+    private var height: CGFloat { player.error == nil ? 68 : 48 }
+    private var visible: Bool { player.tune != nil || player.error != nil }
+
+    // The library extends its backgrounds behind the glass, keeping the last row within reach.
+    var reservedHeight: CGFloat { visible ? height + inset + 2 : 0 }
+
     var body: some View {
-        Group {
+        if visible {
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            let dark = scheme == .dark
+            transport
+                .padding(.horizontal, 11)
+                .frame(height: height)
+                .background {
+                    // Give the glass a little depth even over the plain area below the last song.
+                    shape.fill(.linearGradient(
+                        colors: [.white.opacity(dark ? 0.045 : 0.74), .white.opacity(dark ? 0.012 : 0.32)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                    .glassEffect(.regular, in: shape)
+                    .overlay {
+                        shape.strokeBorder(.linearGradient(
+                            colors: [.white.opacity(0.64), .white.opacity(0.17), .white.opacity(0.055), .white.opacity(0.32)],
+                            startPoint: .top, endPoint: .bottom
+                        ), lineWidth: 0.85)
+                    }
+                    .shadow(color: .black.opacity(dark ? 0.25 : 0.12), radius: 6, y: 3)
+                }
+                .padding(.horizontal, inset)
+                .padding(.bottom, inset)
+                .padding(.top, 2)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 12) {
             if let error = player.error {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text(error).lineLimit(1).truncationMode(.middle).help(error)
-                    Spacer(minLength: 0)
-                    close
-                }
-                .foregroundStyle(.warning)
-                .frame(height: 44)
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.warning)
+                Text(error).lineLimit(1).truncationMode(.middle).help(error)
+                Spacer(minLength: 0)
+                GhostButton("知道了") { player.stop() }.fixedSize()
             } else if let tune = player.tune {
-                if wide {
-                    HStack(spacing: 14) {
-                        cover(tune)
-                        names(tune).frame(width: 200, alignment: .leading)
-                        controls(all: true)
-                        scrubber(tune)
-                        close
-                    }
-                    .frame(height: 80)
-                } else {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 13) {
-                            cover(tune)
-                            names(tune).frame(maxWidth: .infinity, alignment: .leading)
-                            // A version that is tried out has none before or after it.
-                            controls(all: player.hasNext || player.hasPrevious)
-                            close
-                        }
-                        scrubber(tune)
-                    }
-                    .padding(.top, 8).padding(.bottom, 14)
+                Cover(picture: tune.picture, size: 18)
+                    .frame(width: 46, height: 46)
+                    .background(Color.ink.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 4) {
+                    names(tune)
+                    // A drag doesn't carry over into the next song.
+                    Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune)
                 }
+                controls(tune).fixedSize()
             }
         }
-        .font(.system(size: 12.5))
     }
 
-    private func cover(_ tune: Tune) -> some View {
-        Cover(picture: tune.picture, size: 20).frame(width: 54, height: 54).background(Color.ink.opacity(0.06)).clipShape(.rect(cornerRadius: 11))
+    private func names(_ tune: Tune) -> some View {
+        let detail = [tune.isPreview ? "试听" : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(tune.title).font(TrackFont.emphasis)
+            if !detail.isEmpty {
+                Text(detail).font(TrackFont.detail).foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .help([tune.title, detail].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 
-    private func controls(all: Bool) -> some View {
-        HStack(spacing: 8) {
-            if all { GhostIconButton(symbol: "backward.fill", help: "上一首", size: 15) { player.previous() } }
+    private func controls(_ tune: Tune) -> some View {
+        let queue = player.hasNext || player.hasPrevious
+        return HStack(spacing: 5) {
+            if queue { GhostIconButton(symbol: "backward.fill", help: "上一首") { player.previous() } }
             Button { player.toggle() } label: {
                 Group {
-                    if player.loading && player.playing { ProgressView().controlSize(.small).environment(\.colorScheme, scheme == .dark ? .light : .dark) }
-                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 17, weight: .semibold)) }
+                    if player.loading && player.playing {
+                        ProgressView().controlSize(.small).environment(\.colorScheme, scheme == .dark ? .light : .dark)
+                    } else {
+                        Image(systemName: player.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .medium))
+                            .offset(x: player.playing ? 0 : 1)
+                    }
                 }
                 .foregroundStyle(.onInk)
-                .frame(width: 42, height: 42)
+                .frame(width: 34, height: 34)
                 .background(Color.ink, in: .circle)
                 .contentShape(.circle)
             }
             .buttonStyle(.plain).pointerStyle(.link)
             .help(player.playing ? "暂停" : "播放").accessibilityLabel(player.playing ? "暂停" : "播放")
-            if all {
-                GhostIconButton(symbol: "forward.fill", help: "下一首", size: 15) { player.next() }.disabled(!player.hasNext).opacity(player.hasNext ? 1 : 0.4)
+            if queue {
+                GhostIconButton(symbol: "forward.fill", help: "下一首") { player.next() }
+                    .disabled(!player.hasNext)
             }
-        }
-    }
-
-    // A drag doesn't go on in the next song.
-    private func scrubber(_ tune: Tune) -> some View { Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune) }
-
-    private var close: some View { CloseButton(help: "停止播放") { player.stop() } }
-
-    private func names(_ tune: Tune) -> some View {
-        let detail = [tune.isPreview ? "试听" : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(tune.title).font(.system(size: 14, weight: .semibold))
-            HStack(spacing: 6) {
-                Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(.playing).accessibilityHidden(true)
-                Text(detail.isEmpty ? "正在播放" : detail).foregroundStyle(.secondary)
+            Menu {
+                Button("停止播放", systemImage: "stop.fill") { player.stop() }
+                if case .file(let url) = tune.source {
+                    Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(TrackFont.emphasis)
+                    .foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle())
             }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .pointerStyle(.link).help("播放选项").accessibilityLabel("播放选项")
         }
-        .lineLimit(1)
-        .help([tune.title, detail].joined(separator: "\n"))
     }
 }
 
@@ -186,9 +202,9 @@ private struct Scrubber: View {
             GeometryReader { space in
                 let width = space.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 4)
-                    Capsule().fill(Color.ink).frame(width: width * part, height: 4)
-                    Circle().fill(Color.ink).frame(width: 12, height: 12).offset(x: width * part - 6).opacity(hover || dragged != nil ? 1 : 0)
+                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 3)
+                    Capsule().fill(Color.ink).frame(width: width * part, height: 3)
+                    Circle().fill(Color.ink).frame(width: 10, height: 10).offset(x: width * part - 5).opacity(hover || dragged != nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -211,6 +227,6 @@ private struct Scrubber: View {
     }
 
     private func label(_ seconds: Double) -> some View {
-        Text(LocalTrack.formatDuration(seconds) ?? "0:00").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
+        Text(LocalTrack.formatDuration(seconds) ?? "0:00").font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary).fixedSize()
     }
 }

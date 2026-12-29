@@ -1,5 +1,8 @@
 """Offline tests against the installed bili-cli and its actual stream picker."""
 import asyncio
+from contextlib import redirect_stderr
+from io import StringIO
+from types import SimpleNamespace
 import os
 import sys
 import tempfile
@@ -70,6 +73,21 @@ class MediaTest(unittest.TestCase):
         # Live rooms of bilibili-api use it themselves.
         import brotli
         self.assertTrue(brotli.compress(b"x"))
+
+    def test_progress_uses_the_complete_object(self):
+        async def read(start, status, headers, length):
+            request = SimpleNamespace(headers={"Range": f"bytes={start}-"})
+            response = SimpleNamespace(status=status, headers=headers, content_length=length)
+            with redirect_stderr(StringIO()) as log:
+                returned = await media.bounded_range(request, AsyncMock(return_value=response))
+            self.assertIs(returned, response)
+            return log.getvalue()
+
+        self.assertEqual(asyncio.run(read(0, 206, {"Content-Range": "bytes 0-99/400"}, 100)), "TC:0:400\n")
+        self.assertEqual(asyncio.run(read(100, 206, {"Content-Range": "bytes 100-399/400"}, 300)), "")
+        self.assertEqual(asyncio.run(read(0, 200, {}, 512)), "TC:0:512\n")
+        self.assertEqual(asyncio.run(read(0, 200, {}, None)), "")
+        self.assertEqual(asyncio.run(read(0, 403, {}, 512)), "")
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required to generate silence")
     def test_local_transfer(self):

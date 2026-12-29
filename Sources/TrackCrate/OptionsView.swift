@@ -8,25 +8,45 @@ struct OptionsView: View {
     @ObservedObject var lib: Downloader
     @ObservedObject var library: TrackCollection
 
+    let expanded: Bool
+    @State private var height: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        controls
+            .padding(.horizontal, 22)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .modifier(PanelReveal(height: expanded ? height : 0))
+            .opacity(expanded ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
+            .disabled(!expanded)
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 9) {
             if lib.canChooseAgent {
                 row("找法") {
                     Chip("直接搜索", selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip("请 \(lib.agentName) 找", selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                    hint(!lib.asksAgent ? "用输入的文字直接搜" : lib.manualAgent ? "复制提问，粘贴 Agent 的回复" : "按描述列出歌曲，发送前会问你")
+                        .help(lib.manualAgent ? "复制提问，粘贴 Agent 的回复" : "按描述列出歌曲，发送前会问你")
                 }
             }
             if lib.choosesSites {
                 row("来源") {
                     ForEach(Site.allCases, id: \.self) { site in
                         let reachable = site.isOpen || lib.canSearchWeb
-                        Chip(site.name, dot: site.color, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
+                        Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
-                            .help(site.isOpen ? "直接搜索" : reachable ? "\(site.name)不让外人搜，由 \(lib.agentName) 上网找。只在搜一首歌时用。" : "请选择支持网页搜索的 Agent")
+                            .help(site.isOpen ? "直接搜索" : reachable ? "单曲由 \(lib.agentName) 在网页搜索" : "请选择支持网页搜索的 Agent")
                     }
-                    hint(lib.hasNoSite ? "请先勾上一个来源" : !lib.canSearchWeb ? "抖音和 TikTok 需要支持网页搜索的 Agent" : "抖音、TikTok 由 \(lib.agentName) 上网找")
+                    if lib.hasNoSite { hint("请选择来源") }
+                    else if !lib.canSearchWeb { hint("抖音和 TikTok 需要支持网页搜索的 Agent") }
                 }
             }
             row("版本") {
@@ -37,20 +57,35 @@ struct OptionsView: View {
                 Chip("10 分钟内", selected: lib.options.short) { lib.options.short.toggle() }
                     .help("不要合集、串烧和循环播放的长视频")
             }
-            row("像这首") {
-                ForEach(lib.options.references, id: \.self) { song in
-                    Button { lib.options.references.removeAll { $0 == song } } label: {
-                        HStack(spacing: 5) {
-                            Text(lib.options.references.count == 1 ? song.display : song.title).lineLimit(1)
-                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
-                        }
-                    }
-                    .buttonStyle(ChipStyle(selected: true))
-                    .help(song.display)
-                    .accessibilityLabel("移除参考曲 " + song.display)
-                }
+            row("参考") {
                 if lib.options.references.count < 3 { references }
-                if lib.options.references.isEmpty { hint("请 \(lib.agentName) 推荐类似的歌") }
+                if lib.reading {
+                    ProgressView().controlSize(.small).frame(width: 28)
+                } else {
+                    Button(action: readImage) {
+                        Label(lib.options.evidence.isEmpty ? "添加图片" : "更换图片", systemImage: "photo.badge.plus")
+                    }
+                    .buttonStyle(ChipStyle(selected: false))
+                    .help("在本机识别图片文字")
+                }
+                if !lib.clueProblem.isEmpty {
+                    Text(lib.clueProblem).foregroundStyle(.warning).lineLimit(1).help(lib.clueProblem)
+                }
+            }
+            if !lib.options.references.isEmpty {
+                row("") {
+                    ForEach(lib.options.references, id: \.self) { song in
+                        Button { lib.options.references.removeAll { $0 == song } } label: {
+                            HStack(spacing: 5) {
+                                Text(lib.options.references.count == 1 ? song.display : song.title).lineLimit(1)
+                                Image(systemName: "minus").font(.system(size: 9, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(ChipStyle(selected: true))
+                        .help(song.display)
+                        .accessibilityLabel("移除参考曲 " + song.display)
+                    }
+                }
             }
             if lib.hasVideo {
                 row("时间点") {
@@ -60,18 +95,8 @@ struct OptionsView: View {
                     hint("只找视频里这一刻的歌")
                 }
             }
-            row("线索") {
-                PromptField(prompt: "画面文字、评论或歌单，不知道歌名时用", text: $lib.options.evidence, axis: .vertical)
-                    .lineLimit(1...4)
-                    .accessibilityLabel("线索")
-                    .padding(.horizontal, 11).padding(.vertical, 7)
-                    .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 10))
-                if lib.reading { ProgressView().controlSize(.small).frame(width: 28) }
-                else { GhostIconButton(symbol: "text.viewfinder", help: "从截图识别文字", size: 14, action: readImage) }
-            }
-            if !lib.clueProblem.isEmpty { Text(lib.clueProblem).foregroundStyle(.warning).padding(.leading, 56) }
         }
-        .font(.system(size: 12))
+        .font(TrackFont.detail)
         .disabled(lib.working)
     }
 
@@ -84,27 +109,31 @@ struct OptionsView: View {
     }
 
     private func hint(_ text: String) -> some View {
-        Text(text).font(.system(size: 11.5)).foregroundStyle(.inkMuted).lineLimit(1).padding(.leading, 4)
+        ViewThatFits(in: .horizontal) {
+            Text(text).font(TrackFont.detail).foregroundStyle(.inkMuted).fixedSize().padding(.leading, 4)
+            Image(systemName: "info.circle").foregroundStyle(.secondary).help(text).accessibilityLabel(text)
+        }
     }
 
     private var references: some View {
-        let songs = library.items.compactMap(SavedReference.init).filter { !lib.options.references.contains($0) }
+        let songs = library.items.lazy.compactMap(SavedReference.init).filter { !lib.options.references.contains($0) }.prefix(30)
         return Menu {
-            ForEach(Array(songs.prefix(30).enumerated()), id: \.offset) { _, song in
+            ForEach(Array(songs.enumerated()), id: \.offset) { _, song in
                 Button(song.display) { lib.options.references.append(song) }
             }
-        } label: { Text(lib.options.references.isEmpty ? "从曲库选…" : "再加一首…") }
+        } label: { Text(lib.options.references.isEmpty ? "相似歌曲…" : "再加一首…") }
             .menuStyle(.button)
             .buttonStyle(ChipStyle(selected: false))
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(songs.isEmpty)
+            .help("从曲库选择参考曲")
     }
 
     private func readImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.prompt = "识别文字"
+        panel.prompt = "添加图片"
         guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
         lib.readClues {
             try await Task.detached {
@@ -123,12 +152,12 @@ struct ChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: selected ? .medium : .regular))
+            .font(TrackFont.detail)
             .foregroundStyle(selected ? .primary : .secondary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Color.ink.opacity(selected ? 0.18 : 0.05), in: .capsule)
-            .contentShape(.capsule)
+            .background(Color.ink.opacity(selected ? 0.1 : 0), in: .rect(cornerRadius: 6))
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.7 : 1)
             .pointerStyle(.link)
     }
@@ -136,24 +165,17 @@ struct ChipStyle: ButtonStyle {
 
 private struct Chip: View {
     let title: String
-    let dot: Color?
     let selected: Bool
     let action: () -> Void
 
-    init(_ title: String, dot: Color? = nil, selected: Bool, action: @escaping () -> Void) {
+    init(_ title: String, selected: Bool, action: @escaping () -> Void) {
         self.title = title
-        self.dot = dot
         self.selected = selected
         self.action = action
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let dot { Circle().fill(dot.opacity(selected ? 1 : 0.4)).frame(width: 6, height: 6) }
-                Text(title)
-            }
-        }
+        Button(title, action: action)
             .buttonStyle(ChipStyle(selected: selected))
             .fixedSize()
             .accessibilityAddTraits(selected ? .isSelected : [])

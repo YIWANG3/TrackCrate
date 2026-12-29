@@ -27,6 +27,8 @@ jobs:
         run: brew install ffmpeg
       - name: Offline tests
         run: make test
+      - name: Browser extension
+        run: make test-browser
       - name: E2E tests
         run: make test-ui
 

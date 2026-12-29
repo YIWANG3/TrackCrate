@@ -21,12 +21,13 @@ extension Engine {
             throw SiteFailure(reason: .setup)
         }
         let text = try run("bili", ["-I", "-B", script.path] + args, input: input, timeout: timeout,
-                           executable: interpreter.path, environment: env, partial: true, in: directory ?? work)
+                           executable: interpreter.path, environment: env, partial: true, in: directory ?? work,
+                           trackDownload: args.first == "audio")
         guard let reply = try? parse(text), let ok = reply["ok"] as? Bool else { throw SiteFailure(reason: .invalid) }
         guard ok, let data = reply["data"], !(data is NSNull) else {
             let error = reply["error"] as? Object ?? [:]
             if error["code"] as? String == "need_setup" { throw SiteFailure(reason: .setup) }
-            if error["code"] as? String == "multipart" { throw Failure("这个视频有多个分 P，不能当作一首歌保存或试听") }
+            if error["code"] as? String == "multipart" { throw AudioSourceIssue.multipart }
             let message = [error["code"], error["message"]].compactMap { $0 as? String }.joined(separator: " ")
             var failure = SiteFailure.parse(message) ?? SiteFailure(reason: .invalid)
             if let delay = (error["retry_after_seconds"] as? NSNumber)?.doubleValue { failure.retryAfter = delay }

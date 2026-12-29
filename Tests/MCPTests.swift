@@ -73,7 +73,7 @@ import AppKit
             await rejected(.remove,["track_id":a])
             await rejected(.delete,["playlist_id":list])
             precondition(prompts.count == 4 && library.items.count == 2 && library.playlists.count == 1)
-            let local = try await Task.detached { try MCPRelay().invoke(.lists,[:],path:endpoint) }.value
+            let local = try await Task.detached { try LocalRelay().invoke(.lists,[:],path:endpoint) }.value
             precondition(local["total"] as? Int == 1)
             try await checkMCPStdio(endpoint:endpoint, folder:dir)
             allow = true
@@ -92,7 +92,7 @@ import AppKit
                 prompting.access = .ask
                 prompting.setEnabled(true)
                 defer { prompting.setEnabled(false) }
-                let relay = MCPRelay()
+                let relay = LocalRelay()
                 let cancel = Timer(timeInterval:0.05,repeats:false) { _ in relay.cancel() }
                 let fallback = Timer(timeInterval:3,repeats:false) { _ in
                     MainActor.assumeIsolated { NSApp.abortModal() }

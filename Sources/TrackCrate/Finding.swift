@@ -34,11 +34,12 @@ struct SearchOptions: Equatable {
     var references: [SavedReference] = []
     /// Where in the linked video the song is heard.
     var position = ""
+    /// Only locally recognized image text. Typed hints belong to the main editor.
     var evidence = ""
 
     /// How many conditions are set, for when they are folded away.
     func count(video: Bool) -> Int {
-        [version != .any, short, sites.count < Site.allCases.count, !references.isEmpty, video && !position.isEmpty, !evidence.isEmpty].count { $0 }
+        [version != .any, short, sites.count < Site.allCases.count, !references.isEmpty, video && !position.isEmpty].count { $0 }
     }
 
     /// The version, length and sites stay for the next search, the rest was about this one.

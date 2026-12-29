@@ -10,7 +10,7 @@ import Combine
 
     private unowned let app: Downloader
     private var library: TrackCollection { app.collection }
-    private var listener: MCPListener?
+    private var listener: LocalListener?
     private let defaults: UserDefaults
     private let endpoint: String
     private var pendingApproval: JobCancellation?
@@ -22,7 +22,7 @@ import Combine
     @Published var access: Access { didSet { defaults.set(access.rawValue, forKey: "mcpAccess") } }
     @Published var issue = ""
 
-    init(_ app: Downloader, defaults: UserDefaults = .standard, endpoint: String = MCPChannel.path,
+    init(_ app: Downloader, defaults: UserDefaults = .standard, endpoint: String = LocalChannel.mcp,
          confirm: ((String,String) -> Bool)? = nil) {
         self.app = app
         self.defaults = defaults
@@ -75,8 +75,10 @@ import Combine
         guard !enabled else { return }
         do {
             let generation = epoch
-            listener = try MCPListener(path: endpoint) { [weak self] tool, args, stop in
+            listener = try LocalListener(path: endpoint) { [weak self] frame, stop in
                 guard let self, self.epoch == generation else { throw Failure("MCP 服务已关闭。") }
+                guard let name = frame["name"] as? String, let tool = MCPTool(rawValue:name),
+                      let args = frame["arguments"] as? Object else { throw LocalChannel.unavailable }
                 return try await self.execute(tool, args, stop: stop)
             }
             enabled = true
@@ -246,7 +248,7 @@ import Combine
     }
     private func download(_ batch: Downloader.Batch) -> Object {
         let running = batch.state == .running
-        return ["job_id":batch.id.uuidString,"source":batch.external ? "mcp" : "app",
+        return ["job_id":batch.id.uuidString,"source":batch.source.rawValue,
                 "state":running && app.stopping ? "cancelling" : batch.state.rawValue,
                 "total":batch.jobs.count,"completed":batch.completed,"failed":batch.failed,
                 "title":batch.title,"track_ids":batch.tracks.map(\.uuidString)]

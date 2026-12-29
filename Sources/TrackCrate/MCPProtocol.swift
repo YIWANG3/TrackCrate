@@ -55,7 +55,7 @@ enum MCPTool: String, CaseIterable {
         case .searchLibrary: return Spec("按关键词搜索当前曲库，留空列出全部。", [], ["query"] + page)
         case .getTrack: return Spec("查询曲目资料、所属歌单和下载状态。", ["track_id"])
         case .download: return Spec("仅下载有权保存的内容。提供一个候选视频 url 或已有音源的 track_id，二选一。返回任务 ID，随后调用 download_status。", [], ["url","track_id"])
-        case .status: return Spec("查询任务进度和结果，省略 job_id 时列出 App 与 MCP 的最近任务。", [], ["job_id"] + page)
+        case .status: return Spec("查询任务进度和结果，省略 job_id 时列出 App、浏览器与 MCP 的最近任务。", [], ["job_id"] + page)
         case .cancel: return Spec("取消指定任务，保留已完成的文件。", ["job_id"])
         case .save: return Spec("收藏一首歌，可选视频链接，不下载。", ["title"], ["artist","album","url"])
         case .update: return Spec("更新指定字段，未提供的字段不变。", ["track_id"], ["title","artist","album","note"])

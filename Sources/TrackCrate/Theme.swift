@@ -1,9 +1,15 @@
 import SwiftUI
 import AppKit
 
-// Black, white and grey: chalk on a blackboard in the dark, charcoal on paper in the light. The brand's oil pastels
-// are small marks on top, and each stands for one thing. Nothing large is filled with them.
-// After experiments/chalk-prism in github.com/YIWANG3/visual-playground.
+// Chalk & Prism, quiet UI and the charcoal-on-paper mark.
+// https://github.com/YIWANG3/visual-playground/tree/main/experiments/chalk-prism
+enum TrackFont {
+    static let heading = Font.system(size: 20, weight: .semibold)
+    static let input = Font.system(size: 15)
+    static let body = Font.system(size: 13)
+    static let emphasis = Font.system(size: 13, weight: .medium)
+    static let detail = Font.system(size: 12)
+}
 
 private func pair(dark: UInt32, light: UInt32) -> Color {
     Color(nsColor: NSColor(name: nil) { NSColor(rgb: $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light) })
@@ -21,15 +27,8 @@ private enum Palette {
     static let inkSecondary = pair(dark: 0xA3A19C, light: 0x5A5A5C)
     static let inkMuted = pair(dark: 0x898782, light: 0x6C6B6A)
     static let onInk = pair(dark: 0x131314, light: 0xF6F5F2)
-    static let pastelRed = pair(dark: 0xEB3D31, light: 0xD92D20)
-    static let pastelOrange = pair(dark: 0xF57E25, light: 0xDF6410)
-    static let pastelYellow = pair(dark: 0xF6CA2D, light: 0xC48904)
-    static let pastelGreen = pair(dark: 0x2BB85B, light: 0x1B9847)
-    static let pastelCyan = pair(dark: 0x22B6E6, light: 0x0C92C2)
-    static let pastelBlue = pair(dark: 0x4F80F0, light: 0x2558D4)
-    static let pastelViolet = pair(dark: 0xB45CEC, light: 0x8C2ED1)
-    static let playing = pair(dark: 0xF57E25, light: 0xAE4A06)
-    static let agent = pair(dark: 0xBC73F0, light: 0x8C2ED1)
+    static let success = pair(dark: 0x2BB85B, light: 0x1B8744)
+    static let playing = pair(dark: 0xC18AF1, light: 0x8128BF)
     static let warning = pair(dark: 0xF6CA2D, light: 0x7A5200)
     static let danger = pair(dark: 0xEB3D31, light: 0xD92D20)
 }
@@ -42,46 +41,10 @@ extension ShapeStyle where Self == Color {
     /// What is written on something filled with `ink`.
     static var onInk: Color { Palette.onInk }
 
-    // The pastels, for symbols and dots.
-    static var pastelRed: Color { Palette.pastelRed }
-    static var pastelOrange: Color { Palette.pastelOrange }
-    static var pastelYellow: Color { Palette.pastelYellow }
-    static var pastelGreen: Color { Palette.pastelGreen }
-    static var pastelCyan: Color { Palette.pastelCyan }
-    static var pastelBlue: Color { Palette.pastelBlue }
-    static var pastelViolet: Color { Palette.pastelViolet }
-
-    // Those that are also written with. On paper they are deeper, to be readable.
-    /// What is being heard.
+    static var success: Color { Palette.success }
     static var playing: Color { Palette.playing }
-    /// What an agent said or does.
-    static var agent: Color { Palette.agent }
     static var warning: Color { Palette.warning }
     static var danger: Color { Palette.danger }
-}
-
-extension Site {
-    var color: Color {
-        switch self {
-        case .youtube: .pastelRed
-        case .bilibili: .pastelCyan
-        case .douyin: .pastelViolet
-        case .tiktok: .pastelGreen
-        }
-    }
-}
-
-extension Playlist {
-    /// Playlists next to each other have different colors.
-    static func color(at place: Int) -> Color {
-        let colors: [Color] = [.pastelOrange, .pastelCyan, .pastelYellow, .pastelViolet, .pastelGreen, .pastelRed, .pastelBlue]
-        return colors[place % colors.count]
-    }
-}
-
-/// The only line between things that color and room don't keep apart.
-struct Hairline: View {
-    var body: some View { Rectangle().fill(Color.ink.opacity(0.08)).frame(height: 1) }
 }
 
 /// Chalk or charcoal in a list, white on the grey of its selected rows.
@@ -121,8 +84,11 @@ private struct PanelGlass: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         content
             .themed()
-            .background(Surface(depth: depth, dark: scheme == .dark).color, in: shape)
-            .glassEffect(.regular, in: shape)
+            .background {
+                // Keep the panel material behind the content so the player has its own glass surface.
+                shape.fill(Surface(depth: depth, dark: scheme == .dark).color)
+                    .glassEffect(.regular, in: shape)
+            }
             // The glass of an active window has a shadow of its own, which the edges of the window would cut off square.
             .clipShape(shape)
     }
@@ -132,7 +98,20 @@ extension View {
     func panelGlass(depth: Double) -> some View { modifier(PanelGlass(depth: depth)) }
 
     /// `.primary`, `.secondary` and `.tertiary` become chalk or charcoal.
-    func themed() -> some View { foregroundStyle(.ink, .inkSecondary, .inkMuted) }
+    func themed() -> some View { font(TrackFont.body).foregroundStyle(.ink, .inkSecondary, .inkMuted) }
 
     func rowInk() -> some View { modifier(RowInk()) }
+}
+
+// Interpolate the layout itself so the host panel measures every intermediate height.
+struct PanelReveal: ViewModifier, Animatable {
+    var height: CGFloat
+    var animatableData: CGFloat {
+        get { height }
+        set { height = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: height.rounded(), alignment: .top).clipped()
+    }
 }

@@ -10,6 +10,16 @@ struct Failure: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
+/// Safe to report to a browser without forwarding logs or local paths.
+enum AudioSourceIssue: String, LocalizedError {
+    case noAudio, multipart
+    var errorDescription: String? {
+        switch self {
+        case .noAudio: "文件没有音轨"
+        case .multipart: "这个视频有多个分 P，不能当作一首歌保存或试听"
+        }
+    }
+}
 struct Song: Identifiable, Equatable {
     let id: String
     let title: String
@@ -157,6 +167,57 @@ final class JobCancellation: @unchecked Sendable {
     }
 }
 
+/// Read only the new progress records from the tool's existing output file.
+/// File descriptors are separate from the child's so reading can't move its write offset.
+private struct TransferReader {
+    let tool: String
+    let handle: FileHandle
+    let directory: URL
+    let report: (Double) -> Void
+    private var partial = ""
+    private var total: Int?
+    private var last: Int?
+
+    init?(tool: String, in directory: URL?, output: URL, error: URL, report: ((Double) -> Void)?) {
+        guard let report, let directory,
+              let handle = try? FileHandle(forReadingFrom: tool == "yt-dlp" ? output : error) else { return nil }
+        self.tool = tool
+        self.handle = handle
+        self.directory = directory
+        self.report = report
+    }
+
+    mutating func poll() {
+        if let data = try? handle.read(upToCount: 16384), !data.isEmpty {
+            let text = partial + String(decoding: data, as: UTF8.self)
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            partial = String((lines.last ?? "").suffix(256))
+            for line in lines.dropLast() {
+                if tool == "curl" {
+                    if let label = line.split(whereSeparator: \.isWhitespace).last, label.last == "%",
+                       let percent = Double(label.dropLast()) { send(percent / 100) }
+                } else if line.hasPrefix("TC:") {
+                    let parts = line.split(separator: ":")
+                    guard parts.count == 3, let size = Int(parts[2]), size > 0 else { continue }
+                    if tool == "bili" { total = size }
+                    else if let bytes = Int(parts[1]) { send(Double(bytes) / Double(size)) }
+                }
+            }
+        }
+        if let total, let file = FileStamp(directory.appendingPathComponent("source.m4a")) {
+            send(Double(file.size) / Double(total))
+        }
+    }
+
+    private mutating func send(_ fraction: Double) {
+        guard (0...1).contains(fraction) else { return }
+        let percent = Int(fraction * 100)
+        guard percent != last else { return }
+        last = percent
+        report(fraction)
+    }
+}
+
 struct Engine {
     var cancellation = JobCancellation()
     let tools: Tools
@@ -165,9 +226,10 @@ struct Engine {
     var config: EngineConfig = EngineConfig()
     var session = SiteSession()
     var pictureReady: ((URL) -> Void)?
+    var transferProgress: ((Double) -> Void)?
     let report: (String)->Void
     func run(_ tool: String, _ args: [String], input: String = "", timeout: Double = 150, executable: String? = nil,
-             environment: [String:String]? = nil, useErrorOutput: Bool = false, partial: Bool = false, in folder: URL? = nil) throws -> String {
+             environment: [String:String]? = nil, useErrorOutput: Bool = false, partial: Bool = false, in folder: URL? = nil, trackDownload: Bool = false) throws -> String {
         try cancellation.check()
         guard let path = executable ?? tools.find(tool) else { throw Failure("未检测到 "+tool) }
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -191,6 +253,9 @@ struct Engine {
         task.standardInput = reader
         task.standardOutput = out
         task.standardError = err
+        var meter = TransferReader(tool: tool, in: folder, output: file("out"), error: file("err"),
+                                   report: trackDownload ? transferProgress : nil)
+        defer { try? meter?.handle.close() }
         let done = DispatchSemaphore(value:0)
         task.terminationHandler = { _ in done.signal() }
         try task.run()
@@ -198,6 +263,7 @@ struct Engine {
         do {
             while done.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
                 try cancellation.check()
+                meter?.poll()
                 if DispatchTime.now() >= deadline {
                     throw Failure(tool + " 超时，请检查登录和网络连接")
                 }
@@ -211,6 +277,7 @@ struct Engine {
             throw error
         }
         try cancellation.check()
+        meter?.poll()
         let output = try String(contentsOf:file("out"),encoding:.utf8)
         // A list can be read although something in it is gone.
         guard task.terminationStatus == 0 || partial && !output.isEmpty else {
@@ -625,14 +692,18 @@ struct Engine {
                 guard let remote else {throw Failure("没有找到这条抖音视频的文件")}
                 data = ["id":key,"title":try douyinTitle(key)]
                 _ = try session.perform(.douyin) {
-                    try run("curl",["-q","-fsSL","--proto","=https","--max-redirs","3","--max-time","300","-A",browser,"-e","https://www.douyin.com/","-o","source.mp4",remote.absoluteString],timeout:320,in:stage)
+                    try run("curl",["-q","-fSL","--progress-bar","--proto","=https","--max-redirs","3","--max-time","300","-A",browser,"-e","https://www.douyin.com/","-o","source.mp4",remote.absoluteString],timeout:320,in:stage,trackDownload:true)
                 }
             } else if video.site == .bilibili {
                 data = try bili(.audio, key, in: stage)
             } else {
                 // yt-dlp fills in % and $ in an output path, so it gets the name only.
                 data = try session.perform(video.site) {
-                    try parse(run("yt-dlp",yt+["--no-simulate","--no-progress","-f","bestaudio/best","-J","-o","source.%(ext)s","--",link],timeout:600,in:stage))
+                    let progress = ["--progress", "--newline", "--progress-template",
+                                    "download:TC:%(progress.downloaded_bytes)s:%(progress.total_bytes)s"]
+                    // Progress lines precede the single JSON object, which parse() reads separately.
+                    return try parse(run("yt-dlp", yt + progress + ["--no-simulate", "-f", "bestaudio/best",
+                        "-J", "-o", "source.%(ext)s", "--", link], timeout: 600, in: stage, trackDownload: true))
                 }
             }
             if video.site == .tiktok {
@@ -653,10 +724,11 @@ struct Engine {
                 thumbnail = data["thumbnail"] as? String
             }
         }
+        transferProgress?(1)
         report("提取并校验音频 · "+query)
         let probeFields = "stream=codec_name,sample_rate,channels,bit_rate:format=duration,bit_rate,nb_streams:format_tags:stream_tags"
         let info = try parse(run("ffprobe",["-v","error","-protocol_whitelist","file","-select_streams","a:0","-show_entries",probeFields,"-of","json",source.path]))
-        guard let stream = (info["streams"] as? [Object])?.first, let codec = stream["codec_name"] as? String else {throw Failure("文件没有音轨")}
+        guard let stream = (info["streams"] as? [Object])?.first, let codec = stream["codec_name"] as? String else {throw AudioSourceIssue.noAudio}
         let format = info["format"] as? Object
         let tagKeys = ["title":"track", "artist":"artist", "album":"album", "album_artist":"album_artist",
                        "genre":"genre", "composer":"composer", "date":"release_date", "track":"track_number",

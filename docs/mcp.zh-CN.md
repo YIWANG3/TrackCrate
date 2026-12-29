@@ -15,7 +15,7 @@
 
 - **只读** 可搜索网络、查看当前曲库、曲目备注、歌单和队列。启用服务即允许同一 macOS 用户下能运行本 App 的本地程序调用这些查询。客户端可能把返回的数据传给它使用的模型。
 - **写入前询问** 每次下载、取消任务、编辑曲目或歌单都要在 Mac 上确认。拒绝后不会写入。
-- **允许直接写入** 授权上述本机程序直接改动当前曲库和队列。移除整首曲目或整个歌单仍然要单独确认。移除曲目保留磁盘文件，删除歌单保留曲目。
+- **直接写入** 授权上述本机程序直接改动当前曲库和队列。移除整首曲目或整个歌单仍然要单独确认。移除曲目保留磁盘文件，删除歌单保留曲目。
 - MCP 调用不会请求 TrackCrate 中选定的 Agent，也不需要配置模型密钥。在线搜索和下载会联系所选平台，依赖与 App 相同。外部客户端本身的模型使用和收费由该客户端控制。
 - 服务使用 [MCP 标准输入输出](https://modelcontextprotocol.io/specification/latest/basic/transports/stdio)。每个客户端启动一个 `--mcp` 进程，通过当前用户私有的 Unix 套接字把工具调用交给同一可执行文件启动的 App。没有 HTTP 端口、跨设备接入、任意命令或文件路径参数。
 - 查询和写入针对当前打开的曲库。下载任务由 App 串行执行，客户端退出或关闭 MCP 不取消已接收的任务。可在浮窗或曲库的队列菜单停止。队列和最近任务只保存在本次 App 进程内，已保存的曲目和歌单会持久化。客户端断开时，尚未获准的写入会自动关闭确认框。
@@ -62,7 +62,7 @@
 | `save_track` / `update_track` | 新增必填 `title`，可带 `artist`、`album`、音源 `url`。更新时提供 `track_id` 及要改的标题、歌手、专辑或 `note`。 |
 | `remove_track` | 用 `track_id` 从曲库和歌单移除曲目。 |
 | `download` | 提供 YouTube、B 站、抖音、TikTok 完整视频 `url` 或已有可下载音源的 `track_id`，二选一。返回 `job_id`。 |
-| `download_status` / `cancel_download` | 按 `job_id` 查询或取消。查询时省略 ID 可看 App 与 MCP 的近期任务。成功的任务返回 `track_ids`。 |
+| `download_status` / `cancel_download` | 按 `job_id` 查询或取消。查询时省略 ID 可看近期任务，`source` 为 `app`、`mcp` 或 `browser`。成功的任务返回 `track_ids`。 |
 | `list_playlists` / `get_playlist` | 列出歌单。用 `playlist_id` 按顺序查看曲目。 |
 | `create_playlist` / `rename_playlist` / `delete_playlist` | 创建时传 `name` 和可选的 `track_ids`。重命名传 `playlist_id` 和 `name`，删除只传 `playlist_id`。 |
 | `add_to_playlist` / `remove_from_playlist` / `move_in_playlist` | 传 `playlist_id` 和 `track_ids`。排序时传 `before_id` 移到指定曲目前，省略则移到末尾。 |

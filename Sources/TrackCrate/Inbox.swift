@@ -14,7 +14,6 @@ struct MainPanelRoot: View {
                     settings: settings,
                     geo: wm.notchGeometry,
                     expanded: wm.notchExpanded,
-                    onOpenSettings: { wm.openSettings() },
                     onDismiss: { wm.hideMainWindow() },
                     onHoverChanged: { wm.handleNotchHover($0) },
                     onTapCollapsed: { wm.showMainWindow() }
@@ -29,7 +28,6 @@ struct MainPanelRoot: View {
                     settings: settings,
                     isNotchMode: false,
                     notchHeight: wm.notchGeometry.notchHeight,
-                    onOpenSettings: { wm.openSettings() },
                     onDismiss: { wm.hideMainWindow() }
                 )
             }
@@ -43,7 +41,6 @@ private struct NotchContainer: View {
     @ObservedObject var settings: AppSettings
     let geo: NotchGeometry
     let expanded: Bool
-    let onOpenSettings: () -> Void
     let onDismiss: () -> Void
     let onHoverChanged: (Bool) -> Void
     let onTapCollapsed: () -> Void
@@ -65,7 +62,6 @@ private struct NotchContainer: View {
                     settings: settings,
                     isNotchMode: true,
                     notchHeight: geo.notchHeight,
-                    onOpenSettings: onOpenSettings,
                     onDismiss: onDismiss
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
@@ -99,26 +95,20 @@ private struct NotchCollapsedContent: View {
             if geo.hasNotch {
                 if lib.working {
                     HStack(spacing: 0) {
-                        HStack(spacing: 2) {
-                            ForEach(Array(zip([5, 10, 14, 8], [Color.pastelRed, .pastelYellow, .pastelGreen, .pastelCyan]).enumerated()), id: \.offset) { _, bar in
-                                let (h, color) = bar
-                                Capsule()
-                                    .fill(color)
-                                    .frame(width: 2, height: CGFloat(h))
-                            }
-                        }
-                        .frame(width: 26)
+                        Image(systemName: "waveform")
+                            .font(TrackFont.body)
+                            .frame(width: 26)
 
                         Spacer(minLength: geo.notchWidth)
 
                         Group {
                             if lib.total > 1 {
                                 Text("\(lib.current)/\(lib.total)")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .font(TrackFont.detail).monospacedDigit()
                                     .foregroundStyle(.white)
                             } else {
                                 Circle()
-                                    .fill(Color.pastelOrange)
+                                    .fill(Color.ink)
                                     .frame(width: 6, height: 6)
                             }
                         }
@@ -135,11 +125,11 @@ private struct NotchCollapsedContent: View {
                     BrandIcon(size: 22)
                     if lib.working {
                         Text(lib.total > 1 ? "\(lib.current)/\(lib.total)" : "处理中…")
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .font(TrackFont.detail).monospacedDigit()
                             .foregroundStyle(.white)
                     } else {
                         Text("TrackCrate")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(TrackFont.detail)
                             .foregroundStyle(.white.opacity(0.82))
                     }
                 }
@@ -171,10 +161,10 @@ struct GhostButton: View {
             HStack(spacing: 5) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13, weight: .medium))
                 }
                 Text(title)
-                    .font(.system(size: 12.5, weight: .regular))
+                    .font(TrackFont.body)
                 if let expanded {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
@@ -186,6 +176,7 @@ struct GhostButton: View {
             .padding(.horizontal, 6)
             .frame(height: 28)
             .foregroundStyle(hover ? .primary : .secondary)
+            .background(Color.ink.opacity(hover && isEnabled ? 0.05 : 0), in: .rect(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -197,7 +188,7 @@ struct GhostButton: View {
 struct GhostIconButton: View {
     let symbol: String
     let help: String
-    var size: CGFloat = 15
+    var size: CGFloat = 14
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hover = false
@@ -205,9 +196,10 @@ struct GhostIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .font(.system(size: size, weight: .medium))
                 .frame(width: 28, height: 28)
                 .foregroundStyle(hover ? .primary : .secondary)
+                .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .rect(cornerRadius: 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -218,49 +210,21 @@ struct GhostIconButton: View {
     }
 }
 
-private struct BrandIcon: View {
+struct BrandIcon: View {
     let size: CGFloat
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        // Use the bundled artwork before macOS adds highlights to the icon tile.
-        let artwork = Image(nsImage: NSImage(named: "TrackCrate") ?? NSApp.applicationIconImage)
+        // The asset catalog switches the actual strokes with the window appearance.
+        Image("BrandMark")
             .renderingMode(.original)
             .resizable()
             .interpolation(.high)
+            .scaledToFit()
             .frame(width: size, height: size)
-            .scaleEffect(1.7)
-            .clipped()
-
-        // Drop the blackboard while keeping the soft edges of the chalk strokes.
-        artwork
-            .mask {
-                artwork.saturation(0).brightness(0.25).contrast(3).luminanceToAlpha()
-            }
-            .shadow(color: scheme == .light ? .black.opacity(0.38) : .clear, radius: 0.55)
             .accessibilityHidden(true)
     }
 }
 
-/// The name at the left end of a panel. Presses fall through to the drag area behind it.
-struct Brand: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            BrandIcon(size: 28)
-
-            HStack(spacing: 0) {
-                Text("Track")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                Text("Crate")
-                    .font(.system(size: 15, weight: .regular, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// The filled buttons of the library window, like 下载 in the floating panel.
 struct PanelButtonStyle: ButtonStyle {
     var prominent = false
 
@@ -276,13 +240,13 @@ struct PanelButtonStyle: ButtonStyle {
         var body: some View {
             let filled = prominent && isEnabled
             configuration.label
-                .font(.system(size: 12.5, weight: .medium))
+                .font(TrackFont.emphasis)
                 .lineLimit(1)
                 .foregroundStyle(filled ? Color.onInk : isEnabled ? .ink : .inkSecondary)
-                .padding(.horizontal, size == .small ? 11 : 14)
+                .padding(.horizontal, size == .small ? 9 : 12)
                 .frame(height: size == .small ? 26 : 30)
-                .background(Color.ink.opacity(filled ? (hover ? 0.9 : 1) : hover && isEnabled ? 0.12 : 0.07), in: .capsule)
-                .contentShape(.capsule)
+                .background(Color.ink.opacity(filled ? (hover ? 0.9 : 1) : hover && isEnabled ? 0.065 : 0), in: .rect(cornerRadius: 9))
+                .contentShape(.rect(cornerRadius: 9))
                 .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
                 .pointerStyle(isEnabled ? .link : .default)
                 .onHover { hover = $0 }
@@ -348,62 +312,15 @@ struct CompositionReader: NSViewRepresentable {
     }
 }
 
-/// Closes a panel, a list or a notice. It is at the right end of what it closes.
-struct CloseButton: View {
-    let help: String
-    let action: () -> Void
-
-    var body: some View { GhostIconButton(symbol: "xmark.circle", help: help, action: action).imageScale(.small) }
-}
-
-/// Empties a text field.
-struct ClearButton: View {
-    let help: String
-    let action: () -> Void
-
-    var body: some View { GhostIconButton(symbol: "xmark.circle.fill", help: help, size: 12, action: action) }
-}
-
-struct WhisperActionButton: View {
-    let title: String
-    var shortcutHint: String? = nil
-    var enabled: Bool = true
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                if let shortcutHint {
-                    Text(shortcutHint)
-                        .font(.system(size: 11, design: .monospaced))
-                        .opacity(0.65)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .contentShape(Rectangle())
-            .foregroundStyle(enabled ? Color.onInk : .inkSecondary)
-            .background(Color.ink.opacity(!enabled ? 0.07 : hover ? 0.9 : 1), in: .capsule)
-        }
-        .buttonStyle(.plain)
-        .pointerStyle(enabled ? .link : .default)
-        .disabled(!enabled)
-        .onHover { hover = $0 }
-    }
-}
-
 struct Inbox: View {
     @ObservedObject var lib: Downloader
     @ObservedObject var player: Player
     @ObservedObject var settings: AppSettings
     let isNotchMode: Bool
     var notchHeight: CGFloat = 32
-    let onOpenSettings: () -> Void
     let onDismiss: () -> Void
     @EnvironmentObject private var wm: WindowManager
+    @Environment(\.displayScale) private var displayScale
     @FocusState private var focused: Bool
     @State private var editingLink = false
     @State private var composing = false
@@ -411,73 +328,54 @@ struct Inbox: View {
     private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
     /// Songs to tick are on screen, instead of the text they came from.
     private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
-    private var canSubmit: Bool {
-        guard !lib.testing, !lib.working, !lib.reading, lib.isReady else { return false }
-        if listing { return lib.tools.missing.isEmpty && !lib.selected.isEmpty && lib.selected.count <= settings.maxBatchSize }
-        // A playlist can be read and noted without them.
-        return lib.tools.missing.isEmpty || lib.isPlaylist && !lib.hasClues && lib.options.references.isEmpty
-    }
 
     var body: some View {
         let hasDrawer = !lib.results.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
         let content = VStack(spacing: 0) {
             header
             editor
-                .padding(.leading, 22)
-                .padding(.trailing, 20)
-                .padding(.top, 2)
-                .padding(.bottom, 3)
+                .padding(.leading, 15)
+                .padding(.trailing, 16)
+                .padding(.vertical, 6)
+            if !listing && !lib.options.evidence.isEmpty {
+                HStack {
+                    Button(action: lib.removeImage) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "photo.badge.plus")
+                            Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
+                            Image(systemName: "minus")
+                        }
+                    }
+                    .buttonStyle(ChipStyle(selected: true))
+                    .accessibilityLabel("移除图片")
+                    .accessibilityValue(lib.options.evidence)
+                    .help(lib.options.evidence)
+                    .disabled(lib.working || lib.reading)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20).padding(.bottom, 6)
+            }
             if let target = lib.target {
                 TargetChip(target: target) { lib.dropTarget() }
                     .disabled(lib.working)
                     .padding(.horizontal, 22)
                     .padding(.bottom, 5)
             }
-            if wm.optionsExpanded && !listing {
-                OptionsView(lib: lib, library: lib.collection)
-                    .padding(.horizontal, 22)
-                    .padding(.top, 4)
-                    .padding(.bottom, 8)
+            if !listing {
+                OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded)
             }
+            if !listing { actions }
             if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
-                if lib.entries.count == 1 && lib.entries[0].failed && lib.results.isEmpty && lib.playlist.isEmpty && !lib.working {
-                    ErrorBanner(text: lib.entries[0].text) {
-                        lib.entries = []
-                        lib.status = ""
-                        focused = true
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 2)
-                } else {
-                    statusRow
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, hasDrawer ? 3 : 0)
-                    results
-                }
+                Rectangle()
+                    .fill(Color.ink.opacity(0.14))
+                    .frame(height: 1 / displayScale)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                response
+                    .padding(.bottom, listing ? 5 : 10)
             }
-            footerActions
-                .padding(.horizontal, 20)
-                .padding(.top, 6)
-                .padding(.bottom, 12)
-            SongList(
-                library: lib.collection,
-                expanded: wm.localTracksExpanded,
-                maxRows: hasDrawer ? 3 : 5,
-                query: listing || !wm.localTracksExpanded ? "" : lib.note,
-                busy: lib.working || lib.testing || !lib.tools.missing.isEmpty,
-                download: lib.fetch,
-                similar: { song in
-                    lib.similar(to: song)
-                    wm.localTracksExpanded = false
-                    wm.optionsExpanded = true
-                },
-                play: lib.play,
-                openFolder: lib.reveal,
-                player: player
-            )
-            if player.tune != nil || player.error != nil {
-                PlayerBar(player: player).padding(.leading, 20).padding(.trailing, 16)
-            }
+            if listing { actions }
+            PlayerBar(player: player)
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -502,7 +400,7 @@ struct Inbox: View {
             Button("好") { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
-        .onExitCommand(perform: wm.localTracksExpanded ? { wm.localTracksExpanded = false } : nil)
+        .onExitCommand(perform: !lib.working && (!lib.entries.isEmpty || !lib.results.isEmpty) ? dismissResults : nil)
         .onChange(of: lib.working) { _, busy in
             if busy { editingLink = false }
             focused = !busy && !listing
@@ -515,34 +413,60 @@ struct Inbox: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Brand()
+    private var actions: some View {
+        footerActions
+            .padding(.leading, 14).padding(.trailing, 18)
+            .padding(.bottom, 14)
+    }
 
-            Spacer(minLength: 0)
-
-            HStack(spacing: 2) {
-                GhostButton("歌曲", expanded: wm.localTracksExpanded) {
-                    wm.localTracksExpanded.toggle()
-                }
-                .fixedSize()
-                .keyboardShortcut("l", modifiers: .command)
-                .help((wm.localTracksExpanded ? "收起歌曲" : "查看曲库里的歌曲") + " (⌘L)")
-                .accessibilityValue(wm.localTracksExpanded ? "已展开" : "已收起")
-                CatalogMenu(library: lib.collection, busy: lib.working) { wm.openCollection() }
-
-                GhostIconButton(symbol: "gearshape", help: "设置 (⌘,)", action: onOpenSettings)
-                if isNotchMode {
-                    GhostIconButton(symbol: "chevron.up.circle", help: "收起到顶部", action: onDismiss)
-                } else {
-                    CloseButton(help: "隐藏窗口", action: onDismiss)
-                }
+    @ViewBuilder
+    private var response: some View {
+        if lib.entries.count == 1, let entry = lib.entries.first, lib.results.isEmpty, lib.playlist.isEmpty,
+           !lib.working, lib.collection.problem == nil, lib.collection.scanProblem == nil {
+            if entry.failed {
+                ErrorBanner(text: entry.text, onDismiss: dismissResults)
+                    .padding(.horizontal, 16)
+            } else {
+                DownloadResultRow(entry: entry, library: lib.collection)
+                    .padding(.horizontal, 12)
             }
-            .imageScale(.small)
+        } else {
+            let direct = lib.active != nil && lib.results.isEmpty
+            statusRow
+                .padding(.leading, 8).padding(.trailing, 2)
+                .padding(.vertical, direct ? 6 : 0)
+                .downloadProgress(direct ? lib.progress : nil)
+                .padding(.horizontal, 12)
+                .padding(.bottom, lib.results.isEmpty ? 2 : 6)
+            results
         }
-        .padding(.horizontal, 20)
-        .padding(.top, isNotchMode ? notchHeight + 6 : 16)
-        .padding(.bottom, 8)
+    }
+
+    private func dismissResults() {
+        lib.clear()
+        focused = true
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Spacer(minLength: 6)
+            DownloadQueueMenu(lib: lib)
+            if isNotchMode {
+                GhostIconButton(symbol: "chevron.up", help: "收起到顶部", action: onDismiss)
+            }
+            Button { wm.openCollection() } label: {
+                BrandIcon(size: 26)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help("我的曲库")
+            .accessibilityLabel("我的曲库")
+        }
+        .padding(.leading, isNotchMode ? 18 : 96).padding(.trailing, 14)
+        .padding(.top, isNotchMode ? notchHeight + 3 : 9)
+        .padding(.bottom, 5)
         .background { if !isNotchMode { WindowDragArea() } }
     }
 
@@ -557,20 +481,20 @@ struct Inbox: View {
             } else if let bv, !lib.note.contains("\n"), !editingLink {
                 Button { editingLink = true } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                        Image(systemName: "play.circle")
+                            .font(.system(size: 24, weight: .semibold))
                             .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(Site.bilibili.color)
+                            .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("哔哩哔哩视频")
-                                    .font(.system(size: 15, weight: .medium))
+                                    .font(TrackFont.emphasis)
                                 Text(bv)
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .font(TrackFont.detail)
                                     .foregroundStyle(.secondary)
                             }
                             Text(lib.note)
-                                .font(.system(size: 12))
+                                .font(TrackFont.detail)
                                 .foregroundStyle(.inkMuted)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -589,16 +513,17 @@ struct Inbox: View {
                         .focused($focused)
                         .onAppear { focused = !lib.working }
                         .scrollContentBackground(.hidden)
+                        .scrollIndicators(.hidden)
                         .tint(Color.ink)
-                        .font(.system(size: 16, weight: .regular))
+                        .font(TrackFont.input)
                         .lineSpacing(4)
                         .disabled(lib.working)
                         .accessibilityLabel("音乐描述、链接或歌单")
+                        .accessibilityHint("回车提交，⌘回车换行")
                         .background { CompositionReader(composing: $composing) }
                     if lib.note.isEmpty && !composing {
-                        Text(wm.localTracksExpanded ? "输入歌名、歌手、来源或标签，在曲库里找…"
-                             : lib.options.references.isEmpty ? "输入歌名、描述，或粘贴链接、歌单…" : "可以补充想要的感觉，例如更安静一点…")
-                            .font(.system(size: 16, weight: .regular))
+                        Text(lib.options.references.isEmpty ? "输入歌名或描述，粘贴链接或歌单" : "补充想要的风格或感觉")
+                            .font(TrackFont.input)
                             .foregroundStyle(.secondary)
                             .padding(.leading, 5)
                             .padding(.top, 1)
@@ -607,26 +532,18 @@ struct Inbox: View {
                 }
                 .frame(height: lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30))
             }
-
-            if !lib.note.isEmpty {
-                ClearButton(help: "清空") {
-                    lib.note = ""
-                    lib.forget()
-                    focused = true
-                }
-            }
         }
         .disabled(lib.working)
     }
 
     private var statusRow: some View {
         HStack(spacing: 8) {
-            if lib.working {
+            if lib.working && lib.active == nil {
                 ProgressView().controlSize(.small)
             }
             if !lib.tools.missing.isEmpty && lib.status.isEmpty {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.warning)
                 Text("搜索和下载需要 " + lib.tools.missing.joined(separator: "、"))
                     .foregroundStyle(.warning)
@@ -638,7 +555,10 @@ struct Inbox: View {
                     .help(lib.status)
             }
             Spacer()
-            DownloadQueueMenu(lib: lib)
+            if lib.active != nil && lib.results.isEmpty {
+                DownloadMeter(progress: lib.progress)
+                    .padding(.trailing, 8)
+            }
             if lib.working && lib.total > 1 {
                 Text("\(lib.current) / \(lib.total)")
                     .monospacedDigit()
@@ -659,15 +579,13 @@ struct Inbox: View {
                     .fixedSize()
                     .help("把这些候选交给 Agent 比较，发送前会先让你确认")
             }
-            if !lib.working && !listing && !lib.status.isEmpty {
-                CloseButton(help: "关闭结果") {
-                    lib.clear()
-                    focused = true
-                }
-                .padding(.trailing, -2)
+            if !lib.working && !listing && !lib.results.isEmpty {
+                GhostButton("收起结果", action: dismissResults)
+                    .fixedSize()
             }
         }
-        .font(.system(size: 12))
+        .font(TrackFont.detail)
+        .frame(minHeight: 24)
     }
 
     @ViewBuilder
@@ -707,7 +625,7 @@ struct Inbox: View {
             .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
             .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .padding(.bottom, 2)
             if let search = lib.webSearch { webRow(search) }
         } else if !lib.playlist.isEmpty && !lib.working {
@@ -724,62 +642,74 @@ struct Inbox: View {
             .frame(height: min(264, CGFloat(lib.playlist.count) * 38 - 2))
             .padding(.horizontal, 14)
             .padding(.bottom, 2)
-        } else if lib.entries.count == 1 {
-            DownloadResultRow(entry: lib.entries[0])
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 2)
         } else if !lib.entries.isEmpty {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(lib.entries) { entry in
-                        DownloadResultRow(entry: entry)
+                        DownloadResultRow(entry: entry, library: lib.collection)
                     }
                 }
             }
-            .frame(height: min(240, CGFloat(lib.entries.count) * 44 - 2))
-            .padding(.horizontal, 16)
+            .frame(height: min(240, lib.entries.reduce(CGFloat(-2)) { $0 + ($1.failed ? 44 : 36) }))
+            .padding(.horizontal, 12)
             .padding(.bottom, 2)
         }
     }
 
     private func state(_ song: Song?) -> SongState {
         guard let song else { return .idle }
-        if lib.active == song.id { return .downloading }
+        if lib.active == song.id { return .downloading(lib.progress) }
         if let reason = lib.failures[song.id] { return .failed(reason) }
         return lib.collection.download(of: song.link).map(SongState.downloaded) ?? .idle
     }
 
-    /// Links and playlists can be noted as they are. A typed name first needs a version, see its "+".
-    @ViewBuilder
     private func webRow(_ search: Downloader.WebSearch) -> some View {
-        let names = search.sites.map(\.name).joined(separator: "、")
         HStack(spacing: 8) {
-            switch search.state {
-            case .searching:
+            if search.state == .searching {
                 ProgressView().controlSize(.small)
-                Text("\(lib.agentName) 正在搜\(names)，要十几秒")
+                Text("正在搜索" + search.sites.map(\.name).joined(separator: "、"))
                 Spacer(minLength: 0)
                 GhostButton("停止") { lib.giveUpWebSearch() }
-            case .found(let count):
-                Text(count == 0 ? "\(names)没有搜到这首歌" : "\(names)又找到 \(count) 个版本，排在后面")
+            } else {
+                if case .failed(let reason) = search.state, search.counts.isEmpty {
+                    Text(reason).foregroundStyle(.warning).lineLimit(1).help(reason)
+                } else {
+                    ForEach(search.sites, id: \.self) { site in
+                        if site != search.sites.first { Text("·") }
+                        if search.counts[site] == 0, let page = site.searchPage(search.phrase) {
+                            Link(destination: page) {
+                                HStack(spacing: 3) {
+                                    Text(search.label(site))
+                                    Image(systemName: "arrow.up.right").font(.system(size: 10))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .pointerStyle(.link)
+                            .help("在\(site.name)搜索「\(search.phrase)」")
+                        } else {
+                            Text(search.label(site))
+                        }
+                    }
+                }
                 Spacer(minLength: 0)
-            case .failed(let reason):
-                Text("\(names)：\(reason)").foregroundStyle(.warning).lineLimit(1).truncationMode(.tail).help(reason)
-                Spacer(minLength: 0)
-                GhostButton("再试") { lib.searchWeb() }.disabled(lib.working)
+                if search.canRetry {
+                    GhostButton("重试") { lib.searchWeb() }.disabled(lib.working)
+                }
             }
         }
-        .font(.system(size: 12))
+        .lineLimit(1)
+        .font(TrackFont.detail)
         .foregroundStyle(.secondary)
         .frame(height: 28)
-        .padding(.horizontal, 24)
+        .padding(.leading, 20).padding(.trailing, 14)
     }
 
+    /// Links and playlists can be noted as they are. A typed name first needs a version, see its "+".
     @ViewBuilder
     private var keepAction: some View {
         if listing || !lib.isPlaylistLink && (lib.isPlaylist || Discovery.from(lib.note) != nil) {
             GhostButton("只记下", symbol: "plus") { lib.keepInput() }
+                .fixedSize()
                 .keyboardShortcut("d", modifiers: .command)
                 .help("记进曲库，标为未下载 (⌘D)")
                 .disabled(listing && lib.selected.isEmpty)
@@ -793,7 +723,7 @@ struct Inbox: View {
                 Button("画面识别") { lib.readPlaylist(frames: true) }
                 Button("下载原音轨") { lib.downloadVideo() }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
             }
             .menuStyle(.borderlessButton).tint(Color.inkSecondary)
             .menuIndicator(.hidden)
@@ -811,12 +741,10 @@ struct Inbox: View {
                 AgentMenuItems(lib: lib)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.agent)
+                    Image(systemName: "sparkles").font(TrackFont.body)
                     Text(lib.agentTitle)
-                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: 155)
-                        .font(.system(size: 12.5))
+                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: listing ? 96 : 155)
+                        .font(TrackFont.body)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
                 .foregroundStyle(.secondary)
@@ -824,7 +752,6 @@ struct Inbox: View {
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
-            // The borderless style would draw the symbol in the color of the text.
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .fixedSize()
             .pointerStyle(lib.testing || lib.working ? .default : .link)
@@ -840,24 +767,31 @@ struct Inbox: View {
                 }
                 .fixedSize()
                 .keyboardShortcut("j", modifiers: .command)
-                .help((wm.optionsExpanded ? "收起条件" : "选版本、按参考曲或线索找歌") + " (⌘J)")
+                .help((wm.optionsExpanded ? "收起条件" : "选来源、版本或添加图片") + " (⌘J)")
                 .accessibilityValue(wm.optionsExpanded ? "已展开" : "已收起")
             }
 
             Spacer()
 
             if lib.working {
-                GhostButton(lib.stopping ? "正在停止…" : "停止任务", symbol: "stop.circle.fill") {
+                GhostButton(lib.stopping ? "正在停止…" : "停止任务", symbol: "stop.circle") {
                     lib.stop()
                 }
                 .disabled(lib.stopping)
             } else {
                 keepAction
                 videoActions
-                WhisperActionButton(title: lib.action, shortcutHint: "⌘↩", enabled: canSubmit) {
-                    lib.submit()
+                if lib.submitsDownload {
+                    GhostIconButton(symbol: "arrow.down.circle", help: lib.action + (listing ? "" : " (↩)"), size: 17) { lib.submit() }
+                        .disabled(!lib.canSubmit)
+                        .accessibilityLabel(lib.action)
+                } else {
+                    Button(lib.action) { lib.submit() }
+                        .buttonStyle(PanelButtonStyle(prominent: true))
+                        .disabled(!lib.canSubmit)
+                        .fixedSize()
+                        .help(listing ? lib.action : lib.action + " (↩)")
                 }
-                .keyboardShortcut(.return, modifiers: .command)
             }
         }
     }
@@ -873,7 +807,7 @@ private struct TargetChip: View {
             Button(action: drop) {
                 HStack(spacing: 5) {
                     Text(target.replacing ? "给「\(target.title)」换版本" : "给「\(target.title)」找音源").lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                    Text("取消").foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(ChipStyle(selected: true))
@@ -896,8 +830,8 @@ private struct PlaylistRow: View {
             HStack(spacing: 11) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.pastelGreen)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .frame(width: 18)
                 } else {
                     Circle()
@@ -906,13 +840,13 @@ private struct PlaylistRow: View {
                         .frame(width: 18)
                 }
                 Text(Bili.query(line))
-                    .font(.system(size: 13.5, weight: selected ? .medium : .regular))
+                    .font(TrackFont.body)
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer()
                 Text(line.matches(of: /\d{1,3}:\d\d/).map { String($0.output) }.joined(separator: " · "))
                     .monospacedDigit()
-                    .font(.system(size: 11.5))
+                    .font(TrackFont.detail)
                     .foregroundStyle(.inkMuted)
             }
             .padding(.horizontal, 12)
@@ -931,14 +865,70 @@ private struct PlaylistRow: View {
 }
 
 /// What has happened to a version on this Mac.
-private enum SongState: Equatable {
-    case idle, downloading, downloaded(URL), failed(String)
+private enum SongState {
+    case idle, downloading(DownloadProgress), downloaded(URL), failed(String)
+
+    var progress: DownloadProgress? {
+        if case .downloading(let progress) = self { return progress }
+        return nil
+    }
 }
 
 private extension Song {
-    /// "B 站 · 陈奕迅 · 3:25". Most are on YouTube, so only the others say where they are.
+    /// A readable source name also works without platform colors.
     var summary: String {
-        [site == .youtube ? "" : site.name, channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        [site.name, channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// Only the active row subscribes to transfer updates. The fill spans the entire row,
+/// independently of the artwork, text width and trailing actions.
+extension View {
+    func downloadProgress(_ progress: DownloadProgress?) -> some View {
+        background {
+            if let progress {
+                DownloadFill(progress: progress)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct DownloadFill: View {
+    @ObservedObject var progress: DownloadProgress
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { bounds in
+            let fraction = min(1, max(0, progress.fraction ?? 0))
+            ZStack(alignment: .leading) {
+                Color.blue.opacity(0.055)
+                Color.blue.opacity(scheme == .dark ? 0.26 : 0.15)
+                    .frame(width: bounds.size.width * fraction)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.15), value: fraction)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 9))
+    }
+}
+
+struct DownloadMeter: View {
+    @ObservedObject var progress: DownloadProgress
+
+    var body: some View {
+        let value = progress.fraction.map { $0 >= 1 ? "处理中" : "\(Int(max(0, $0) * 100))%" }
+        Group {
+            if let value {
+                Text(value).font(TrackFont.detail).monospacedDigit().fixedSize()
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(minWidth: 28, minHeight: 28)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("下载进度").accessibilityValue(value ?? "下载中")
     }
 }
 
@@ -965,14 +955,14 @@ private struct BatchRow: View {
             Button(action: toggle) {
                 HStack(spacing: 11) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 14, weight: selected ? .semibold : .regular, design: .rounded))
-                        .foregroundStyle(selected ? Color.pastelGreen : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.ink : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.query)
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(TrackFont.body)
                         Text(detail.text)
-                            .font(.system(size: 11.5))
+                            .font(TrackFont.detail)
                             .foregroundStyle(detail.color)
                     }
                     .lineLimit(1)
@@ -987,11 +977,11 @@ private struct BatchRow: View {
             .accessibilityValue(selected ? "已选" : "未选")
 
             switch state {
-            case .downloading: ProgressView().controlSize(.small)
-            case .downloaded: Text("已下载").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            case .downloading(let progress): DownloadMeter(progress: progress)
+            case .downloaded: Text("已下载").font(TrackFont.detail).foregroundStyle(.secondary)
             default:
                 if result.recommended && !result.certain {
-                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.warning).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
+                    Text("待确认").font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
                 }
             }
             if let song = result.picked {
@@ -1007,7 +997,7 @@ private struct BatchRow: View {
                         }
                     }
                 } label: {
-                    Text("换版本").font(.system(size: 12))
+                    Text("换版本").font(TrackFont.detail)
                 }
                 .menuStyle(.borderlessButton).tint(Color.inkSecondary)
                 .fixedSize()
@@ -1016,6 +1006,7 @@ private struct BatchRow: View {
             }
         }
         .padding(.horizontal, 12)
+        .downloadProgress(state.progress)
         .background(Color.ink.opacity(hover ? 0.065 : selected ? 0.035 : 0), in: .rect(cornerRadius: 10))
         .onHover { hover = $0 }
     }
@@ -1037,22 +1028,22 @@ private struct CandidateRow: View {
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            CoverButton(picture: song.picture ?? song.video.picture, width: 84, height: 48, radius: 10, state: sound, label: "试听", action: listen)
+        HStack(spacing: 4) {
+            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, label: "试听", action: listen)
+                .padding(.trailing, 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(TrackFont.body)
                     .help(song.title)
                 if case .failed(let reason) = state {
-                    Text(reason).foregroundStyle(.warning).font(.system(size: 11.5)).help(reason)
+                    Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
                     HStack(spacing: 6) {
-                        Circle().fill(song.site.color).frame(width: 6, height: 6).accessibilityHidden(true)
-                        if recommended { Text("推荐").foregroundStyle(.agent) }
+                        if recommended { Text("推荐").foregroundStyle(.primary) }
                         Text(song.summary).foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 11.5))
+                    .font(TrackFont.detail)
                 }
             }
             .lineLimit(1)
@@ -1062,42 +1053,31 @@ private struct CandidateRow: View {
             if let link = song.link {
                 GhostIconButton(symbol: "arrow.up.right", help: "在 \(song.site.name) 打开", size: 11) { NSWorkspace.shared.open(link) }
                     .opacity(hover ? 1 : 0)
+                    .allowsHitTesting(hover)
             }
-            ListenButton(sound: sound, title: song.title, named: true, action: listen)
+            ListenButton(sound: sound, title: song.title, action: listen)
 
             if case .downloaded(let file) = state {
-                Text("已下载").font(.system(size: 12.5)).foregroundStyle(.secondary)
                 GhostIconButton(symbol: "folder", help: "在访达中显示", size: 13) {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
             } else {
                 GhostIconButton(symbol: saved ? "checkmark" : "plus", help: saved ? "已记进曲库" : "只记下，不下载", size: 14, action: keep)
                     .disabled(saved || busy)
-                let busy = busy || !missing.isEmpty, filled = !busy && (recommended || sound != .idle)
-                Button(action: choose) {
-                    Group {
-                        if state == .downloading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("下载").font(.system(size: 12.5, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(busy ? Color.inkSecondary : filled ? .onInk : .ink)
-                    .frame(width: 54, height: 30)
-                    .background(Color.ink.opacity(filled ? 1 : 0.07), in: Capsule())
-                    .contentShape(Rectangle())
+                if case .downloading(let progress) = state {
+                    DownloadMeter(progress: progress)
+                } else {
+                    GhostIconButton(symbol: "arrow.down.circle", help: missing.isEmpty ? "下载" : "下载需要 " + missing.joined(separator: "、"), size: 15, action: choose)
+                        .disabled(busy || !missing.isEmpty)
+                        .accessibilityLabel("下载 " + song.title)
                 }
-                .buttonStyle(.plain)
-                .pointerStyle(busy ? .default : .link)
-                .disabled(busy)
-                .help(missing.isEmpty ? "下载" : "下载需要 " + missing.joined(separator: "、"))
-                .accessibilityLabel("下载 " + song.title)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.leading, 8).padding(.trailing, 10)
+        .frame(height: 58)
+        .downloadProgress(state.progress)
         .contentShape(Rectangle())
-        .background(Color.ink.opacity(sound != .idle ? 0.08 : hover ? 0.05 : 0), in: .rect(cornerRadius: 14))
+        .background(Color.ink.opacity(sound != .idle ? 0.07 : hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
         .onHover { hover = $0 }
     }
 }
@@ -1106,25 +1086,18 @@ private struct CandidateRow: View {
 private struct ListenButton: View {
     let sound: Player.State
     let title: String
-    /// With a word next to the symbol.
-    var named = false
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         let on = sound == .playing || sound == .loading
         Button(action: action) {
-            HStack(spacing: 5) {
-                Group {
-                    if sound == .loading { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: on ? "pause.fill" : "play.fill").font(.system(size: 10.5, weight: .semibold)) }
-                }
-                .frame(width: 12)
-                if named { Text(on ? "暂停" : "试听").font(.system(size: 12.5)) }
+            Group {
+                if sound == .loading { ProgressView().controlSize(.mini) }
+                else { Image(systemName: on ? "pause.fill" : "play.fill").font(TrackFont.detail) }
             }
-            .foregroundStyle(sound != .idle ? Color.playing : hover ? .ink : .inkSecondary)
-            .padding(.horizontal, 7)
-            .frame(height: 28)
+            .foregroundStyle(on ? Color.playing : hover ? .ink : .inkSecondary)
+            .frame(width: 28, height: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1157,8 +1130,8 @@ private struct DestinationMenu: View {
             choice("新建「\(lib.suggestedName)」", .new(lib.suggestedName))
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "music.note.list").font(.system(size: 12, weight: .semibold))
-                Text(name.map { "存进歌单 · " + $0 } ?? "存进歌单").font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                SongNote().frame(width: 13, height: 13)
+                Text(name ?? "存进歌单").font(TrackFont.body).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(name == nil ? Color.inkSecondary : Color.ink)
             .padding(.horizontal, 6)
@@ -1169,9 +1142,11 @@ private struct DestinationMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .pointerStyle(.link)
-        .help("下载或记下的歌同时放进一个歌单")
+        .accessibilityLabel("存进歌单")
+        .accessibilityValue(name ?? "不加入歌单")
+        .help(name.map { "存进歌单「" + $0 + "」" } ?? "下载或记下的歌同时放进一个歌单")
     }
 
     private func choice(_ title: String, _ value: Downloader.Destination?) -> some View {
@@ -1185,56 +1160,62 @@ private struct ErrorBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.warning)
             Text(text)
-                .font(.system(size: 12.5))
+                .font(TrackFont.body)
                 .foregroundStyle(.primary.opacity(0.9))
                 .lineLimit(2)
                 .textSelection(.enabled)
                 .help(text)
             Spacer(minLength: 6)
-            CloseButton(help: "关闭提示", action: onDismiss)
+            GhostButton("知道了", action: onDismiss).fixedSize()
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .background(Color.warning.opacity(0.11), in: .rect(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.warning.opacity(0.24), lineWidth: 0.5)
-        )
     }
 }
 
 private struct DownloadResultRow: View {
     let entry: Entry
+    let library: TrackCollection
     @State private var hover = false
+
+    // Keep the exact filename available for copying without putting the archive ID in the title.
+    private var title: String {
+        guard !entry.failed, let file = entry.file else { return entry.text }
+        return library.item(for: file.canonical)?.title ?? file.deletingPathExtension().lastPathComponent
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(entry.failed ? Color.warning : Color.pastelGreen)
-            Text(entry.text)
-                .font(.system(size: 13))
-                .textSelection(.enabled)
-                .lineLimit(entry.failed ? 2 : 1)
-                .help(entry.text)
-                .truncationMode(.middle)
-            Spacer()
+            if entry.failed {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(TrackFont.emphasis).foregroundStyle(.warning)
+            }
+            Text(title).font(TrackFont.body).textSelection(.enabled)
+                .lineLimit(entry.failed ? 2 : 1).help(entry.text)
+            Spacer(minLength: 0)
             if let url = entry.file {
-                GhostIconButton(symbol: "folder.fill", help: "在访达中显示") {
+                GhostIconButton(symbol: "folder", help: "在访达中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 42)
-        .background(hover ? Color.ink.opacity(0.05) : .clear, in: .rect(cornerRadius: 10))
+        .padding(.horizontal, 8)
+        .frame(height: entry.failed ? 42 : 34)
+        .background(Color.ink.opacity(hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
         .onHover { hover = $0 }
+        .contextMenu {
+            if let file = entry.file {
+                Button("复制文件名") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(file.lastPathComponent, forType: .string)
+                }
+            }
+        }
     }
 }
 
@@ -1249,10 +1230,17 @@ struct DownloadQueueMenu: View {
                     Button("\(action) · \(job.title)") { try? lib.cancelDownload(job.id) }
                 }
             } label: {
-                Label("队列 \(jobs.count)", systemImage: "list.bullet")
+                HStack(spacing: 5) {
+                    Image(systemName: "list.bullet")
+                    Text("队列 \(jobs.count)").monospacedDigit()
+                }
+                .font(TrackFont.body).foregroundStyle(.secondary)
+                .padding(.horizontal, 6).frame(height: 28)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).tint(Color.inkSecondary).fixedSize().controlSize(.small)
-            .help("查看或取消来自 App 和 MCP 的下载")
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("下载队列")
+            .accessibilityLabel("下载队列，\(jobs.count) 个任务")
         }
     }
 }

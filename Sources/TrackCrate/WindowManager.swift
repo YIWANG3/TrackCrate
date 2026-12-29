@@ -10,10 +10,63 @@ final class LiquidPanel: NSPanel {
         frameRect
     }
 
+    // The notch uses a borderless canvas. Every free-standing window uses AppKit's
+    // actual close, minimize and zoom buttons and their system accessibility actions.
+    private static let standard: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+
+    func setWindowControls(_ visible: Bool) {
+        if visible {
+            styleMask = Self.standard
+            titleVisibility = .hidden
+            titlebarAppearsTransparent = true
+            titlebarSeparatorStyle = .none
+            toolbarStyle = .unified
+            // A transparent unified titlebar centers the native controls in our 52 pt header.
+            if toolbar == nil { toolbar = NSToolbar() }
+        } else {
+            toolbar = nil
+            styleMask = [.borderless, .fullSizeContentView]
+        }
+    }
+
+    // Only the main panel owns a multiline search editor. Field editors (filter,
+    // playlist name, etc.) and input methods must keep their own Return behavior.
+    var submitSearch: (() -> Void)?
+
+    private func handleReturn(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+              let submitSearch, attachedSheet == nil,
+              let editor = firstResponder as? NSTextView, !editor.isFieldEditor,
+              editor.isEditable, !editor.hasMarkedText() else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .command {
+            editor.insertNewline(nil)
+        } else if modifiers.isEmpty {
+            if !event.isARepeat { submitSearch() }
+        } else { return false }
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleReturn(event) { return true }
+        if styleMask.contains(.closable), attachedSheet == nil,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "w" {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        // Plain Return can arrive directly as a keyDown without menu dispatch.
+        if !handleReturn(event) { super.sendEvent(event) }
+    }
+
     init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
-            styleMask: [.borderless, .resizable, .fullSizeContentView],
+            styleMask: Self.standard,
             backing: .buffered,
             defer: false
         )
@@ -24,17 +77,14 @@ final class LiquidPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
+        setWindowControls(true)
         isMovable = true
-        acceptsMouseMovedEvents = true
         ignoresMouseEvents = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     }
 
     /// Where a window can still be dragged by its header: below the menu bar, on a screen that is there.
-    /// The system only looks after windows with a title bar.
     static func reachable(_ frame: NSRect, in areas: [NSRect]) -> NSRect {
         func shared(_ area: NSRect) -> CGFloat {
             let part = area.intersection(frame)
@@ -168,7 +218,6 @@ final class WindowManager: ObservableObject {
     let downloader: Downloader
 
     @Published var notchExpanded = false
-    @Published var localTracksExpanded = false
     @Published var optionsExpanded = false
     @Published var notchGeometry = NotchGeometry.current()
     private var mainPanel: LiquidPanel?
@@ -250,6 +299,15 @@ final class WindowManager: ObservableObject {
                 wm: self
             )
         )
+        panel.submitSearch = { [weak downloader] in
+            if let downloader, downloader.canSubmit { downloader.submit() }
+        }
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: panel)
+            .sink { [weak self] _ in
+                self?.downloader.player.stopPreview()
+            }
+            .store(in: &cancellables)
+        host.safeAreaRegions = []
         // Let Inbox's width range and content height constrain the panel on every layout.
         host.sizingOptions = [.minSize, .maxSize]
         host.wantsLayer = true
@@ -261,7 +319,8 @@ final class WindowManager: ObservableObject {
     }
 
     func reopen() {
-        if let window = collectionWindow, window.isVisible {
+        if let window = collectionWindow, window.isVisible || window.isMiniaturized {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
             showMainWindow()
@@ -276,6 +335,7 @@ final class WindowManager: ObservableObject {
             return
         }
         guard let panel = mainPanel else { return }
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
         if settings.windowMode == .notch {
             expandNotch()
         } else {
@@ -292,7 +352,6 @@ final class WindowManager: ObservableObject {
         if settings.windowMode == .notch {
             collapseNotch()
         } else {
-            localTracksExpanded = false
             mainPanel?.orderOut(nil)
         }
     }
@@ -315,7 +374,6 @@ final class WindowManager: ObservableObject {
         guard settings.windowMode == .notch, let panel = mainPanel else { return }
         retractTask?.cancel()
         downloader.player.stopPreview()
-        localTracksExpanded = false
         optionsExpanded = false
         if notchExpanded {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
@@ -361,10 +419,9 @@ final class WindowManager: ObservableObject {
                     self.downloader.similar(to: song)
                     self.optionsExpanded = true
                     self.showMainWindow()
-                },
-                onSettings: { [weak self] in self?.openSettings() },
-                onClose: { [weak self] in self?.collectionWindow?.close() }
+                }
             ))
+            host.safeAreaRegions = []
             host.sizingOptions = []
             host.wantsLayer = true
             host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -381,18 +438,20 @@ final class WindowManager: ObservableObject {
                 }
                 .store(in: &cancellables)
         }
-        if !downloader.working && mainPanel?.isVisible == true {
+        if mainPanel?.isVisible == true {
             restoreInbox = settings.windowMode == .floating
             hideMainWindow()
         }
         applyAppearance(settings.appearance)
         collectionWindow?.bringWithinReach()
+        if let window = collectionWindow, window.isMiniaturized { window.deminiaturize(nil) }
         collectionWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func openSettings() {
         if let existing = settingsPanel {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -405,10 +464,9 @@ final class WindowManager: ObservableObject {
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = PanelHost(
-            rootView: SettingsView(lib: downloader, library: downloader.collection, settings: settings) { [weak self] in
-                self?.settingsPanel?.orderOut(nil)
-            }
+            rootView: SettingsView(lib: downloader, library: downloader.collection, settings: settings)
         )
+        host.safeAreaRegions = []
         host.sizingOptions = []
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -497,11 +555,10 @@ final class WindowManager: ObservableObject {
         restoreInbox = false
         panel.isMovable = mode == .floating
         retractTask?.cancel()
-        localTracksExpanded = false
         switch mode {
         case .floating:
             stopNotchMouseMonitors()
-            panel.styleMask.insert(.resizable)
+            if !panel.styleMask.contains(.titled) { panel.setWindowControls(true) }
             panel.hasShadow = true
             panel.level = .floating
             panel.isMovableByWindowBackground = false
@@ -523,7 +580,7 @@ final class WindowManager: ObservableObject {
             downloader.player.stopPreview()
             notchGeometry = NotchGeometry.current()
             panel.minSize = .zero
-            panel.styleMask.remove(.resizable)
+            panel.setWindowControls(false)
             // The panel draws its own once it has unfolded.
             panel.hasShadow = false
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)

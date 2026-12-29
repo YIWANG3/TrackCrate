@@ -56,7 +56,15 @@ async def bounded_range(request, handler):
     if match:
         start = int(match[1])
         request.headers["Range"] = f"bytes={start}-{start + (10 << 20) - 1}"
-    return await handler(request)
+    response = await handler(request)
+    # The app reads the current staged file size. Report the size of the whole
+    # object, never an individual range or the signed URL.
+    if match and match[1] == "0" and response.status in (200, 206):
+        content_range = response.headers.get("Content-Range", "")
+        total = content_range.partition("/")[2] if response.status == 206 else str(response.content_length)
+        if total.isdigit():
+            print(f"TC:0:{total}", file=sys.stderr, flush=True)
+    return response
 
 
 async def download(urls, name):

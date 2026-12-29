@@ -5,6 +5,8 @@ OUT := .build
 APP := $(OUT)/TrackCrate.app
 BINARY := $(APP)/Contents/MacOS/TrackCrate
 ASSETS_CAR := $(APP)/Contents/Resources/Assets.car
+EXTENSION := $(OUT)/TrackCrate-Chrome
+ICONS := Resources/Assets.xcassets/AppIcon.appiconset
 FLAGS := -enable-bare-slash-regex -module-cache-path .build/cache
 SIGN_IDENTITY ?= -
 MACOS_MIN := $(shell plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
@@ -14,7 +16,7 @@ VERSION = $(RELEASE_VERSION)$(addprefix -,$(shell git describe --always --dirty 
 # Counts up, so macOS opens catalogs with the newest copy of the app.
 BUILD_NUMBER = $(or $(shell git rev-list --count HEAD 2>/dev/null),1)
 .DEFAULT_GOAL := build
-.PHONY: setup-bili test-bili build run test test-collection test-finder test-ui test-catalog-live release
+.PHONY: setup-bili test-bili extension test-browser build run test test-collection test-finder test-ui test-catalog-live release
 
 # Keep the CLI and its matching Python runtime private to this checkout.
 setup-bili:
@@ -29,7 +31,21 @@ $(ASSETS_CAR): $(ASSETS) Resources/Info.plist
 	mkdir -p $(APP)/Contents/Resources
 	xcrun actool Resources/Assets.xcassets --compile $(APP)/Contents/Resources --platform macosx --minimum-deployment-target $(MACOS_MIN) --app-icon AppIcon --accent-color AccentColor --output-partial-info-plist $(OUT)/assetcatalog_info.plist >/dev/null
 
-build: $(ASSETS_CAR)
+extension:
+	mkdir -p $(EXTENSION)
+	cp Browser/manifest.json Browser/*.js Browser/*.mjs $(EXTENSION)/
+	cp $(ICONS)/icon_16x16.png $(EXTENSION)/icon16.png
+	cp $(ICONS)/icon_32x32.png $(EXTENSION)/icon32.png
+	cp $(ICONS)/icon_32x32@2x.png $(EXTENSION)/icon64.png
+	cp $(ICONS)/icon_128x128.png $(EXTENSION)/icon128.png
+
+test-browser: extension
+	node --test Tests/BrowserTests.mjs
+	cp Resources/bili_media.py $(OUT)/
+	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/BrowserTests.swift -o $(OUT)/browser-tests
+	$(OUT)/browser-tests
+
+build: $(ASSETS_CAR) extension
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 ifeq ($(UNIVERSAL),1)
 	swiftc $(FLAGS) -O -whole-module-optimization -target arm64-apple-macosx$(MACOS_MIN) $(SOURCES) -o $(OUT)/TrackCrate-arm64
@@ -42,6 +58,8 @@ endif
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist
 	plutil -replace CFBundleVersion -string "$(BUILD_NUMBER)" $(APP)/Contents/Info.plist
 	cp Resources/bili_media.py Resources/TrackCrate.icns $(APP)/Contents/Resources/
+	mkdir -p $(APP)/Contents/Resources/Browser
+	cp $(EXTENSION)/*.json $(EXTENSION)/*.js $(EXTENSION)/*.mjs $(EXTENSION)/*.png $(APP)/Contents/Resources/Browser/
 	cp -R Resources/Playlists $(APP)/Contents/Resources/
 	codesign --force --sign "$(SIGN_IDENTITY)" $(if $(filter-out -,$(SIGN_IDENTITY)),--options runtime --timestamp) $(APP)
 	codesign --verify --strict $(APP)
