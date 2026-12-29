@@ -33,36 +33,6 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// Black or white over the usual background, for -1 (light) to 1 (dark) in the settings.
-/// The limits keep the text readable in both appearances.
-struct Shade {
-    let color: NSColor
-    let opacity: Double
-
-    init(depth: Double, dark: Bool) {
-        color = depth > 0 ? .black : .white
-        opacity = abs(depth) * (depth > 0 ? (dark ? 0.75 : 0.12) : (dark ? 0.18 : 0.8))
-    }
-}
-
-/// The glass of a panel, as light or dark as the user set it.
-private struct PanelGlass: ViewModifier {
-    let depth: Double
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        let shade = Shade(depth: depth, dark: scheme == .dark)
-        content
-            .background(Color(nsColor: shade.color).opacity(shade.opacity), in: shape)
-            .glassEffect(.regular, in: shape)
-    }
-}
-
-extension View {
-    func panelGlass(depth: Double) -> some View { modifier(PanelGlass(depth: depth)) }
-}
-
 enum WindowMode: String, CaseIterable, Identifiable {
     case floating
     case notch
@@ -230,7 +200,7 @@ struct SettingsView: View {
                         .background {
                             if active {
                                 Capsule()
-                                    .fill(Color.primary.opacity(0.11))
+                                    .fill(Color.ink.opacity(0.11))
                                     .matchedGeometryEffect(id: "settingsTab", in: tabNamespace)
                             }
                         }
@@ -240,7 +210,7 @@ struct SettingsView: View {
                 }
             }
             .padding(3)
-            .background(Color.primary.opacity(0.05), in: .capsule)
+            .background(Color.ink.opacity(0.05), in: .capsule)
             Spacer(minLength: 0)
             CloseButton(help: "关闭设置", action: onClose)
         }
@@ -278,7 +248,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "外观模式", subtitle: "悬浮窗液态玻璃随主题适配") {
+                SettingRow(title: "外观模式", subtitle: "深色像黑板，浅色像素描纸") {
                     HStack(spacing: 2) {
                         ForEach(AppAppearance.allCases) { mode in
                             let selected = settings.appearance == mode
@@ -298,7 +268,7 @@ struct SettingsView: View {
                                 .background {
                                     if selected {
                                         Capsule()
-                                            .fill(Color.primary.opacity(0.11))
+                                            .fill(Color.ink.opacity(0.11))
                                             .matchedGeometryEffect(id: "appearanceTab", in: appearanceNamespace)
                                     }
                                 }
@@ -308,7 +278,7 @@ struct SettingsView: View {
                         }
                     }
                     .padding(2)
-                    .background(Color.primary.opacity(0.05), in: .capsule)
+                    .background(Color.ink.opacity(0.05), in: .capsule)
                     .animation(.easeOut(duration: 0.14), value: settings.appearance)
                 }
 
@@ -429,7 +399,7 @@ struct SettingsView: View {
             if !lib.check.isEmpty && !lib.checkError.isEmpty {
                 Text(lib.checkError)
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
                     .textSelection(.enabled)
             }
 
@@ -453,7 +423,7 @@ struct SettingsView: View {
                             Text(agent.automatic && (lib.backend != agent.id || lib.check.isEmpty)
                                  ? "待检查 · " + agent.detail : agent.detail)
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(agent.automatic ? Color.primary : Color.secondary)
+                                .foregroundStyle(agent.automatic ? Color.ink : Color.inkSecondary)
                                 .fixedSize()
                         }
                         .help(agent.location)
@@ -468,7 +438,7 @@ struct SettingsView: View {
                     let path = lib.tools.find(tool)
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(path == nil ? Color.secondary.opacity(0.32) : Color.mint)
+                            .fill(path == nil ? Color.inkSecondary.opacity(0.32) : Color.success)
                             .frame(width: 7, height: 7)
                         Text(tool == "bili" ? "bili-cli" : tool)
                             .font(.system(size: 12.5, weight: .medium))
@@ -595,18 +565,14 @@ private struct SettingsCard<Content: View>: View {
         VStack(spacing: 0) {
             content()
         }
-        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
-        )
+        .background(Color.ink.opacity(0.045), in: .rect(cornerRadius: 14))
     }
 }
 
 private struct SettingsRowDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.065))
+            .fill(Color.ink.opacity(0.065))
             .frame(height: 0.5)
             .padding(.leading, 14)
     }
@@ -624,20 +590,20 @@ private struct WindowModeCard: View {
                 // Mini macOS desktop wireframe preview
                 ZStack(alignment: .top) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
+                        .fill(Color.ink.opacity(0.06))
                         .frame(height: 54)
                     if mode == .floating {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(selected ? trackAccent.opacity(0.28) : Color.primary.opacity(0.14))
+                            .fill(selected ? trackAccent.opacity(0.28) : Color.ink.opacity(0.14))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(selected ? trackAccent : Color.primary.opacity(0.2), lineWidth: 1)
+                                    .stroke(selected ? trackAccent : Color.ink.opacity(0.2), lineWidth: 1)
                             )
                             .frame(width: 92, height: 26)
                             .padding(.top, 14)
                     } else {
                         NotchShape(topCornerRadius: 4, bottomCornerRadius: 7)
-                            .fill(selected ? Color.black : Color.primary.opacity(0.32))
+                            .fill(selected ? Color.black : Color.ink.opacity(0.32))
                             .overlay(
                                 NotchShape(topCornerRadius: 4, bottomCornerRadius: 7)
                                     .stroke(selected ? trackAccent : Color.clear, lineWidth: 1)
@@ -658,18 +624,18 @@ private struct WindowModeCard: View {
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(selected ? trackAccent : Color.secondary.opacity(0.35))
+                        .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary.opacity(0.35))
                 }
             }
             .padding(12)
             .contentShape(Rectangle())
             .background(
-                Color.primary.opacity(selected ? 0.08 : (hover ? 0.06 : 0.04)),
+                Color.ink.opacity(selected ? 0.08 : (hover ? 0.06 : 0.04)),
                 in: .rect(cornerRadius: 14)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(selected ? trackAccent.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: selected ? 1.2 : 0.5)
+                    .stroke(trackAccent.opacity(selected ? 0.75 : 0), lineWidth: 1.2)
             )
         }
         .buttonStyle(.plain)
@@ -801,7 +767,7 @@ private struct MCPSettings: View {
                 }
                 .padding(14)
             }
-            if !service.issue.isEmpty { Text(service.issue).font(.caption).foregroundStyle(.orange) }
+            if !service.issue.isEmpty { Text(service.issue).font(.caption).foregroundStyle(.warning) }
             HStack {
                 SettingsSectionLabel("本机客户端 · \(clients.count)")
                 Spacer()
@@ -809,7 +775,7 @@ private struct MCPSettings: View {
                 GhostButton("重新检测", symbol: "arrow.clockwise") { refresh() }.disabled(busy)
             }
             if !message.isEmpty {
-                Text(message).font(.caption).foregroundStyle(failed ? Color.orange : Color.secondary)
+                Text(message).font(.caption).foregroundStyle(failed ? Color.warning : Color.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !busy && clients.isEmpty {

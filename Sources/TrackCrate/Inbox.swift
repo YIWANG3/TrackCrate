@@ -1,8 +1,6 @@
 import SwiftUI
 import AppKit
 
-let trackAccent = Color(red: 0.28, green: 0.56, blue: 1.0)
-
 struct MainPanelRoot: View {
     @ObservedObject var lib: Downloader
     @ObservedObject var settings: AppSettings
@@ -22,6 +20,7 @@ struct MainPanelRoot: View {
                     onTapCollapsed: { wm.showMainWindow() }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .themed()
                 .preferredColorScheme(.dark)
             } else {
                 Inbox(
@@ -274,14 +273,14 @@ struct PanelButtonStyle: ButtonStyle {
         @State private var hover = false
 
         var body: some View {
-            let strength = (prominent ? 0.24 : 0.07) + (hover && isEnabled ? (prominent ? 0.1 : 0.04) : 0)
+            let filled = prominent && isEnabled
             configuration.label
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
-                .foregroundStyle(isEnabled ? .primary : .secondary)
+                .foregroundStyle(filled ? Color.onInk : isEnabled ? .ink : .inkSecondary)
                 .padding(.horizontal, size == .small ? 11 : 14)
                 .frame(height: size == .small ? 26 : 30)
-                .background((prominent ? trackAccent : Color.primary).opacity(strength), in: .capsule)
+                .background(Color.ink.opacity(filled ? (hover ? 0.9 : 1) : hover && isEnabled ? 0.12 : 0.07), in: .capsule)
                 .contentShape(.capsule)
                 .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
                 .pointerStyle(isEnabled ? .link : .default)
@@ -294,7 +293,7 @@ extension View {
     /// A one-line text field without the system's frame.
     func panelField() -> some View {
         textFieldStyle(.plain).padding(.horizontal, 11).frame(height: 30)
-            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+            .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 10))
     }
 }
 
@@ -310,7 +309,7 @@ struct PromptField: View {
             .textFieldStyle(.plain)
             .background { CompositionReader(composing: $composing) }
             .background(alignment: .topLeading) {
-                if text.isEmpty && !composing { Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+                if text.isEmpty && !composing { Text(prompt).foregroundStyle(.inkMuted).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
             }
             .accessibilityLabel(prompt)
     }
@@ -385,14 +384,8 @@ struct WhisperActionButton: View {
             .padding(.horizontal, 14)
             .frame(height: 30)
             .contentShape(Rectangle())
-            .foregroundStyle(enabled ? Color.primary : Color.secondary)
-            .glassEffect(
-                enabled
-                    ? .regular.tint(trackAccent.opacity(hover ? 0.34 : 0.22)).interactive()
-                    : .regular,
-                in: .capsule
-            )
-            .opacity(enabled ? 1 : 0.78)
+            .foregroundStyle(enabled ? Color.white : .inkSecondary)
+            .background(enabled ? trackAccent.opacity(hover ? 0.88 : 1) : Color.ink.opacity(0.07), in: .capsule)
         }
         .buttonStyle(.plain)
         .pointerStyle(enabled ? .link : .default)
@@ -482,8 +475,7 @@ struct Inbox: View {
                 player: player
             )
             if player.tune != nil || player.error != nil {
-                Divider().padding(.horizontal, 22)
-                PlayerBar(player: player).padding(.leading, 20).padding(.trailing, 16).frame(height: 44)
+                PlayerBar(player: player).padding(.leading, 20).padding(.trailing, 16)
             }
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
@@ -567,7 +559,7 @@ struct Inbox: View {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(trackAccent)
+                            .foregroundStyle(.accentInk)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("哔哩哔哩视频")
@@ -578,7 +570,7 @@ struct Inbox: View {
                             }
                             Text(lib.note)
                                 .font(.system(size: 12))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.inkMuted)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -596,6 +588,7 @@ struct Inbox: View {
                         .focused($focused)
                         .onAppear { focused = !lib.working }
                         .scrollContentBackground(.hidden)
+                        .tint(trackAccent)
                         .font(.system(size: 16, weight: .regular))
                         .lineSpacing(4)
                         .disabled(lib.working)
@@ -633,9 +626,9 @@ struct Inbox: View {
             if !lib.tools.missing.isEmpty && lib.status.isEmpty {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
                 Text("搜索和下载需要 " + lib.tools.missing.joined(separator: "、"))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
             } else if !lib.status.isEmpty {
                 Text(lib.status)
                     .foregroundStyle(.secondary)
@@ -648,7 +641,7 @@ struct Inbox: View {
             if lib.working && lib.total > 1 {
                 Text("\(lib.current) / \(lib.total)")
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.inkMuted)
             }
             if listing && !lib.working {
                 let cap = settings.maxBatchSize
@@ -771,7 +764,7 @@ struct Inbox: View {
                 Text(count == 0 ? "\(names)没有搜到这首歌" : "\(names)又找到 \(count) 个版本，排在后面")
                 Spacer(minLength: 0)
             case .failed(let reason):
-                Text("\(names)：\(reason)").foregroundStyle(.orange).lineLimit(1).truncationMode(.tail).help(reason)
+                Text("\(names)：\(reason)").foregroundStyle(.warning).lineLimit(1).truncationMode(.tail).help(reason)
                 Spacer(minLength: 0)
                 GhostButton("再试") { lib.searchWeb() }.disabled(lib.working)
             }
@@ -801,7 +794,7 @@ struct Inbox: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.borderlessButton).tint(Color.inkSecondary)
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 28)
@@ -827,7 +820,7 @@ struct Inbox: View {
                 .padding(.horizontal, 6)
                 .frame(height: 28)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.borderlessButton).tint(Color.inkSecondary)
             .fixedSize()
             .pointerStyle(lib.testing || lib.working ? .default : .link)
             .disabled(lib.testing || lib.working)
@@ -899,11 +892,11 @@ private struct PlaylistRow: View {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(trackAccent)
+                        .foregroundStyle(.accentInk)
                         .frame(width: 18)
                 } else {
                     Circle()
-                        .fill(Color.secondary.opacity(hover ? 0.5 : 0.25))
+                        .fill(Color.inkSecondary.opacity(hover ? 0.5 : 0.25))
                         .frame(width: 7, height: 7)
                         .frame(width: 18)
                 }
@@ -915,13 +908,13 @@ private struct PlaylistRow: View {
                 Text(line.matches(of: /\d{1,3}:\d\d/).map { String($0.output) }.joined(separator: " · "))
                     .monospacedDigit()
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.inkMuted)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
             .contentShape(Rectangle())
             .background(
-                Color.primary.opacity(hover ? 0.065 : selected ? 0.035 : 0),
+                Color.ink.opacity(hover ? 0.065 : selected ? 0.035 : 0),
                 in: .rect(cornerRadius: 10)
             )
         }
@@ -957,9 +950,9 @@ private struct BatchRow: View {
     @State private var hover = false
 
     private var detail: (text: String, color: Color) {
-        if case .failed(let reason) = state { return (reason, .orange) }
+        if case .failed(let reason) = state { return (reason, .warning) }
         if let song = result.picked { return (result.reason.isEmpty ? song.title + " · " + song.summary : result.reason, .secondary) }
-        return (result.failure ?? "没有合适的版本，可以在右边另选", .orange)
+        return (result.failure ?? "没有合适的版本，可以在右边另选", .warning)
     }
 
     var body: some View {
@@ -968,7 +961,7 @@ private struct BatchRow: View {
                 HStack(spacing: 11) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 14, weight: selected ? .semibold : .regular, design: .rounded))
-                        .foregroundStyle(selected ? trackAccent : Color.secondary.opacity(hover ? 0.8 : 0.45))
+                        .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.query)
@@ -993,7 +986,7 @@ private struct BatchRow: View {
             case .downloaded: Text("已下载").font(.system(size: 11.5)).foregroundStyle(.secondary)
             default:
                 if result.recommended && !result.certain {
-                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.orange).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
+                    Text("待确认").font(.system(size: 11.5)).foregroundStyle(.warning).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
                 }
             }
             if let song = result.picked {
@@ -1011,14 +1004,14 @@ private struct BatchRow: View {
                 } label: {
                     Text("换版本").font(.system(size: 12))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.borderlessButton).tint(Color.inkSecondary)
                 .fixedSize()
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("换版本 " + result.query)
             }
         }
         .padding(.horizontal, 12)
-        .background(Color.primary.opacity(hover ? 0.065 : selected ? 0.035 : 0), in: .rect(cornerRadius: 10))
+        .background(Color.ink.opacity(hover ? 0.065 : selected ? 0.035 : 0), in: .rect(cornerRadius: 10))
         .onHover { hover = $0 }
     }
 }
@@ -1047,10 +1040,10 @@ private struct CandidateRow: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .help(song.title)
                 if case .failed(let reason) = state {
-                    Text(reason).foregroundStyle(.orange).font(.system(size: 11.5)).help(reason)
+                    Text(reason).foregroundStyle(.warning).font(.system(size: 11.5)).help(reason)
                 } else {
                     HStack(spacing: 6) {
-                        if recommended { Text("推荐").foregroundStyle(trackAccent) }
+                        if recommended { Text("推荐").foregroundStyle(.accentInk) }
                         Text(song.summary).foregroundStyle(.secondary)
                     }
                     .font(.system(size: 11.5))
@@ -1074,7 +1067,7 @@ private struct CandidateRow: View {
             } else {
                 GhostIconButton(symbol: saved ? "checkmark" : "plus", help: saved ? "已记进曲库" : "只记下，不下载", size: 14, action: keep)
                     .disabled(saved || busy)
-                let busy = busy || !missing.isEmpty
+                let busy = busy || !missing.isEmpty, filled = !busy && (recommended || sound != .idle)
                 Button(action: choose) {
                     Group {
                         if state == .downloading {
@@ -1083,9 +1076,9 @@ private struct CandidateRow: View {
                             Text("下载").font(.system(size: 12.5, weight: .medium))
                         }
                     }
-                    .foregroundStyle(busy ? Color.secondary : Color.primary)
+                    .foregroundStyle(busy ? Color.inkSecondary : filled ? .onInk : .ink)
                     .frame(width: 54, height: 30)
-                    .background(trackAccent.opacity(busy ? 0.1 : 0.24), in: Capsule())
+                    .background(Color.ink.opacity(filled ? 1 : 0.07), in: Capsule())
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1098,7 +1091,7 @@ private struct CandidateRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .background(hover ? Color.primary.opacity(0.055) : .clear, in: .rect(cornerRadius: 14))
+        .background(Color.ink.opacity(sound != .idle ? 0.08 : hover ? 0.05 : 0), in: .rect(cornerRadius: 14))
         .onHover { hover = $0 }
     }
 }
@@ -1123,7 +1116,7 @@ private struct ListenButton: View {
                 .frame(width: 12)
                 if named { Text(on ? "暂停" : "试听").font(.system(size: 12.5)) }
             }
-            .foregroundStyle(sound != .idle ? trackAccent : hover ? .primary : .secondary)
+            .foregroundStyle(sound != .idle ? Color.accentInk : hover ? .ink : .inkSecondary)
             .padding(.horizontal, 7)
             .frame(height: 28)
             .contentShape(Rectangle())
@@ -1161,7 +1154,7 @@ private struct DestinationMenu: View {
                 Image(systemName: "music.note.list").font(.system(size: 12, weight: .semibold))
                 Text(name.map { "存进歌单 · " + $0 } ?? "存进歌单").font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
             }
-            .foregroundStyle(name == nil ? Color.secondary : trackAccent)
+            .foregroundStyle(name == nil ? Color.inkSecondary : Color.accentInk)
             .padding(.horizontal, 6)
             .frame(height: 28)
             .frame(maxWidth: 230, alignment: .leading)
@@ -1188,7 +1181,7 @@ private struct ErrorBanner: View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(.orange)
+                .foregroundStyle(.warning)
             Text(text)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.primary.opacity(0.9))
@@ -1201,10 +1194,10 @@ private struct ErrorBanner: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .background(Color.orange.opacity(0.11), in: .rect(cornerRadius: 12))
+        .background(Color.warning.opacity(0.11), in: .rect(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.orange.opacity(0.24), lineWidth: 0.5)
+                .stroke(Color.warning.opacity(0.24), lineWidth: 0.5)
         )
     }
 }
@@ -1218,7 +1211,7 @@ private struct DownloadResultRow: View {
             Image(systemName: entry.failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(entry.failed ? Color.orange : Color.mint)
+                .foregroundStyle(entry.failed ? Color.warning : Color.success)
             Text(entry.text)
                 .font(.system(size: 13))
                 .textSelection(.enabled)
@@ -1234,7 +1227,7 @@ private struct DownloadResultRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 42)
-        .background(hover ? Color.primary.opacity(0.05) : .clear, in: .rect(cornerRadius: 10))
+        .background(hover ? Color.ink.opacity(0.05) : .clear, in: .rect(cornerRadius: 10))
         .onHover { hover = $0 }
     }
 }
@@ -1252,7 +1245,7 @@ struct DownloadQueueMenu: View {
             } label: {
                 Label("队列 \(jobs.count)", systemImage: "list.bullet")
             }
-            .menuStyle(.borderlessButton).fixedSize().controlSize(.small)
+            .menuStyle(.borderlessButton).tint(Color.inkSecondary).fixedSize().controlSize(.small)
             .help("查看或取消来自 App 和 MCP 的下载")
         }
     }

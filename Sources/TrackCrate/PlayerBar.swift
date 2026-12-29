@@ -37,6 +37,8 @@ struct Cover: View {
             }
             .foregroundStyle(.tertiary)
         }
+        // Without it, a song that has no picture would keep the one from before.
+        .id(picture)
     }
 }
 
@@ -57,7 +59,7 @@ struct CoverButton: View {
         Button(action: action) {
             Cover(picture: picture, size: small ? 14 : 30)
                 .frame(width: width, height: height)
-                .background(Color.primary.opacity(0.06))
+                .background(Color.ink.opacity(0.06))
                 .overlay {
                     if shown {
                         Color.black.opacity(0.42)
@@ -84,50 +86,83 @@ struct CoverButton: View {
 /// What is playing, with its progress. Not there while nothing is.
 struct PlayerBar: View {
     @ObservedObject var player: Player
-    /// The library window has room for the picture and the songs before and after.
+    /// The library window has room for everything in one line. In the panel the progress goes below.
     var wide = false
 
     var body: some View {
-        HStack(spacing: wide ? 14 : 10) {
+        Group {
             if let error = player.error {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(error).lineLimit(1).truncationMode(.middle).foregroundStyle(.orange).help(error)
-                Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(error).lineLimit(1).truncationMode(.middle).help(error)
+                    Spacer(minLength: 0)
+                    close
+                }
+                .foregroundStyle(.warning)
+                .frame(height: 44)
             } else if let tune = player.tune {
                 if wide {
-                    Cover(picture: tune.picture).frame(width: 40, height: 40).background(Color.primary.opacity(0.06)).clipShape(.rect(cornerRadius: 8))
-                    names(tune).frame(width: 170, alignment: .leading)
-                    GhostIconButton(symbol: "backward.fill", help: "上一首", size: 13) { player.previous() }
-                }
-                Button { player.toggle() } label: {
-                    Group {
-                        if player.loading && player.playing { ProgressView().controlSize(.small) }
-                        else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: wide ? 15 : 12, weight: .semibold)) }
+                    HStack(spacing: 14) {
+                        cover(tune)
+                        names(tune).frame(width: 200, alignment: .leading)
+                        controls(all: true)
+                        scrubber(tune)
+                        close
                     }
-                    .frame(width: wide ? 34 : 26, height: wide ? 34 : 26)
-                    .background(trackAccent.opacity(0.24), in: .circle)
-                    .contentShape(.circle)
-                }
-                .buttonStyle(.plain).pointerStyle(.link)
-                .help(player.playing ? "暂停" : "播放").accessibilityLabel(player.playing ? "暂停" : "播放")
-                if wide {
-                    GhostIconButton(symbol: "forward.fill", help: "下一首", size: 13) { player.next() }.disabled(!player.hasNext).opacity(player.hasNext ? 1 : 0.4)
+                    .frame(height: 80)
                 } else {
-                    names(tune).frame(maxWidth: 190, alignment: .leading)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 13) {
+                            cover(tune)
+                            names(tune).frame(maxWidth: .infinity, alignment: .leading)
+                            // A version that is tried out has none before or after it.
+                            controls(all: player.hasNext || player.hasPrevious)
+                            close
+                        }
+                        scrubber(tune)
+                    }
+                    .padding(.top, 8).padding(.bottom, 14)
                 }
-                // A drag doesn't go on in the next song.
-                Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune)
             }
-            CloseButton(help: "停止播放") { player.stop() }
         }
-        .font(.system(size: 12))
+        .font(.system(size: 12.5))
     }
+
+    private func cover(_ tune: Tune) -> some View {
+        Cover(picture: tune.picture, size: 20).frame(width: 54, height: 54).background(Color.ink.opacity(0.06)).clipShape(.rect(cornerRadius: 11))
+    }
+
+    private func controls(all: Bool) -> some View {
+        HStack(spacing: 8) {
+            if all { GhostIconButton(symbol: "backward.fill", help: "上一首", size: 15) { player.previous() } }
+            Button { player.toggle() } label: {
+                Group {
+                    if player.loading && player.playing { ProgressView().controlSize(.small).environment(\.colorScheme, .dark) }
+                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 17, weight: .semibold)) }
+                }
+                .foregroundStyle(.white)
+                .frame(width: 42, height: 42)
+                .background(trackAccent, in: .circle)
+                .contentShape(.circle)
+            }
+            .buttonStyle(.plain).pointerStyle(.link)
+            .help(player.playing ? "暂停" : "播放").accessibilityLabel(player.playing ? "暂停" : "播放")
+            if all {
+                GhostIconButton(symbol: "forward.fill", help: "下一首", size: 15) { player.next() }.disabled(!player.hasNext).opacity(player.hasNext ? 1 : 0.4)
+            }
+        }
+    }
+
+    // A drag doesn't go on in the next song.
+    private func scrubber(_ tune: Tune) -> some View { Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune) }
+
+    private var close: some View { CloseButton(help: "停止播放") { player.stop() } }
 
     private func names(_ tune: Tune) -> some View {
         let detail = [tune.isPreview ? "试听" : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(tune.title).font(.system(size: wide ? 12.5 : 12, weight: .medium))
-            if !detail.isEmpty { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(tune.title).font(.system(size: 14, weight: .semibold))
+            if !detail.isEmpty { Text(detail).foregroundStyle(.secondary) }
         }
         .lineLimit(1)
         .help([tune.title, detail].joined(separator: "\n"))
@@ -142,14 +177,14 @@ private struct Scrubber: View {
 
     var body: some View {
         let time = dragged ?? clock.time, part = clock.length > 0 ? min(1, max(0, time / clock.length)) : 0
-        HStack(spacing: 8) {
-            label(time).frame(minWidth: 30, alignment: .trailing)
+        HStack(spacing: 10) {
+            label(time)
             GeometryReader { space in
                 let width = space.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.13)).frame(height: 4)
-                    Capsule().fill(trackAccent).frame(width: width * part, height: 4)
-                    Circle().fill(Color.primary).frame(width: 10, height: 10).offset(x: width * part - 5).opacity(hover || dragged != nil ? 1 : 0)
+                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 4)
+                    Capsule().fill(spectrum).frame(width: width * part, height: 4)
+                    Circle().fill(Color.ink).frame(width: 12, height: 12).offset(x: width * part - 6).opacity(hover || dragged != nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -162,7 +197,7 @@ private struct Scrubber: View {
             }
             .frame(minWidth: 60).frame(height: 20)
             .onHover { hover = $0 }
-            label(clock.length).frame(minWidth: 30, alignment: .leading)
+            label(clock.length)
         }
         .disabled(clock.length <= 0)
         .accessibilityElement(children: .ignore)
@@ -172,6 +207,6 @@ private struct Scrubber: View {
     }
 
     private func label(_ seconds: Double) -> some View {
-        Text(LocalTrack.formatDuration(seconds) ?? "0:00").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        Text(LocalTrack.formatDuration(seconds) ?? "0:00").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
     }
 }

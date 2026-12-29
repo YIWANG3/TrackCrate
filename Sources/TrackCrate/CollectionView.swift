@@ -36,26 +36,22 @@ struct CollectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             if let problem = library.problem ?? library.scanProblem { notice(problem) }
             GeometryReader { space in
                 HStack(spacing: 0) {
                     // A small window has room for one of the two beside the songs. A playlist is named in the sidebar.
                     let both = space.size.width >= 860
                     if !showsInfo || both || renaming != nil {
-                        sidebar.frame(width: 184).background(Color.primary.opacity(0.03), in: Rectangle())
-                        Divider()
+                        sidebar.frame(width: 184).background(Color.ink.opacity(0.035), in: .rect(topTrailingRadius: 14, style: .continuous))
                     }
                     GeometryReader { songs(width: $0.size.width) }
                     if showsInfo && (both || renaming == nil) {
-                        Divider()
-                        inspector.frame(width: 268)
+                        inspector.frame(width: 268).background(Color.ink.opacity(0.035), in: .rect(topLeadingRadius: 14, style: .continuous))
                     }
                 }
             }
             if player.tune != nil || player.error != nil {
-                Divider()
-                PlayerBar(player: player, wide: true).padding(.horizontal, 18).frame(height: 60)
+                PlayerBar(player: player, wide: true).padding(.leading, 18).padding(.trailing, 16)
             }
         }
         .frame(minWidth: 720, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
@@ -98,7 +94,7 @@ struct CollectionView: View {
 
     private func notice(_ text: String) -> some View {
         HStack {
-            Text(text).font(.system(size: 12)).foregroundStyle(.orange)
+            Text(text).font(.system(size: 12)).foregroundStyle(.warning)
             Spacer()
             Button("重试") {
                 library.load()
@@ -106,7 +102,7 @@ struct CollectionView: View {
             }.controlSize(.small)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
-        .background(Color.orange.opacity(0.06))
+        .background(Color.warning.opacity(0.06))
     }
 
     // MARK: Header
@@ -117,16 +113,15 @@ struct CollectionView: View {
             Spacer(minLength: 12)
             if library.syncing { ProgressView().controlSize(.small).padding(.trailing, 6) }
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 PromptField(prompt: "筛选歌名、来源或备注", text: $library.filter)
                     .font(.system(size: 12)).focused($filterFocused)
                     .onExitCommand { library.filter = "" }
                 if !library.filter.isEmpty { ClearButton(help: "清空筛选") { library.filter = "" } }
             }
-            .foregroundStyle(.secondary)
             .padding(.leading, 10).padding(.trailing, library.filter.isEmpty ? 10 : 0)
             .frame(width: 210, height: 28)
-            .background(Color.primary.opacity(0.06), in: .capsule)
+            .background(Color.ink.opacity(0.06), in: .capsule)
             .padding(.trailing, 8)
             .background {
                 Button("") { filterFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
@@ -159,7 +154,7 @@ struct CollectionView: View {
             .padding(.leading, 10).padding(.top, 10)
             if library.playlists.isEmpty {
                 Text("把歌拖到这里，或右键歌曲选“加入歌单”。")
-                    .font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                    .font(.system(size: 11.5)).foregroundStyle(.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10).padding(.top, 2)
             }
@@ -224,7 +219,7 @@ struct CollectionView: View {
             .padding(.leading, 8)
         } else if let problem = !model.fetchProblem.isEmpty ? model.fetchProblem : model.results.isEmpty ? model.entries.first(where: \.failed)?.text : nil {
             HStack(alignment: .top, spacing: 0) {
-                Text(problem).font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(3).help(problem)
+                Text(problem).font(.system(size: 11.5)).foregroundStyle(.warning).lineLimit(3).help(problem)
                 Spacer(minLength: 0)
                 CloseButton(help: "关闭") {
                     model.fetchProblem = ""
@@ -275,18 +270,18 @@ struct CollectionView: View {
         let room = max(160, width - 170), shares = width >= 560 ? (0.5, 0.24, 0.26) : (0.6, 0.4, 0)
         return Table(of: LibraryEntry.self, selection: $library.selection, sortOrder: sorting) {
             TableColumn("歌名", value: \.title) { row in
-                TitleCell(row: row, picture: library.picture(row.item), state: state(row.item), byline: width < 440) { model.play(row.item, in: items) }
+                TitleCell(row: row, picture: library.picture(row.item), state: state(row.item), byline: width < 440) { model.play(row.item, in: items) }.rowInk()
             }
             .width(min: 110, ideal: room * shares.0)
             if width >= 440 {
-                TableColumn("艺人", value: \.artist) { row in Text(row.artist).foregroundStyle(.secondary).lineLimit(1).help(row.artist) }
+                TableColumn("艺人", value: \.artist) { row in Text(row.artist).foregroundStyle(.secondary).lineLimit(1).help(row.artist).rowInk() }
                     .width(min: 70, ideal: room * shares.1)
             }
             if width >= 560 {
-                TableColumn("专辑", value: \.album) { row in Text(row.album).foregroundStyle(.secondary).lineLimit(1).help(row.album) }
+                TableColumn("专辑", value: \.album) { row in Text(row.album).foregroundStyle(.secondary).lineLimit(1).help(row.album).rowInk() }
                     .width(min: 70, ideal: room * shares.2)
             }
-            TableColumn("时长", value: \.seconds) { row in lengthCell(row) }.width(min: 58, ideal: 64, max: 76).alignment(.trailing)
+            TableColumn("时长", value: \.seconds) { row in lengthCell(row).rowInk() }.width(min: 58, ideal: 64, max: 76).alignment(.trailing)
         } rows: {
             ForEach(list) { row in
                 TableRow(row).itemProvider { NSItemProvider(object: row.id.uuidString as NSString) }
@@ -503,9 +498,9 @@ struct CollectionView: View {
                         roundMenu("text.badge.plus", "加入歌单") { playlistChoices([item.id]) }
                         roundMenu("ellipsis", "更多操作") { songActions(item) }
                     }
-                    Divider()
+                    Hairline()
                     facts(item)
-                    Divider()
+                    Hairline()
                     NoteField(item: item, library: library) { failure = $0 }
                 }
                 .padding(16)
@@ -542,7 +537,7 @@ struct CollectionView: View {
     private func roundMenu<Content: View>(_ symbol: String, _ label: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                .background(Color.primary.opacity(0.07), in: .circle).contentShape(.circle)
+                .background(Color.ink.opacity(0.07), in: .circle).contentShape(.circle)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .pointerStyle(.link).help(label).accessibilityLabel(label)
@@ -627,13 +622,13 @@ private struct SidebarRow: View {
                 Group {
                     if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) } else { SongNote().frame(width: 13, height: 13) }
                 }
-                .foregroundStyle(selected ? trackAccent : Color.secondary).frame(width: 16)
+                .foregroundStyle(selected ? Color.accentInk : Color.inkSecondary).frame(width: 16)
                 Text(title).font(.system(size: 12.5, weight: selected ? .medium : .regular)).lineLimit(1)
                 Spacer(minLength: 0)
-                Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary)
+                Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.inkMuted)
             }
             .padding(.horizontal, 10).frame(height: 30)
-            .background(targeted ? trackAccent.opacity(0.3) : Color.primary.opacity(selected ? 0.1 : hover ? 0.05 : 0), in: .rect(cornerRadius: 8))
+            .background(targeted ? trackAccent.opacity(0.3) : Color.ink.opacity(selected ? 0.1 : hover ? 0.05 : 0), in: .rect(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -728,13 +723,14 @@ private struct TitleCell: View {
     /// There is no room for a column with the artist.
     let byline: Bool
     let play: () -> Void
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         HStack(spacing: 10) {
             CoverButton(picture: picture, width: 36, height: 36, radius: 6, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 13, weight: state == .idle ? .regular : .semibold))
-                    .foregroundStyle(state == .idle ? Color.primary : trackAccent)
+                    .foregroundStyle(state == .idle || prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.accentInk))
                 if byline && !row.artist.isEmpty { Text(row.artist).font(.system(size: 11.5)).foregroundStyle(.secondary) }
             }
             .lineLimit(1)
@@ -792,9 +788,9 @@ private struct FactRow<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(label).foregroundStyle(.tertiary).frame(width: 28, alignment: .leading)
+            Text(label).foregroundStyle(.inkMuted).frame(width: 28, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(value).foregroundStyle(warning ? Color.orange : Color.primary).lineLimit(1)
+                Text(value).foregroundStyle(warning ? Color.warning : Color.ink).lineLimit(1)
                 if !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled) }
             }
             .help(help)
@@ -840,11 +836,11 @@ private struct NoteField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("备注").font(.system(size: 12)).foregroundStyle(.tertiary)
+            Text("备注").font(.system(size: 12)).foregroundStyle(.inkMuted)
             PromptField(prompt: "用在哪、什么感觉，之后能搜到", text: $text, axis: .vertical)
                 .font(.system(size: 12.5)).lineLimit(3...12).focused($focused)
                 .padding(10)
-                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+                .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 10))
                 .contentShape(Rectangle())
                 .onTapGesture { focused = true }
         }
@@ -879,7 +875,7 @@ private struct EditFavorite: View {
                     TextField("首个来源时间", text: $sourceTime, prompt: Text("03:42"))
                 }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            if !error.isEmpty { Text(error).foregroundStyle(.danger) }
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)

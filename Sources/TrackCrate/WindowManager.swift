@@ -19,7 +19,7 @@ final class LiquidPanel: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         isFloatingPanel = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
@@ -502,6 +502,7 @@ final class WindowManager: ObservableObject {
         case .floating:
             stopNotchMouseMonitors()
             panel.styleMask.insert(.resizable)
+            panel.hasShadow = true
             panel.level = .floating
             panel.isMovableByWindowBackground = false
             panel.ignoresMouseEvents = false
@@ -523,6 +524,8 @@ final class WindowManager: ObservableObject {
             notchGeometry = NotchGeometry.current()
             panel.minSize = .zero
             panel.styleMask.remove(.resizable)
+            // The panel draws its own once it has unfolded.
+            panel.hasShadow = false
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
             panel.isMovableByWindowBackground = false
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
@@ -554,6 +557,7 @@ final class WindowManager: ObservableObject {
             frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - height))
         }
         panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
     }
 
     private func positionNotchCanvas() {
