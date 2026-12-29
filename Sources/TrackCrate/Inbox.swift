@@ -201,8 +201,6 @@ struct GhostIconButton: View {
     let symbol: String
     let help: String
     var size: CGFloat = 14
-    /// On a round piece of glass.
-    var round = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hover = false
@@ -213,9 +211,10 @@ struct GhostIconButton: View {
                 .font(.system(size: size, weight: .medium))
                 .contentTransition(.symbolEffect(.replace))
                 .moves(Motion.fade, with: symbol)
-                .frame(width: round ? 32 : 28, height: round ? 32 : 28)
+                .frame(width: 28, height: 28)
                 .foregroundStyle(hover ? .primary : .secondary)
-                .background(Color.ink.opacity(hover && isEnabled ? 0.07 : 0), in: .circle)
+                // An icon with a circle of its own doesn't get another one around it.
+                .background(Color.ink.opacity(hover && isEnabled && !symbol.contains("circle") ? 0.07 : 0), in: .circle)
                 .contentShape(.circle)
                 .moves(Motion.hover, with: hover)
         }

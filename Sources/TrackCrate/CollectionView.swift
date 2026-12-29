@@ -176,14 +176,9 @@ struct CollectionView: View {
             Spacer(minLength: 6)
             if library.syncing { ProgressView().controlSize(.small) }
             DownloadQueueMenu(lib: model)
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 8) {
-                    filter
-                    GhostIconButton(symbol: showsInfo ? "info.circle.fill" : "info.circle", help: showsInfo ? "收起歌曲信息 (⌘I)" : "显示歌曲信息 (⌘I)", round: true) { showsInfo.toggle() }
-                        .keyboardShortcut("i")
-                        .controlGlass(in: .circle)
-                }
-            }
+            filter
+            GhostIconButton(symbol: showsInfo ? "info.circle.fill" : "info.circle", help: showsInfo ? "收起歌曲信息 (⌘I)" : "显示歌曲信息 (⌘I)", size: 17) { showsInfo.toggle() }
+                .keyboardShortcut("i")
         }
         .padding(.leading, 22).padding(.trailing, 14)
         .frame(height: 80)
@@ -475,7 +470,7 @@ struct CollectionView: View {
             action("随机播放", "shuffle", short: short) { play(playable.shuffled()) }.disabled(playable.isEmpty)
         }
         if !missing.isEmpty && library.scope != .all {
-            action(downloadTitle(missing.count), "arrow.down.circle", short: true) { model.fetch(missing) }
+            action(downloadTitle(missing.count), "arrow.down", short: true) { model.fetch(missing) }
                 .disabled(!canQueue)
         }
     }

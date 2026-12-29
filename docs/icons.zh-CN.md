@@ -28,7 +28,7 @@
 | 20 | 找歌 | `arrow.up.right` | 打开来源或平台搜索 |
 | 21 | 曲库 | `plus` | 只记下、新建歌单或曲库 |
 | 22 | 曲库 | `text.badge.plus` | 加入歌单 |
-| 23 | 曲库 | `arrow.down.circle` | 下载歌曲、批量下载、未下载 |
+| 23 | 曲库 | `arrow.down.circle` | 下载歌曲、未下载；放在玻璃胶囊里时用不带圆的 `arrow.down` |
 | 24 | 曲库 | `list.bullet` | 下载队列 |
 | 25 | 曲库 | `stop.circle` | 停止任务 |
 | 26 | 曲库 | `folder` | 打开曲库、在访达中显示 |
