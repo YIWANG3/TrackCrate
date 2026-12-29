@@ -182,6 +182,7 @@ struct GhostButton: View {
         .buttonStyle(PressStyle())
         .pointerStyle(isEnabled ? .link : .default)
         .onHover { hover = $0 }
+        .geometryGroup()
     }
 }
 
@@ -223,6 +224,8 @@ struct GhostIconButton: View {
         .help(help)
         .accessibilityLabel(help)
         .onHover { hover = $0 }
+        // SwiftUI puts what a clicked button shows straight to its new place. Around the button, the place moves with the rest.
+        .geometryGroup()
     }
 }
 

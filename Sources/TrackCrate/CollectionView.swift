@@ -21,6 +21,7 @@ struct CollectionView: View {
     @AppStorage("libraryInfo") private var showsInfo = false
     @AppStorage("librarySidebar") private var sidebarWidth = Self.usualSidebar
     @AppStorage("libraryInfoWidth") private var infoWidth = Self.usualInfo
+    @Environment(\.displayScale) private var displayScale
     @Namespace private var marks
     static let usualSidebar = 200.0, usualInfo = 268.0
     /// What the songs need at least beside the panels.
@@ -53,28 +54,32 @@ struct CollectionView: View {
                         .geometryGroup()
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                content(beside: showSidebar)
-                    .contentSheet(depth: settings.depth, leading: showSidebar, trailing: showInfo)
-                    .overlay(alignment: .leading) {
-                        if showSidebar {
-                            WidthHandle(width: Binding(get: { side }, set: { sidebarWidth = $0 }), range: 164...max(164, min(340, widest - (showInfo ? info : 0))),
-                                        usual: Self.usualSidebar, label: "侧栏宽度").offset(x: -6)
+                // What is known about a song lies on the same sheet as the songs.
+                HStack(spacing: 0) {
+                    content(beside: showSidebar)
+                        .overlay(alignment: .trailing) {
+                            if showInfo {
+                                WidthHandle(width: Binding(get: { info }, set: { infoWidth = $0 }), range: 236...max(236, min(400, widest - (showSidebar ? side : 0))),
+                                            usual: Self.usualInfo, leading: false, label: "歌曲信息宽度").offset(x: 6)
+                            }
                         }
+                        .zIndex(1)
+                    if showInfo {
+                        inspector(width: info)
+                            .frame(width: info)
+                            .overlay(alignment: .leading) { Rectangle().fill(Color.ink.opacity(0.1)).frame(width: 1 / displayScale) }
+                            .geometryGroup()
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
-                    .overlay(alignment: .trailing) {
-                        if showInfo {
-                            WidthHandle(width: Binding(get: { info }, set: { infoWidth = $0 }), range: 236...max(236, min(400, widest - (showSidebar ? side : 0))),
-                                        usual: Self.usualInfo, leading: false, label: "歌曲信息宽度").offset(x: 6)
-                        }
-                    }
-                    .zIndex(1)
-                if showInfo {
-                    inspector(width: info)
-                        .frame(width: info)
-                        .onGlass()
-                        .geometryGroup()
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
+                .contentSheet(depth: settings.depth, leading: showSidebar)
+                .overlay(alignment: .leading) {
+                    if showSidebar {
+                        WidthHandle(width: Binding(get: { side }, set: { sidebarWidth = $0 }), range: 164...max(164, min(340, widest - (showInfo ? info : 0))),
+                                    usual: Self.usualSidebar, label: "侧栏宽度").offset(x: -6)
+                    }
+                }
+                .zIndex(1)
             }
             .moves(with: showSidebar)
             .moves(with: showInfo)

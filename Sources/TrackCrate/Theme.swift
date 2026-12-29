@@ -156,12 +156,11 @@ private struct PanelGlass: ViewModifier {
 private struct ContentSheet: ViewModifier {
     let depth: Double
     let leading: Bool
-    let trailing: Bool
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let left: CGFloat = leading ? 18 : 0, right: CGFloat = trailing ? 18 : 0
-        let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: right, topTrailingRadius: right, style: .continuous)
+        let radius: CGFloat = leading ? 18 : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius, style: .continuous)
         // Together with what the window covers already.
         let cover = 1 - (1 - 0.94) / (1 - Surface.side)
         content
@@ -288,9 +287,7 @@ struct WidthHandle: View {
 
 extension View {
     func panelGlass(depth: Double, cover: Double = Surface.opacity) -> some View { modifier(PanelGlass(depth: depth, cover: cover)) }
-    func contentSheet(depth: Double, leading: Bool = true, trailing: Bool = false) -> some View {
-        modifier(ContentSheet(depth: depth, leading: leading, trailing: trailing))
-    }
+    func contentSheet(depth: Double, leading: Bool = true) -> some View { modifier(ContentSheet(depth: depth, leading: leading)) }
     func controlGlass(in shape: some Shape = .capsule, interactive: Bool = true) -> some View { modifier(ControlGlass(shape: shape, interactive: interactive)) }
     func arrives(with value: some Equatable) -> some View { modifier(Arrive(value: value)) }
 
