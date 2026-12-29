@@ -17,12 +17,25 @@ from bilibili_api import HEADERS, request_settings
 from bili_cli.exceptions import AuthenticationError, NetworkError, NotFoundError, RateLimitError
 
 
+def readable(data, frames):
+    """The SDK fails on a picture codec it has no name for, even when only the sound is wanted."""
+    dash = data.get("dash")
+    if not dash:
+        return data
+    pictures = []
+    if frames:
+        # H.265 comes as "hev1" or "hvc1", and the SDK only knows the first.
+        named = [dict(row, codecs=row.get("codecs", "").replace("hvc1", "hev1")) for row in dash.get("video") or []]
+        pictures = [row for row in named if any(codec.value in row["codecs"] for codec in client.video.VideoCodecs)]
+    return dict(data, dash=dict(dash, video=pictures))
+
+
 def stream(data, frames):
     # bili audio targets speech recognition and caps ordinary audio at 64K.
     # Use its own SDK picker with its native quality range, before passing
     # the chosen stream to bili-cli's downloader. Never join unrelated parts.
     video = client.video
-    detector = video.VideoDownloadURLDataDetecter(data)
+    detector = video.VideoDownloadURLDataDetecter(readable(data, frames))
     if len(data.get("durl") or []) > 1:
         # The SDK only returns the first file of a segmented legacy upload.
         raise ValueError("segmented media")
