@@ -9,10 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import web
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Resources"))
-import bili_media as media
+import bili_media as media  # It decides how aiohttp is loaded.
+from aiohttp import web
 
 
 BV = "BV1gb4y127eg"
@@ -41,6 +40,36 @@ class MediaTest(unittest.TestCase):
             search.assert_awaited_once_with("--title")
             self.assertEqual(songs[0]["pic"], row["pic"])
             self.assertEqual(songs[0]["duration"], "03:40")
+
+    def test_replies_can_be_read(self):
+        # The versions of aiohttp and Brotli that are installed together can't read "br".
+        async def verify():
+            asked = []
+
+            async def reply(request):
+                asked.append(request.headers.get("Accept-Encoding", ""))
+                answer = web.json_response({"ok": True})
+                answer.enable_compression()
+                return answer
+
+            app = web.Application()
+            app.router.add_get("/", reply)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            try:
+                port = site._server.sockets[0].getsockname()[1]
+                async with media.aiohttp.ClientSession() as session, session.get(f"http://127.0.0.1:{port}/") as response:
+                    self.assertEqual(await response.json(), {"ok": True})
+            finally:
+                await runner.cleanup()
+            self.assertIn("gzip", asked[0])
+            self.assertNotIn("br", asked[0])
+        asyncio.run(verify())
+        # Live rooms of bilibili-api use it themselves.
+        import brotli
+        self.assertTrue(brotli.compress(b"x"))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required to generate silence")
     def test_local_transfer(self):

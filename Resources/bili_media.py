@@ -7,7 +7,11 @@ import sys
 from urllib.parse import urlsplit
 from urllib.request import getproxies_environment, proxy_bypass_environment
 
+# bilibili-api needs Brotli 1.1, and aiohttp 3.14 can only read "br" replies with 1.2. When aiohttp doesn't find it,
+# it doesn't ask for them.
+sys.modules["brotli"] = sys.modules["brotlicffi"] = None
 import aiohttp
+del sys.modules["brotli"], sys.modules["brotlicffi"]
 from bili_cli import client, payloads
 from bilibili_api import HEADERS, request_settings
 from bili_cli.exceptions import AuthenticationError, NetworkError, NotFoundError, RateLimitError
