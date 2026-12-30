@@ -21,13 +21,15 @@ func rgb(_ hex: Int) -> NSColor {
 let ink = rgb(0x19191b)
 let grey = rgb(0x68696d)
 let line = rgb(0xe6e6e6)
-let symbols = Set(records[4..<51].map { $0[2] })
-func glyph(_ name: String) -> NSImage {
-  NSImage(contentsOfFile: "Resources/Icons/" + name + ".svg")!
+/// As the app draws them: medium lines, a fainter second layer.
+func glyph(_ name: String, _ color: NSColor) -> NSImage {
+  let even = ["checkmark.circle.fill", "exclamationmark.triangle", "repeat.1"].contains(name)
+  let style = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+    .applying(even ? .preferringMonochrome() : .init(hierarchicalColor: color))
+  return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(style)!
 }
-let bundled = try FileManager.default.contentsOfDirectory(atPath: "Resources/Icons")
-  .filter { $0.hasSuffix(".svg") }.map { String($0.dropLast(4)) }
-precondition(symbols == Set(bundled))
+let symbols = Set(records[4..<51].map { $0[2] })
+precondition(symbols.count == 47)
 func board(_ scale: Int, file: String) throws {
   let W: CGFloat = 1344
   let H: CGFloat = 1520
@@ -117,16 +119,18 @@ func board(_ scale: Int, file: String) throws {
         let c = [0xff5f57, 0xfebc2e, 0x28c840][num - 52]
         box(xmid - 9, ymid - 9, 18, 18, rgb(c), 9)
       default:
-        let alpha: CGFloat = name == "circle" ? 0.25 : (num < 10 || name == "check-circle" ? 0.95 : 0.68)
-        image(glyph(name), xmid, ymid, 26, (dark ? NSColor.white : ink).withAlphaComponent(alpha))
+        let symbol = glyph(name, dark ? .white : ink)
+        image(
+          symbol, xmid, ymid, max(symbol.size.width, symbol.size.height),
+          symbol.isTemplate ? (dark ? .white : ink) : nil)
       }
     }
     text(row[3], x + 135, y + 16, 15, .medium, ink, false, 267)
-    text(name, x + 135, y + 41, 13, .regular, grey, true, 267)
+    text(name, x + 135, y + 41, name.count > 34 ? 10 : 13, .regular, grey, true, 267)
   }
   box(46, 1459, W - 92, 1, ink)
   text(
-    "01–03  品牌与音乐标志       04  系统备用音符       05–51  Solar 两层灰     52–54  macOS 窗口控件示意", 46,
+    "01–03  品牌与音乐标志       04  系统备用音符       05–51  SF Symbols 线条     52–54  macOS 窗口控件示意", 46,
     1478, 14, .regular, grey)
   text("macOS 26", 1215, 1478, 14, .regular, grey, true)
   NSGraphicsContext.restoreGraphicsState()

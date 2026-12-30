@@ -533,7 +533,7 @@ struct CollectionView: View {
             action(L("随机播放"), .shuffle, short: short) { player.play(playable.compactMap(model.tune), shuffled: true) }.disabled(playable.isEmpty)
         }
         if !missing.isEmpty && library.scope != .all {
-            action(downloadTitle(missing.count), .arrowDown, short: true) { model.fetch(missing) }
+            action(downloadTitle(missing.count), .downloadPlain, short: true) { model.fetch(missing) }
                 .disabled(!canQueue)
         }
     }

@@ -65,8 +65,7 @@ endif
 	mkdir -p $(APP)/Contents/Resources/Browser
 	cp -R $(EXTENSION)/_locales $(APP)/Contents/Resources/Browser/
 	cp $(EXTENSION)/*.json $(EXTENSION)/*.js $(EXTENSION)/*.mjs $(EXTENSION)/*.png $(APP)/Contents/Resources/Browser/
-	rm -rf $(APP)/Contents/Resources/Icons
-	cp -R Resources/Playlists Resources/Icons $(APP)/Contents/Resources/
+	cp -R Resources/Playlists $(APP)/Contents/Resources/
 	codesign --force --sign "$(SIGN_IDENTITY)" $(if $(filter-out -,$(SIGN_IDENTITY)),--options runtime --timestamp) $(APP)
 	codesign --verify --strict $(APP)
 
@@ -111,8 +110,7 @@ icons:
 
 test-interface:
 	mkdir -p .build/interface
-	rm -rf .build/interface/Icons
-	cp -R Resources/Icons Resources/*.lproj .build/interface/
+	cp -R Resources/*.lproj .build/interface/
 	swiftc $(FLAGS) Sources/TrackCrate/Localization.swift Sources/TrackCrate/Icons.swift Tests/InterfaceTests.swift -o .build/interface/check
 	.build/interface/check
 
@@ -123,8 +121,6 @@ test: test-collection test-finder test-interface
 
 test-ui:
 	mkdir -p .build
-	rm -rf .build/Icons
-	cp -R Resources/Icons .build/
 	cp Resources/bili_media.py .build/
 	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/PanelTests.swift Tests/FlowTests.swift Tests/MCPTests.swift -o .build/panel-tests
 	.build/panel-tests
