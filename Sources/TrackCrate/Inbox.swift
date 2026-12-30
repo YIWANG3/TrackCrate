@@ -896,7 +896,7 @@ struct Inbox: View {
                 .padding(1)
                 .controlGlass()
                 .keyboardShortcut("j", modifiers: .command)
-                .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或添加图片")) + " (⌘J)")
+                .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或识别图中文字")) + " (⌘J)")
                 .accessibilityValue(wm.optionsExpanded ? L("已展开") : L("已收起"))
             }
 

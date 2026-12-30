@@ -515,6 +515,30 @@ func checkFlow(settings: AppSettings) throws {
     precondition(model.options.evidence == "https://youtu.be/ABC12345678" && !model.submitsDownload)
     model.removeImage()
     precondition(!model.hasClues && model.note == "海边的歌" && model.clueProblem.isEmpty)
+    // Words that were searched for before the picture came were about another song. A link stays, the picture is about it.
+    func picture(_ text: String) {
+        model.readClues { text }
+        while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    model.options.agent = false
+    model.note = "Song49"
+    model.submit()
+    finish("a search before the picture")
+    precondition(!model.results.isEmpty)
+    picture("  ")
+    precondition(model.note == "Song49" && !model.results.isEmpty, "Nothing was read, so nothing changes")
+    picture("字幕")
+    precondition(model.note.isEmpty && model.options.evidence == "字幕" && model.results.isEmpty && model.canSubmit)
+    model.note = "Song49 现场"
+    picture("字幕二")
+    precondition(model.note == "Song49 现场", "This has not been searched for yet")
+    model.forget()
+    model.note = "https://youtu.be/ABC12345678\n00:10 Song49"
+    model.submit()
+    finish("a video before the picture")
+    let linked = model.note
+    picture("字幕")
+    precondition(model.note == linked && !linked.isEmpty)
     model.note = ""
     model.forget()
 

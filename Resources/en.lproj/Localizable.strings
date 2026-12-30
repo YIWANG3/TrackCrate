@@ -49,7 +49,7 @@
 "更多条件 · $1" = "Filters · $1";
 "更多条件" = "Filters";
 "收起条件" = "Hide filters";
-"选来源、版本或添加图片" = "Choose sources, versions or an image";
+"选来源、版本或识别图中文字" = "Choose sources, versions or read text in an image";
 "已展开" = "Expanded";
 "已收起" = "Collapsed";
 "正在停止…" = "Stopping…";
@@ -115,8 +115,9 @@
 "不要合集、串烧和循环播放的长视频" = "Exclude long compilations, medleys and loops";
 "参考" = "Clues";
 "添加图片" = "Add Image";
+"识别图中文字" = "Read Text in Image";
 "更换图片" = "Replace Image";
-"在本机识别图片文字" = "Read text from an image on this Mac";
+"只在本机读图里的文字。画面本身不参与找歌，也不会发送" = "Only reads the words in it, on this Mac. The picture itself isn’t looked at or sent";
 "移除参考曲 " = "Remove reference ";
 "时间点" = "Time";
 "视频里听到这首歌的时间点" = "When the song plays in the video";

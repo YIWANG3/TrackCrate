@@ -126,6 +126,8 @@ struct SongResult: Identifiable {
     @Published var folded = false
     /// The conditions have changed since these results were found.
     private var outdated = false
+    /// What the button was last pressed for.
+    private var searched = ""
     /// The chosen lines of `playlist`, or songs of a batch.
     @Published var selected = Set<Int>()
     @Published var status = ""
@@ -474,6 +476,9 @@ struct SongResult: Identifiable {
                 clueProblem = problem
             } else {
                 clear()
+                // Words that have been searched for already were about another song. A link or a song of the catalog
+                // is what the picture is about.
+                if input == searched && target == nil && !hasVideo && note.range(of: "://") == nil { note = "" }
                 options.evidence = found
             }
             reading = false
@@ -626,6 +631,7 @@ struct SongResult: Identifiable {
     func submit() {
         guard isReady, !working, !testing, !reading else { return }
         if reopens { return folded = false }
+        searched = input
         if folded { clear() }
         if isBatch {
             let jobs = selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } }

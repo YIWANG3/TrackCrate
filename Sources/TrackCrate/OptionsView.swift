@@ -62,10 +62,10 @@ struct OptionsView: View {
                     ProgressView().controlSize(.small).frame(width: 28)
                 } else {
                     Button(action: readImage) {
-                        Label { Text(lib.options.evidence.isEmpty ? L("添加图片") : L("更换图片")) } icon: { Glyph(.image, size: 16) }
+                        Label { Text(lib.options.evidence.isEmpty ? L("识别图中文字") : L("更换图片")) } icon: { Glyph(.image, size: 16) }
                     }
                     .buttonStyle(ChipStyle(selected: false))
-                    .help(L("在本机识别图片文字"))
+                    .help(L("只在本机读图里的文字。画面本身不参与找歌，也不会发送"))
                 }
                 if !lib.clueProblem.isEmpty {
                     Text(lib.clueProblem).foregroundStyle(.warning).lineLimit(1).help(lib.clueProblem)
