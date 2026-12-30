@@ -301,6 +301,9 @@ struct PanelTests {
         }
         _ = settle("sidebar as usual")
         precondition(width() == CollectionView.usualSidebar, "Sidebar \(width())")
+        UserDefaults.standard.set(true, forKey: "libraryInfo")
+        _ = settle("details")
+        try checkTagField(in: window, of: collection)
         for (key, value) in kept { UserDefaults.standard.set(value, forKey: key) }
         window.setFrame(frame, display: true)
         print("PASS: the sidebar's width follows the pointer within its limits")
@@ -588,12 +591,15 @@ struct PanelTests {
 
         // A version on YouTube: its address is asked for once, and the length comes from the search.
         let clip = Tune(source: video("VIDEO"), title: "V", seconds: 12)
+        // One song again is for the library. Nothing by a preview says so, or turns it off.
+        player.mode = .one
         player.toggle(clip)
         precondition(player.clock.length == 12 && player.tune?.isPreview == true)
         wait("streaming") { player.state(of: clip.source) == .playing && player.clock.time > 0 }
         precondition(player.clock.length == 12)
         player.seek(to: 11.5)
         wait("the end of the version") { player.tune == nil }
+        player.mode = .order
         player.toggle(clip)
         wait("streaming again") { player.state(of: clip.source) == .playing }
         precondition(asked == ["VIDEO"])

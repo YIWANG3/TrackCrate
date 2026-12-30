@@ -1129,6 +1129,8 @@ private struct TagsField: View {
                     .onSubmit { add(); adding = true; focused = true }
                     .onExitCommand { text = ""; adding = false }
                     .onChange(of: focused) { _, now in if !now { add(); adding = false } }
+                    // Another song is picked, or the details are put away. What was typed is for this one.
+                    .onDisappear { if library.items.contains(where: { $0.id == item.id }) { add() } }
                     .accessibilityLabel("新标签")
             } else {
                 Button { adding = true } label: {

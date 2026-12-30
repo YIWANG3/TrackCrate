@@ -894,6 +894,71 @@ func checkTagging(settings: AppSettings) throws {
     print("PASS: tags come by themselves in one request, only names are sent, removed ones stay away, failures wait for the user")
 }
 
+/// A tag that is being typed belongs to its song, wherever the user goes next.
+@MainActor
+func checkTagField(in window: NSWindow, of library: TrackCollection) throws {
+    // SwiftUI tells where its buttons are only when somebody asks for them this way.
+    let set = Selector(("accessibilitySetValue:forAttribute:")), assistance = "AXEnhancedUserInterface" as NSString
+    _ = NSApp.perform(set, with: true as NSNumber, with: assistance)
+    defer { _ = NSApp.perform(set, with: false as NSNumber, with: assistance) }
+    func settle(_ seconds: Double = 0.25) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func find(_ label: String, in element: Any, _ depth: Int = 0) -> NSRect? {
+        guard depth < 40, let element = element as? NSObject else { return nil }
+        func value(_ name: String) -> Any? { element.responds(to: Selector((name))) ? element.value(forKey: name) : nil }
+        if value("accessibilityLabel") as? String == label, let frame = (value("accessibilityFrame") as? NSValue)?.rectValue, frame.width > 0 { return frame }
+        for child in value("accessibilityChildren") as? [Any] ?? [] { if let found = find(label, in: child, depth + 1) { return found } }
+        return nil
+    }
+    func key(_ characters: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+    let songs = library.visible.prefix(2).map(\.id), before = library.items.first { $0.id == songs[0] }!
+    func tags(_ index: Int) -> [String] { library.items.first { $0.id == songs[index] }!.tags.map(\.name) }
+    func type(_ text: String) {
+        library.selection = [songs[0]]
+        settle()
+        let plus = window.convertFromScreen(find("添加标签", in: window.contentView!)!)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: kind, location: NSPoint(x: plus.midX, y: plus.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        settle()
+        let editor = window.firstResponder as! NSTextView
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        settle(0.1)
+    }
+    type("one")
+    window.sendEvent(key("\r", 36))
+    settle()
+    precondition(tags(0) == ["one"] && window.firstResponder is NSTextView, "Return adds it and waits for another one")
+    window.sendEvent(key("\u{1b}", 53))
+    settle()
+    type("none")
+    window.sendEvent(key("\u{1b}", 53))
+    settle()
+    precondition(tags(0) == ["one"], "Esc drops it")
+    // What a click on another song does: it takes the focus and selects the row.
+    type("two")
+    let table = views(window.contentView!).compactMap { $0 as? NSTableView }.first!
+    window.makeFirstResponder(table)
+    table.selectRowIndexes([1], byExtendingSelection: false)
+    settle()
+    precondition(library.selection == [songs[1]] && tags(0) == ["one", "two"] && tags(1).isEmpty, "\(tags(0)) \(tags(1))")
+    type("three")
+    for shown in [false, true] {
+        precondition(window.performKeyEquivalent(with: key("i", 34, .command)))
+        settle()
+        precondition((find("添加标签", in: window.contentView!) != nil) == shown)
+    }
+    precondition(tags(0) == ["one", "two", "three"] && tags(1).isEmpty, "\(tags(0)) \(tags(1))")
+    try library.edit(before)
+    library.selection = []
+    settle()
+    print("PASS: a tag that is being typed stays with its song when another one is picked or the details are put away")
+}
+
 /// Songs from several sites, with fake tools that answer like the sites do.
 @MainActor
 func checkSites(settings: AppSettings) throws {

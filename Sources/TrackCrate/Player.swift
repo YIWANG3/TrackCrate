@@ -310,7 +310,7 @@ struct Tune: Hashable {
         let center = NotificationCenter.default
         center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
-            if self.mode == .one { self.again() } else if self.hasNext { self.next() } else { self.stop() }
+            if self.mode == .one && !tune.isPreview { self.again() } else if self.hasNext { self.next() } else { self.stop() }
         }.store(in: &watching)
         center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.lose(tune)
