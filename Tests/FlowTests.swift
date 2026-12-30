@@ -58,7 +58,7 @@ func checkFlow(settings: AppSettings) throws {
 
     let library = TrackCollection(at: temp.appendingPathComponent("flow.tccatalog"), folder: folder)
     var reads = 0
-    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), review: { { _, _ in true } }, readVideo: { source in
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), readVideo: { source in
         reads += 1
         guard source == .bili("BV12g4y137UA", page: 1) else { throw Failure("offline") }
         return VideoClues(label: "B 站简介", title: "Trip", rows: ["00:00 Song41", "03:18 Song42", "06:00 Song43"])
@@ -100,25 +100,44 @@ func checkFlow(settings: AppSettings) throws {
     model.keep(model.results[0].songs[0])
     precondition(library.items.count == 2 && library.audio(library.items[0]) == nil)
     let noted = library.items[0].id
-    try Data(#"{"songs":[{"id":"S1","picks":["vid0001___5"],"certain":true}]}"#.utf8).write(to: answer)
-    model.recommend()
-    finish("recommendation")
-    precondition(lines(requests) == 1 && model.results[0].recommended && model.results[0].songs.count == 8 && model.results[0].songs[0].id == "vid0001___5")
     settings.autoClearInput = true
-    model.download(model.results[0].songs[0])
+    model.download(model.results[0].songs.first { $0.id == "vid0001___5" }!)
     var measurements: [Double] = []
     let meter = model.$active.compactMap { id in id == nil ? nil : model.progress.$fraction }
         .switchToLatest().compactMap { $0 }.sink { measurements.append($0) }
     finish("last download")
     meter.cancel()
     precondition(measurements.contains(0.25) && measurements.last == 1, "Byte progress then processing: \(measurements)")
-    precondition(model.note.isEmpty && model.results.isEmpty && model.entries.count == 1 && library.items.count == 3)
-    print("PASS: a search lists versions, only the chosen one is downloaded, the agent is asked on request")
+    precondition(model.note == "Song1" && model.results.count == 1 && model.results[0].songs.count == 8 && model.entries.isEmpty, "What was found stays until the user closes it")
+    precondition(model.status.hasPrefix("已下载 1 首") && library.items.count == 3 && lines(requests) == 0)
+    print("PASS: a search lists versions, only the chosen one is downloaded, the agent is never asked to compare them")
+
+    // Results that were put away come back without another search, as long as nothing else is asked for.
+    let kept = model.results[0].id, looked = lines(searches)
+    model.folded = true
+    precondition(model.reopens && model.action == "搜索" && model.canSubmit)
+    model.submit()
+    precondition(!model.working && !model.folded && model.results[0].id == kept && model.results[0].songs.count == 8 && lines(searches) == looked)
+    model.submit()
+    finish("search again")
+    precondition(model.results.count == 1 && model.results[0].id != kept, "Without folding the button searches anew")
+    let second = model.results[0].id
+    model.options.version = .live
+    model.folded = true
+    precondition(!model.reopens)
+    model.submit()
+    finish("other conditions")
+    precondition(!model.folded && model.results.count == 1 && model.results[0].id != second, "Other conditions need another search")
+    model.options.version = .any
+    model.folded = true
+    model.note = "Song1 x"
+    precondition(model.results.isEmpty && !model.folded && !model.reopens, "Other words start over")
 
     // A noted song is downloaded into its own entry, by link or after a search.
+    let earlier = lines(searches)
     model.fetch(library.items.first { $0.id == noted }!)
     finish("noted song")
-    precondition(library.items.count == 3 && library.items.allSatisfy { library.audio($0) != nil } && lines(searches) == 1)
+    precondition(library.items.count == 3 && library.items.allSatisfy { library.audio($0) != nil } && lines(searches) == earlier)
     let apple = try library.add([Favorite(title: "Song7", artist: "Iris", recording: URL(string: "https://music.apple.com/us/song/morning/111"))])
     model.fetch(library.items[0])
     finish("search for a noted song")
@@ -191,7 +210,11 @@ func checkFlow(settings: AppSettings) throws {
     // A playlist is searched at once, with one version chosen per song.
     try Data(#"{"songs":[{"id":"S1","picks":["vid0011___4"],"certain":true},{"id":"S2","picks":["vid0012___9"]},{"id":"S3","picks":[]}]}"#.utf8).write(to: answer)
     submit("00:10 Song11\n01:20 Song12\n02:30 Song13\n03:40 Broken")
-    precondition(model.playlist.isEmpty && model.results.map(\.pick) == ["vid0011___4", "vid0012___9", nil, nil] && lines(requests) == 2)
+    precondition(model.playlist.isEmpty && model.results.map(\.pick) == ["vid0011___4", "vid0012___9", nil, nil] && lines(requests) == 1)
+    model.folded = true
+    precondition(!model.isBatch && model.reopens && model.action != "下载 2 首" && !model.submitsDownload, "What is out of sight isn't downloaded")
+    model.submit()
+    precondition(!model.working && model.isBatch && lines(requests) == 1, "The list is back as it was")
     precondition(model.selected == [0, 1] && model.action == "下载 2 首" && model.results[3].failure != nil && model.results.map(\.certain) == [true, false, false, false])
     model.submit()
     finish("batch")
@@ -208,11 +231,11 @@ func checkFlow(settings: AppSettings) throws {
     let link = model.results[1].picked?.link
     model.submit()
     finish("another version")
-    precondition(library.download(of: link) != nil && model.results.count == 4 && !model.note.isEmpty, "Song13 is still to do")
+    precondition(library.download(of: link) != nil && model.results.count == 4 && !model.note.isEmpty)
     model.choose(model.results[2].songs[0], at: 2)
     model.submit()
     finish("last of the batch")
-    precondition(model.results.isEmpty && model.note.isEmpty)
+    precondition(model.results.count == 4 && !model.note.isEmpty && model.selected.isEmpty && model.action == "下载", "A finished list stays too")
     try Data(#"{"songs":[{"id":"S1","picks":[]},{"id":"S2","picks":["made-up"]}]}"#.utf8).write(to: answer)
     submit("1. Song21 Iris\n2. Song22 Iris")
     precondition(model.results.count == 2 && model.selected.isEmpty && model.status.hasPrefix("没有找到合适的版本"))
@@ -272,7 +295,19 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("suggestions")
     precondition(lines(requests) == asked + 1 && model.results.map(\.query) == ["Iris Song31", "Leo Unknown Song39"] && model.results.map(\.certain) == [true, false])
-    precondition(model.selected.isEmpty && model.action == "下载" && model.results[1].reason == "慢板" && model.status.contains("推荐了 2 首") && model.status.contains("1 首待确认"))
+    // They look and work like the versions of a single song: no ticks, and the button searches again.
+    precondition(model.selected.isEmpty && !model.isBatch && !model.submitsDownload && model.action == "请 Codex 找歌" && model.status == "Codex 推荐了 2 首", model.status)
+    precondition(model.candidates.map(\.song.id) == model.results.map(\.pick) && model.candidates[0].hint.hasPrefix("Iris Song31：开阔的弦乐\n") && !model.candidates[0].hint.contains("先试听")
+                 && model.candidates[1].hint.contains("慢板") && model.candidates[1].hint.contains("先试听一下") && model.webPhrase == "适合雪山航拍的歌")
+    model.download(model.candidates[0].song)
+    finish("one suggestion")
+    precondition(model.failures.isEmpty && model.candidates.count == 2 && model.status.hasPrefix("已下载 1 首") && library.download(of: model.candidates[0].song.link) != nil)
+    let had = library.items.count
+    model.keep(model.candidates[1].song)
+    precondition(library.items.count == had + 1 && library.items[0].title == "Leo Unknown Song39" && library.needsDownload(library.items[0]))
+    model.submit()
+    finish("suggestions again")
+    precondition(lines(requests) == asked + 2 && model.candidates.count == 2, "The button asks again instead of downloading")
     model.note = "JVKE的热门BGM"
     precondition(!model.asksAgent && model.results.isEmpty)
     model.options.agent = true
@@ -338,6 +373,10 @@ func checkFlow(settings: AppSettings) throws {
     model.change(current)
     finish("other versions")
     precondition(model.results.first?.item == apple && model.results[0].replacing && model.note == "Iris Song7")
+    model.download(model.results[0].songs[2])
+    finish("first replacement")
+    precondition(library.items.first { $0.id == apple }?.recording?.absoluteString.hasSuffix("vid0007___2") == true)
+    precondition(model.target == nil && model.results.count == 1, "The next search is about any song, and these results stay")
     model.download(model.results[0].songs[3])
     finish("replacement")
     var replaced = library.items.first { $0.id == apple }!
@@ -369,6 +408,7 @@ func checkFlow(settings: AppSettings) throws {
     finish("noted moment downloaded")
     let named = library.items.first { $0.id == moment }!
     precondition(library.audio(named) != nil && !named.isUntitled && named.sources.count == 1 && model.options == SearchOptions(sites: [.youtube]))
+    precondition(model.results.count == 1 && model.note == "Song43" && !model.hasClues && model.action == "搜索", "Its time isn't used for the next video")
     print("PASS: length and version filters, replacing a version and naming a noted moment")
 
     // The song a version is wanted for isn't forgotten when the search is changed or fails.
@@ -401,12 +441,10 @@ func checkFlow(settings: AppSettings) throws {
     model.note = ""
     precondition(model.target == nil && model.results.isEmpty)
     // Asked for a preferred version, the agent is told which.
-    submit("Song46")
-    try Data(#"{"songs":[{"id":"S1","picks":["vid0046___2"],"certain":true}]}"#.utf8).write(to: answer)
-    model.recommend()
-    finish("live version")
+    try Data(#"{"songs":[{"id":"S1","picks":["vid0046___2"],"certain":true},{"id":"S2","picks":["vid0049___3"],"certain":true}]}"#.utf8).write(to: answer)
+    submit("00:10 Song46\n01:20 Song49\n02:30 Broken")
     let question = try String(contentsOf: prompt, encoding: .utf8)
-    precondition(question.contains("Song46 live") && model.results[0].songs[0].id == "vid0046___2")
+    precondition(question.contains("Song46 live") && question.contains("Song49 live") && model.results.map(\.pick) == ["vid0046___2", "vid0049___3", nil])
     model.options = SearchOptions(sites: [.youtube])
 
     // Several guesses for one moment. Only one of them can be the song.
@@ -418,18 +456,14 @@ func checkFlow(settings: AppSettings) throws {
     try Data(#"{"songs":[{"artist":"Iris","title":"Song47","reason":"弦乐"},{"artist":"Leo","title":"Song48"}],"suggested":false}"#.utf8).write(to: answer)
     model.submit()
     finish("guesses")
-    precondition(model.choosesOne && model.selected.isEmpty && model.status.contains("试听后勾选"))
-    model.toggle(0)
-    model.toggle(1)
-    precondition(model.selected == [1] && model.action == "下载 1 首")
+    precondition(model.offered && !model.isBatch && model.selected.isEmpty && model.status == "Codex 列出了 2 首可能的歌" && model.webPhrase == nil, model.status)
     let sofar = library.items.count
-    model.keepInput()
+    model.keep(model.candidates[1].song)
     let solved = library.items.first { $0.id == puzzle }!
     precondition(library.items.count == sofar && solved.title == "Leo Song48" && Engine.videoID(solved.recording!) == "vid0048___0" && solved.sources.count == 1)
     // A song that was removed in the meantime comes back as a new one instead of getting lost.
     try library.remove(puzzle)
-    model.toggle(0)
-    model.keepInput()
+    model.keep(model.candidates[0].song)
     precondition(library.items.count == sofar && library.items[0].id != puzzle && library.items[0].title == "Iris Song47")
     model.note = ""
 
@@ -438,7 +472,7 @@ func checkFlow(settings: AppSettings) throws {
     model.options.evidence = "弦乐开头，女声"
     model.submit()
     finish("free guesses")
-    precondition(model.results.count == 2 && model.selected.isEmpty && !model.choosesOne)
+    precondition(model.candidates.count == 2 && model.selected.isEmpty && model.results.allSatisfy { $0.item == nil })
     model.clear()
 
     // The time belongs to the video. Without one it isn't used, with one it is saved along.
@@ -481,6 +515,25 @@ func checkFlow(settings: AppSettings) throws {
     precondition(model.options.evidence == "https://youtu.be/ABC12345678" && !model.submitsDownload)
     model.removeImage()
     precondition(!model.hasClues && model.note == "海边的歌" && model.clueProblem.isEmpty)
+    model.note = ""
+    model.forget()
+
+    // One guess is downloaded. The other ones stay, and are songs of their own from then on.
+    let riddle = try library.add([.bookmark(Discovery(link: URL(string: "https://youtu.be/ABC12345678"), seconds: 200, caption: ""))])
+    model.fetch(library.items.first { $0.id == riddle }!)
+    finish("another unreadable video")
+    model.options.evidence = "弦乐开头，女声"
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song50","reason":"弦乐"},{"artist":"Leo","title":"Song51"}],"suggested":false}"#.utf8).write(to: answer)
+    model.submit()
+    finish("more guesses")
+    model.download(model.candidates[0].song)
+    finish("one guess downloaded")
+    precondition(library.audio(library.items.first { $0.id == riddle }!) != nil && model.target == nil)
+    precondition(model.candidates.count == 2 && model.note == "Iris Song50" && model.results.allSatisfy { $0.item == nil && !$0.replacing })
+    let answered = library.items.count
+    model.download(model.candidates[1].song)
+    finish("the other guess")
+    precondition(library.items.count == answered + 1 && library.items.first { $0.id == riddle }?.recording?.absoluteString.hasSuffix("vid0050___0") == true)
     model.note = ""
     model.forget()
 
@@ -533,7 +586,9 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("a pasted list into a new playlist")
     precondition(library.playlists.map(\.name) == ["Road Trip", "Road Trip 2"] && library.playlists[1].songs.count == 3)
-    precondition(model.results.isEmpty && model.destination == nil && model.note.isEmpty, "The next list starts without a playlist")
+    precondition(model.results.count == 3 && model.destination == .playlist(library.playlists[1].id))
+    model.note = ""
+    precondition(model.results.isEmpty && model.destination == nil, "The next list starts without a playlist")
     // Several noted songs whose links say what to download need no search.
     let soFar = lines(searches)
     try library.add([Favorite(title: "N1", recording: URL(string: youtube + "vid0081___0")), Favorite(title: "N2", recording: URL(string: youtube + "vid0082___0")), Favorite(title: "N3")])
@@ -729,6 +784,222 @@ func checkFlow(settings: AppSettings) throws {
     print("PASS: MCP search, shared App downloads, deduplication, queued and active cancellation without an Agent")
 }
 
+/// Tags from a fake agent, without being asked, for a choice of songs, and after a failure.
+@MainActor
+func checkTagging(settings: AppSettings) throws {
+    let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), bin = temp.appendingPathComponent("bin")
+    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    let automatic = settings.autoTags
+    defer {
+        settings.autoTags = automatic
+        try? fm.removeItem(at: temp)
+    }
+    let requests = temp.appendingPathComponent("requests"), prompt = temp.appendingPathComponent("prompt"), answer = temp.appendingPathComponent("answer")
+    let codex = bin.appendingPathComponent("codex")
+    try Data("""
+    #!/bin/sh
+    if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
+    cat > '\(prompt.path)'; echo asked >> '\(requests.path)'; sleep 0.2; cat '\(answer.path)'
+    """.utf8).write(to: codex)
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
+    func asked() -> Int { ((try? String(contentsOf: requests, encoding: .utf8)) ?? "").split(separator: "\n").count }
+    func reply(_ json: String) throws { try Data(json.utf8).write(to: answer) }
+    func wait(_ label: String, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(20)
+        while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(done(), label)
+    }
+    func rest(_ seconds: Double = 0.5) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    let library = TrackCollection(at: temp.appendingPathComponent("tags.tccatalog"), folder: temp.appendingPathComponent("BGM"))
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true))
+    let provider = model.backend
+    defer { model.backend = provider }
+    model.tagDelay = .milliseconds(100)
+    model.tools.dirs = [bin.path] + model.tools.dirs
+    model.backend = ""
+    settings.autoTags = true
+    func tags(_ id: UUID) -> [String] { library.items.first { $0.id == id }?.tags.map(\.name) ?? [] }
+
+    // Nothing is asked without an agent. Songs added one after the other share a request.
+    let link = URL(string: youtube + "ABC12345678")!
+    let first = try library.add([Favorite(title: "Night Drive", artist: "Iris", album: "Roads", note: "secret note", recording: link)])
+    rest()
+    precondition(asked() == 0 && !model.canTag)
+    try reply(#"{"songs":[{"id":"S1","tags":["Jazz","夜晚","rain",7],"artist":"Leo"},{"id":"S2","tags":["calm","https://x.example"]},{"id":"S9","tags":["错"]}]}"#)
+    model.backend = "codex"
+    let second = try library.add([Favorite(title: "Rain")])
+    let nameless = try library.add([Favorite.bookmark(Discovery.from("https://www.bilibili.com/video/BV1gb4y127eg/")!)])
+    wait("tags") { !tags(first).isEmpty }
+    rest()
+    let sent = try String(contentsOf: prompt, encoding: .utf8)
+    precondition(asked() == 1 && tags(second) == ["爵士", "夜晚"] && tags(first) == ["宁静"] && tags(nameless).isEmpty && model.tagging.isEmpty)
+    precondition(sent.contains("Night Drive") && sent.contains("Roads") && !sent.contains("secret note") && !sent.contains("ABC12345678") && !sent.contains("BV1gb4y127eg"))
+    precondition(library.items.first { $0.id == second }?.artist == "Leo" && library.items.first { $0.id == first }?.artist == "Iris")
+    precondition(library.search("jazz").count == 1 && model.status.isEmpty && !model.working)
+
+    // Removed ones don't come back until the user asks. Their own stay then.
+    var song = library.items.first { $0.id == second }!
+    song.tags = [SongTag(name: "雨天", source: .user)]
+    try library.edit(song)
+    rest()
+    precondition(asked() == 1 && tags(second) == ["雨天"])
+    try reply(#"{"songs":[{"id":"S1","tags":["钢琴"]}]}"#)
+    model.findTags(of: [second])
+    wait("asked again") { tags(second) == ["雨天", "钢琴"] }
+    precondition(asked() == 2)
+
+    // After a failure nothing more is asked until the user does.
+    try reply("no JSON")
+    let third = try library.add([Favorite(title: "Third")])
+    wait("failure") { !model.tagProblem.isEmpty }
+    try reply(#"{"songs":[{"id":"S1","tags":["摇滚"]}]}"#)
+    let failures = asked()
+    _ = try library.add([Favorite(title: "Fourth")])
+    rest()
+    precondition(asked() == failures && model.tagging.isEmpty && tags(third).isEmpty)
+    model.findTags(of: [third])
+    wait("retry") { tags(third) == ["摇滚"] && model.tagging.isEmpty && !library.items.contains { !$0.tagged && !$0.isUntitled } }
+    precondition(model.tagProblem.isEmpty)
+
+    // Who plays a download is asked with the channel it came from, and only once. Songs that got their tags before that are asked about again and keep them.
+    let audio = temp.appendingPathComponent("BGM/clip/clip.mp3")
+    try fm.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("clip".utf8).write(to: audio)
+    try Data(#"{"audio":"clip.mp3","title":"Clip","uploader":"Leo Channel","url":"https://www.youtube.com/watch?v=CLIP1234567"}"#.utf8).write(to: audio.deletingLastPathComponent().appendingPathComponent("track.json"))
+    try reply(#"{"songs":[{"id":"S1","tags":["钢琴"],"artist":"未知"}]}"#)
+    let asking = asked()
+    Task { await library.sync() }
+    wait("a download") { library.items.contains { $0.title == "Clip" && $0.tags.map(\.name) == ["钢琴"] } }
+    let clip = library.items.first { $0.title == "Clip" }!, question = try String(contentsOf: prompt, encoding: .utf8)
+    rest()
+    precondition(clip.artist.isEmpty && asked() == asking + 1 && question.contains("Leo Channel") && !question.contains("CLIP1234567"))
+    try Database(library.file.database).run("UPDATE tc_tag_runs SET artist=0 WHERE track_id=?", [clip.id.uuidString])
+    try reply(#"{"songs":[{"id":"S1","tags":["民谣"],"artist":"Leo"}]}"#)
+    library.load()
+    wait("artist") { library.items.first { $0.id == clip.id }?.artist == "Leo" }
+    rest()
+    precondition(tags(clip.id) == ["钢琴"] && asked() == asking + 2)
+
+    // Turned off, and with an agent the user has to carry the question to.
+    let before = asked()
+    settings.autoTags = false
+    let fifth = try library.add([Favorite(title: "Fifth")])
+    rest()
+    precondition(asked() == before)
+    model.backend = AgentClient.manual
+    settings.autoTags = true
+    model.findTags(of: [fifth])
+    rest()
+    precondition(asked() == before && !model.canTag && tags(fifth).isEmpty)
+    print("PASS: tags come by themselves in one request, only names are sent, removed ones stay away, failures wait for the user")
+}
+
+/// SwiftUI tells where its buttons are only when somebody asks for them this way.
+@MainActor
+func assist(_ on: Bool) {
+    _ = NSApp.perform(Selector(("accessibilitySetValue:forAttribute:")), with: on as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+}
+
+/// Where the buttons that start with these words are on the screen.
+@MainActor
+func places(of label: String, in element: Any, _ depth: Int = 0) -> [NSRect] {
+    guard depth < 40, let element = element as? NSObject else { return [] }
+    func value(_ name: String) -> Any? { element.responds(to: Selector((name))) ? element.value(forKey: name) : nil }
+    let frame = (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+    let own = (value("accessibilityLabel") as? String)?.hasPrefix(label) == true && frame.width > 0 ? [frame] : []
+    return own + (value("accessibilityChildren") as? [Any] ?? []).flatMap { places(of: label, in: $0, depth + 1) }
+}
+
+@MainActor
+func click(_ place: NSRect, in window: NSWindow) {
+    let point = window.convertPoint(fromScreen: NSPoint(x: place.midX, y: place.midY))
+    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+}
+
+/// Every version has one button that plays it, its picture. In a batch it plays without ticking the song.
+@MainActor
+func checkCovers(in panel: NSWindow, of model: Downloader) {
+    assist(true)
+    let had = (model.note, model.results, model.selected)
+    defer {
+        assist(false)
+        model.player.stop()
+        (model.note, model.results, model.selected) = had
+    }
+    let songs = ["One", "Two", "Three"].enumerated().map { Song(id: "ABC1234567\($0.offset)", title: $0.element, channel: "C", duration: 200) }
+    for batch in [false, true] {
+        model.note = "Covers"
+        model.results = batch ? songs.map { SongResult(query: $0.title, songs: [$0], pick: $0.id) } : [SongResult(query: "Covers", songs: songs)]
+        model.selected = []
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let covers = places(of: "试听", in: panel.contentView!)
+        precondition(covers.count == 3 && Set(covers.map(\.minX)).count == 1 && covers.allSatisfy { $0.width == $0.height && $0.width > 30 }, "\(covers)")
+        click(covers[1], in: panel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        precondition(model.player.tune?.title == "Two" && model.selected.isEmpty)
+        model.player.stop()
+    }
+    print("PASS: a version is played by its picture, alone or in a batch")
+}
+
+/// A tag that is being typed belongs to its song, wherever the user goes next.
+@MainActor
+func checkTagField(in window: NSWindow, of library: TrackCollection) throws {
+    assist(true)
+    defer { assist(false) }
+    func settle(_ seconds: Double = 0.25) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func key(_ characters: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+    let songs = library.visible.prefix(2).map(\.id), before = library.items.first { $0.id == songs[0] }!
+    func tags(_ index: Int) -> [String] { library.items.first { $0.id == songs[index] }!.tags.map(\.name) }
+    func type(_ text: String) {
+        library.selection = [songs[0]]
+        settle()
+        let end = Date().addingTimeInterval(5)
+        while places(of: "添加标签", in: window.contentView!).isEmpty && Date() < end { settle(0.05) }
+        click(places(of: "添加标签", in: window.contentView!)[0], in: window)
+        settle()
+        let editor = window.firstResponder as! NSTextView
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        settle(0.1)
+    }
+    type("one")
+    window.sendEvent(key("\r", 36))
+    settle()
+    precondition(tags(0) == ["one"] && window.firstResponder is NSTextView, "Return adds it and waits for another one")
+    window.sendEvent(key("\u{1b}", 53))
+    settle()
+    type("none")
+    window.sendEvent(key("\u{1b}", 53))
+    settle()
+    precondition(tags(0) == ["one"], "Esc drops it")
+    // What a click on another song does: it takes the focus and selects the row.
+    type("two")
+    let table = views(window.contentView!).compactMap { $0 as? NSTableView }.first!
+    window.makeFirstResponder(table)
+    table.selectRowIndexes([1], byExtendingSelection: false)
+    settle()
+    precondition(library.selection == [songs[1]] && tags(0) == ["one", "two"] && tags(1).isEmpty, "\(tags(0)) \(tags(1))")
+    type("three")
+    for shown in [false, true] {
+        precondition(window.performKeyEquivalent(with: key("i", 34, .command)))
+        settle()
+        precondition(places(of: "添加标签", in: window.contentView!).count == (shown ? 1 : 0))
+    }
+    precondition(tags(0) == ["one", "two", "three"] && tags(1).isEmpty, "\(tags(0)) \(tags(1))")
+    try library.edit(before)
+    library.selection = []
+    settle()
+    print("PASS: a tag that is being typed stays with its song when another one is picked or the details are put away")
+}
+
 /// Songs from several sites, with fake tools that answer like the sites do.
 @MainActor
 func checkSites(settings: AppSettings) throws {
@@ -741,7 +1012,7 @@ func checkSites(settings: AppSettings) throws {
         try? fm.removeItem(at: temp)
     }
     let calls = temp.appendingPathComponent("calls"), refuses = temp.appendingPathComponent("refuses")
-    let blocked = temp.appendingPathComponent("blocked"), slow = temp.appendingPathComponent("slow")
+    let slow = temp.appendingPathComponent("slow")
     let prompt = temp.appendingPathComponent("prompt"), answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.m4a")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
@@ -756,8 +1027,6 @@ func checkSites(settings: AppSettings) throws {
     for last; do :; done
     case " $* " in *" -o "*) [ -f '\(slow.path)' ] && sleep 1.5;; esac
     case " $* " in
-    *" --print "*) [ -f '\(blocked.path)' ] && { echo 'ERROR: blocked' >&2; exit 1; }
-       printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
     *ytsearch*) case "$last" in *NoTube*) echo '{"entries":[]}';; *) echo '{"entries":[{"id":"vid0001___0","title":"Song1 A","channel":"C","duration":200},{"id":"vid0001___1","title":"Song1 B","channel":"C","duration":201},{"id":"vid0001___2","title":"Song1 C","channel":"C","duration":202}]}';; esac;;
     *douyin.com/video/\(clip)" ")
        case " $* " in *cookie*) exit 81;; esac
@@ -782,6 +1051,14 @@ func checkSites(settings: AppSettings) throws {
     info) echo '{"ok":true,"data":{"bvid":"BV1iR4y127wd","title":"Four parts","pages":[{"page":1,"cid":11,"part":"Part 1"},{"page":2,"cid":12,"part":"Part 2"},{"page":3,"cid":13,"part":"Part 3"},{"page":4,"cid":14,"part":"Part 4"}]}}';;
     audio) cp '\(sound.path)' source.m4a; printf '{"ok":true,"data":{"bvid":"%s","id":"%s-p%s","title":"Part %s"}}' "$5" "$5" "$7" "$7";;
     streams) printf '{"ok":true,"data":{"bvid":"%s","id":"%s-p%s","urls":["https://h/%s.m4s"]}}' "$5" "$5" "$7" "$7";;
+    *) exit 83;;
+    esac
+    exit
+    fi
+    if [ "$5" = BV1xx411c7mD ]; then
+    case "$4" in
+    info) echo '{"ok":true,"data":{"bvid":"BV1xx411c7mD","title":"Another","pages":[{"page":1,"cid":21,"part":""}]}}';;
+    streams) echo '{"ok":true,"data":{"bvid":"BV1xx411c7mD","urls":["https://h/other.m4s"]}}';;
     *) exit 83;;
     esac
     exit
@@ -816,16 +1093,11 @@ func checkSites(settings: AppSettings) throws {
     func called(_ text: String) -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "\n").count { $0.contains(text) } }
 
     let library = TrackCollection(at: temp.appendingPathComponent("sites.tccatalog"), folder: folder)
-    var questions = 0, opened = 0, usePublicMetadata = false
+    var opened = 0, usePublicMetadata = false
     var list = TrackList(source: "视频标题", rows: [])
     var now = 0.0
     let session = SiteSession(now: { now })
-    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), session: session, review: {
-        { _, _ in
-            questions += 1
-            return false
-        }
-    }, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
+    let model = Downloader(settings: settings, collection: library, player: Player(silent: true), session: session, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
         opened += 1
         guard id == clip else { throw Failure("offline") }
         if usePublicMetadata { throw DouyinPage.ResolveError.noSource }
@@ -845,7 +1117,7 @@ func checkSites(settings: AppSettings) throws {
     }
     model.tools.dirs = [bin.path] + real.dirs
     model.backend = ""
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     settings.autoClearInput = false
     func wait(_ label: String, until done: () -> Bool) {
         let deadline = Date().addingTimeInterval(20)
@@ -880,9 +1152,10 @@ func checkSites(settings: AppSettings) throws {
     let ids = model.results[0].songs.map(\.id)
     precondition(ids == ["vid0001___0", "BV1gb4y127eg", "vid0001___1", "BV1iR4y127wd", "vid0001___2"], "\(ids)")
     let bili = model.results[0].songs[1]
+    precondition(Engine.plain("&#x27;SHOW&#39; &#X1F3B5; &quot;<em>a</em>&quot; &amp;#39; &#0;b&#xFFFFFF; &nope;") == "'SHOW' 🎵 \"a\" &#39; b&#xFFFFFF; &nope;")
     precondition(bili.title == "Song1 & more" && bili.duration == 206 && bili.site == .bilibili && bili.link?.absoluteString == "https://www.bilibili.com/video/BV1gb4y127eg/")
     precondition(bili.picture?.absoluteString == "https://i1.hdslb.com/a.jpg@336w_190h_1c.jpg" && model.results[0].songs[3].duration == 6008)
-    precondition(model.status == "5 个版本" && model.webSearch == nil && questions == 0)
+    precondition(model.status == "5 个版本" && model.webSearch == nil && called("codex exec") == 0)
     model.options.short = true
     submit("Song1")
     precondition(!model.results[0].songs.contains { $0.id == "BV1iR4y127wd" })
@@ -903,7 +1176,7 @@ func checkSites(settings: AppSettings) throws {
 
     // One site only.
     let tube = called("ytsearch")
-    for site in [Site.youtube, .douyin, .tiktok] { model.options.toggle(site) }
+    for site in [Site.youtube, .douyin] { model.options.toggle(site) }
     model.options.toggle(.bilibili)
     precondition(model.options.sites == [.bilibili], "One site always stays")
     submit("Song1")
@@ -912,23 +1185,26 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.options.sites == [.bilibili] && model.options.count(video: false) == 1)
     print("PASS: YouTube and Bilibili are searched together, a refusal is named, sites can be left out")
 
-    // The agent looks for the others on the web. Every link is looked up, and only those of the ticked sites count.
-    model.options.sites = Set(Site.allCases)
+    // The agent looks for videos on Douyin on the web. Every link is looked up, and only those of the ticked sites count.
+    // TikTok is never searched, also when an older version was told to search nothing else.
+    precondition(SearchOptions().sites == [.youtube, .bilibili, .douyin] && SearchOptions().count(video: false) == 0)
+    precondition(SearchOptions.sites(without: ["youtube", "bilibili", "douyin"]) == Set(Site.searched) && SearchOptions.sites(without: ["tiktok", "douyin"]) == [.youtube, .bilibili])
+    model.options.sites = Set(Site.searched)
     model.backend = "codex"
     submit("Song1")
-    precondition(model.results[0].songs.count == 5 && model.webSearch?.sites == [.douyin, .tiktok], "The first results are there already")
+    precondition(model.results[0].songs.count == 5 && model.webSearch?.sites == [.douyin], "The first results are there already")
     wait("web search") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(2) && questions == 0, "\(String(describing: model.webSearch))")
-    let found = Array(model.results[0].songs.suffix(2))
-    precondition(found.map(\.id) == [clip, one] && found.map(\.title) == ["Song1 live #十年", "Song1 on TikTok"] && found[1].duration == 34)
+    precondition(model.webSearch?.state == .found(1) && called("codex exec") == 1, "\(String(describing: model.webSearch))")
+    let found = [model.results[0].songs.last!, Song(id: one, title: "Song1 on TikTok", channel: "T", duration: 34, site: .tiktok)]
+    precondition(found[0].id == clip && found[0].title == "Song1 live #十年")
     let sent = try String(contentsOf: prompt, encoding: .utf8)
     precondition(sent.contains(#""query":"Song1""#) && sent.contains("douyin.com") && called("--web-search live") == 1)
     precondition(sent.contains("site:douyin.com/video/") && sent.contains("blocked"))
-    precondition(called("https://www.tiktok.com/@t/video/\(one)") == 1 && called("/\(one)?x=1") == 0)
-    precondition(model.webSearch?.label(.tiktok) == "TikTok 1 个" && model.webSearch?.canRetry == false)
+    precondition(!sent.lowercased().contains("tiktok") && called("tiktok.com") == 0, "Its link in the reply isn't opened either")
+    precondition(model.webSearch?.label(.douyin) == "抖音 1 个" && model.webSearch?.canRetry == false)
     model.searchWeb()
     wait("same verified links twice") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(2) && model.results[0].songs.count == 7 && model.status == "7 个版本")
+    precondition(model.webSearch?.state == .found(1) && model.results[0].songs.count == 6 && model.status == "6 个版本")
 
     let firstReply = try Data(contentsOf: answer)
     func webReply(_ json: String) throws {
@@ -936,17 +1212,17 @@ func checkSites(settings: AppSettings) throws {
         submit("王力宏")
         wait("web report") { model.webSearch?.state != .searching }
     }
-    model.options.sites = [.douyin, .tiktok]
+    model.options.sites = [.douyin]
     try webReply("""
-    {"videos":[{"url":" https://www.douyin.com/video/\(clip) "},{"url":"https://www.douyin.com/video/\(clip)"}],"blocked":["tiktok.com"]}
+    {"videos":[{"url":" https://www.douyin.com/video/\(clip) "},{"url":"https://www.douyin.com/video/\(clip)"}],"blocked":["douyin.com"]}
     """)
-    precondition(model.results[0].songs.map(\.id) == [clip] && model.webSearch?.state == .found(1))
-    precondition(model.webSearch?.issues[.tiktok] == .restricted && model.webSearch?.canRetry == true)
-    try webReply("""
-    {"videos":[{"url":"https://www.douyin.com/video/\(gone)"},{"url":"https://www.tiktok.com/@t"}]}
-    """)
+    precondition(model.results[0].songs.map(\.id) == [clip] && model.webSearch?.state == .found(1) && model.webSearch?.issues.isEmpty == true)
+    try webReply(#"{"videos":[],"blocked":["douyin.com"]}"#)
+    precondition(model.webSearch?.issues[.douyin] == .restricted && model.webSearch?.canRetry == true)
+    try webReply(#"{"videos":[{"url":"https://www.douyin.com/video/\#(gone)"}]}"#)
     precondition(model.results[0].songs.isEmpty && model.webSearch?.issues[.douyin] == .unverified(1))
-    precondition(model.webSearch?.issues[.tiktok] == .invalid && model.status == "暂无可用版本")
+    try webReply(#"{"videos":[{"url":"https://www.douyin.com/user/someone"}]}"#)
+    precondition(model.webSearch?.issues[.douyin] == .invalid && model.status == "暂无可用版本")
     try webReply(#"{"videos":[],"blocked":[]}"#)
     precondition(model.webSearch?.state == .found(0) && model.webSearch?.label(.douyin) == "抖音 未返回链接")
     try webReply(#"{"other":[]}"#)
@@ -961,7 +1237,7 @@ func checkSites(settings: AppSettings) throws {
     model.options.sites = [.douyin]
     submit("Song1")
     wait("one automatic site") { model.webSearch?.state == .found(1) }
-    precondition(model.status == "1 个版本" && questions == 0, model.status)
+    precondition(model.status == "1 个版本", model.status)
     // Why another site didn't answer is still said when the web had something.
     now += 121
     try Data().write(to: refuses)
@@ -971,32 +1247,23 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.status.hasPrefix("1 个版本 · ") && model.status.contains("频繁"), model.status)
     try fm.removeItem(at: refuses)
     now += 46
-    model.options.sites = Set(Site.allCases)
+    // None of the videos opens here. What the other sites have stays, and it can be tried again.
+    model.options.sites = Set(Site.searched)
+    try Data(#"{"videos":[{"url":"https://www.douyin.com/video/\#(gone)"}]}"#.utf8).write(to: answer)
     submit("Song1")
-    wait("automatic web search") { model.webSearch?.state == .found(2) }
-    precondition(questions == 0)
-    // None of TikTok's videos opens here. What was found on Douyin stays.
-    try Data().write(to: blocked)
-    submit("Song1")
-    wait("TikTok is blocked") { model.webSearch?.state != .searching }
-    precondition(model.webSearch?.state == .found(1) && model.results[0].songs.last?.id == clip && model.status == "6 个版本", model.status)
-    precondition(model.webSearch?.issues[.tiktok] == .unverified(2) && model.webSearch?.canRetry == true)
-    // Without anything else that is why there is nothing, and it can be tried again.
-    model.options.sites = [.tiktok]
-    submit("Song1")
-    wait("nothing but TikTok") { model.webSearch?.state != .searching }
+    wait("nothing opens") { model.webSearch?.state != .searching }
+    precondition(model.results[0].songs.count == 5 && model.status == "5 个版本" && model.webSearch?.canRetry == true, model.status)
     if case .failed = model.webSearch?.state {} else { preconditionFailure("\(String(describing: model.webSearch))") }
-    model.options.sites = Set(Site.allCases)
-    try fm.removeItem(at: blocked)
+    try firstReply.write(to: answer)
     // The search goes on beside a download and leaves the status line to it.
     try Data().write(to: slow)
     var said = [String]()
     submit("Song1")
     let watch = model.$status.sink { said.append($0) }
     model.download(model.results[0].songs[1])
-    wait("both") { !model.working && model.webSearch?.state == .found(2) }
+    wait("both") { !model.working && model.webSearch?.state == .found(1) }
     watch.cancel()
-    precondition(!said.contains { $0.contains("核对") } && said.contains { $0.hasPrefix("正在下载") } && model.results[0].songs.count == 7, "\(said)")
+    precondition(!said.contains { $0.contains("核对") } && said.contains { $0.hasPrefix("正在下载") } && model.results[0].songs.count == 6, "\(said)")
     // Another list ends it.
     submit("Song1")
     list = TrackList(source: "画面", rows: ["Song1 - A", "Song1 - B"])
@@ -1020,11 +1287,10 @@ func checkSites(settings: AppSettings) throws {
     precondition(model.status.hasPrefix("已下载 1 首"), model.status)
     try library.remove(noted)
     try fm.removeItem(at: slow)
-    // Only these two, and a search that is given up.
-    model.options.sites = [.douyin, .tiktok]
+    // Only the web, and a search that is given up.
     submit("Song1")
-    wait("web only") { model.webSearch?.state == .found(2) }
-    precondition(model.results[0].songs.map(\.id) == [clip, one] && model.status == "2 个版本", model.status)
+    wait("web only") { model.webSearch?.state == .found(1) }
+    precondition(model.results[0].songs.map(\.id) == [clip] && model.status == "1 个版本", model.status)
     submit("Song1 - A\nSong1 - B")
     precondition(model.results.isEmpty && model.entries.first?.text.contains("至少勾上一个") == true)
     submit("Song1")
@@ -1038,25 +1304,35 @@ func checkSites(settings: AppSettings) throws {
     submit("Song1")
     precondition(model.entries.first?.text.contains("请先安装并登录") == true && model.hasNoSite)
     // Without an agent one of the sites that work without it stays.
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     model.toggle(.youtube)
     model.toggle(.bilibili)
     precondition(model.options.sites.contains(.bilibili) && !model.options.sites.contains(.youtube) && !model.hasNoSite)
-    // Nobody is asked about a search that was stopped.
-    var config = EngineConfig()
-    config.review = { _, _ in
-        questions += 1
-        return true
-    }
-    let stopped = Engine(tools: model.tools, backend: "codex", root: folder, config: config, report: { _ in }), asked = questions
+    // A search that was stopped asks nobody.
+    let stopped = Engine(tools: model.tools, backend: "codex", root: folder, report: { _ in }), asked = called("codex")
     stopped.cancellation.cancel()
-    precondition((try? stopped.searchWeb("Song1", sites: [.tiktok])) == nil && questions == asked)
+    precondition((try? stopped.searchWeb("Song1", sites: [.douyin])) == nil && called("codex") == asked)
     // Versions of every site can be downloaded and are known by their link afterwards.
-    model.options.sites = Set(Site.allCases)
+    model.options.sites = Set(Site.searched)
     model.backend = "codex"
     submit("Song1")
-    wait("all versions") { model.webSearch?.state == .found(2) }
-    precondition(questions == 0)
+    wait("all versions") { model.webSearch?.state == .found(1) }
+    model.results[0].songs.append(found[1])
+    // The agent that has read the list of a video isn't asked again about its versions. Another list is checked at once.
+    list = TrackList(source: "简介与评论", rows: ["Song1 - A", "Song1 - B"], spent: Engine.requestSpent)
+    var before1 = called("codex exec")
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 2 && called("codex exec") == before1 && model.status.contains(Engine.requestSpent), model.status)
+    list.spent = nil
+    model.clear()
+    submit("https://www.bilibili.com/video/BV1gb4y127eg/")
+    precondition(model.results.count == 2 && called("codex exec") == before1 + 1, model.status)
+    before1 = called("codex exec")
+    model.clear()
+    submit("Song1")
+    wait("all versions again") { model.webSearch?.state == .found(1) }
+    precondition(called("codex exec") == before1 + 1)
+    model.results[0].songs.append(found[1])
     print("PASS: automatic web search before and after switching agents, unverified links excluded")
     var preview: URLRequest?
     Task {
@@ -1073,6 +1349,30 @@ func checkSites(settings: AppSettings) throws {
     }
     wait("public metadata when the player has no source") { preview != nil }
     precondition(preview?.url?.lastPathComponent == "audio.m4a" && preview?.value(forHTTPHeaderField: "Referer") == "https://www.douyin.com/")
+    // While something else is downloaded, a version from Bilibili still plays and still waits in the queue.
+    let other = Song(id: "BV1xx411c7mD", title: "Another", channel: "U", site: .bilibili)
+    model.results[0].songs.append(other)
+    precondition(library.download(of: other.link) == nil)
+    try Data().write(to: slow)
+    model.download(found[1])
+    precondition(model.working)
+    model.listen(other)
+    precondition(model.sound(other).isOn, "It plays at once")
+    model.player.stop()
+    model.download(other)
+    precondition(model.pendingDownloads.map { $0.jobs[0].video } == [found[1].video, other.video], "It waits in the queue")
+    try model.cancelDownload(model.pendingDownloads[1].id)
+    model.stop()
+    wait("both given up") { !model.working && model.pendingDownloads.isEmpty }
+    try fm.removeItem(at: slow)
+    precondition(model.failures.isEmpty && !library.contains(other.link))
+    // With nothing else to do it is looked at first, and is a single recording.
+    model.listen(other)
+    wait("one part plays") { !model.working }
+    precondition(model.sound(other).isOn && model.partTitle == nil && model.results.count == 1)
+    model.player.stop()
+    model.results[0].songs.removeLast()
+    print("PASS: versions from Bilibili play and queue while another download is running")
     let publicLookups = called("--no-plugin-dirs --no-playlist --skip-download")
     for song in [bili] + found {
         model.download(song)
@@ -1210,7 +1510,7 @@ func checkSites(settings: AppSettings) throws {
     precondition(Set(partIDs).count == 4 && library.playlists.contains { $0.songs == partIDs })
     precondition(model.selected.isEmpty && model.selectable.isEmpty)
     print("PASS: multipart preview, back, preferred part, selection, ordered playlist and independent archives")
-    print("PASS: versions and links from Bilibili, Douyin and TikTok are downloaded, short links are followed")
+    print("PASS: versions from Bilibili and Douyin and links of every site are downloaded, short links are followed")
 }
 
 @MainActor

@@ -65,6 +65,7 @@ endif
 	mkdir -p $(APP)/Contents/Resources/Browser
 	cp -R $(EXTENSION)/_locales $(APP)/Contents/Resources/Browser/
 	cp $(EXTENSION)/*.json $(EXTENSION)/*.js $(EXTENSION)/*.mjs $(EXTENSION)/*.png $(APP)/Contents/Resources/Browser/
+	rm -rf $(APP)/Contents/Resources/Icons
 	cp -R Resources/Playlists Resources/Icons $(APP)/Contents/Resources/
 	codesign --force --sign "$(SIGN_IDENTITY)" $(if $(filter-out -,$(SIGN_IDENTITY)),--options runtime --timestamp) $(APP)
 	codesign --verify --strict $(APP)
@@ -90,18 +91,18 @@ run: build
 
 test-collection:
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/AppleCatalog.swift Tests/CollectionTests.swift Tests/CatalogTests.swift -o .build/collection-tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift Tags.swift LocalTrack.swift) Tests/AppleCatalog.swift Tests/CollectionTests.swift Tests/CatalogTests.swift -o .build/collection-tests
 	.build/collection-tests
 
 test-finder:
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift Tests/AgentTests.swift -o .build/finder-tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift Tags.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift Tests/AgentTests.swift -o .build/finder-tests
 	.build/finder-tests
 
 # Opt in to a real catalog run. No media or model requests.
 test-catalog-live:
 	mkdir -p .build
-	swiftc $(FLAGS) -O $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift RecordingRanker.swift) Tests/AppleCatalog.swift Tests/CatalogBenchmark.swift -o .build/catalog-benchmark
+	swiftc $(FLAGS) -O $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift Tags.swift LocalTrack.swift RecordingRanker.swift) Tests/AppleCatalog.swift Tests/CatalogBenchmark.swift -o .build/catalog-benchmark
 	.build/catalog-benchmark
 
 icons:
@@ -110,17 +111,19 @@ icons:
 
 test-interface:
 	mkdir -p .build/interface
+	rm -rf .build/interface/Icons
 	cp -R Resources/Icons Resources/*.lproj .build/interface/
 	swiftc $(FLAGS) Sources/TrackCrate/Localization.swift Sources/TrackCrate/Icons.swift Tests/InterfaceTests.swift -o .build/interface/check
 	.build/interface/check
 
 test: test-collection test-finder test-interface
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift LocalTrack.swift) Tests/main.swift -o .build/tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift CatalogFile.swift Tags.swift LocalTrack.swift) Tests/main.swift -o .build/tests
 	.build/tests
 
 test-ui:
 	mkdir -p .build
+	rm -rf .build/Icons
 	cp -R Resources/Icons .build/
 	cp Resources/bili_media.py .build/
 	swiftc $(FLAGS) -D PANEL_TESTS $(SOURCES) Tests/PanelTests.swift Tests/FlowTests.swift Tests/MCPTests.swift -o .build/panel-tests

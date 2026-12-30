@@ -41,6 +41,8 @@ final class InterfaceLanguage: Observable {
     }
 
     var english: Bool { Self.english != nil && choice.useEnglish }
+    /// For dates, which are written in the language around them.
+    var locale: Locale { Locale(identifier: english ? "en_US" : "zh_CN") }
 
     func text(_ key: String, values: [String] = []) -> String {
         let translation = english ? Self.english : nil

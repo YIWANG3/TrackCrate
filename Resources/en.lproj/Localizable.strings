@@ -35,8 +35,6 @@
 "取消全选" = "Deselect All";
 "选择前 $1 首" = "Select First $1";
 "全选" = "Select All";
-"请 $1 推荐" = "Ask $1";
-"把这些候选交给 Agent 比较，发送前会先让你确认" = "Compare these versions with your agent after confirmation";
 "收起结果" = "Hide Results";
 "正在搜索" = "Searching";
 "停止" = "Stop";
@@ -76,8 +74,6 @@
 "换版本" = "Versions";
 "换版本 " = "Change version for ";
 "试听" = "Preview";
-"推荐" = "Recommended";
-"推荐了" = "recommended";
 "在访达中显示" = "Show in Finder";
 "已记进曲库" = "Saved to library";
 "只记下，不下载" = "Save without downloading";
@@ -98,18 +94,22 @@
 "下载队列" = "Downloads";
 "下载队列，$1 个任务" = "Download queue, $1 tasks";
 "下载队列，$1 个任务 [one:1]" = "Download queue, $1 task";
+"展开结果" = "Show Results";
+"结果还在，不会重新搜索" = "The results are still here. Nothing is searched again.";
+"结果会留着，随时可以展开 (Esc)" = "The results stay and can be shown again (Esc)";
+"关键词没变，展开上次的结果 (↩)" = "Same search. Show the last results (↩)";
+"去 TikTok 搜" = "Search on TikTok";
+"在浏览器里搜索「$1」，把视频链接贴回来就能下载" = "Search for “$1” in your browser, then paste the video link here";
 
 /* OptionsView */
 "找法" = "Search";
 "直接搜索" = "Direct";
 "请 $1 找" = "Ask $1";
 "复制提问，粘贴 Agent 的回复" = "Copy the question and paste the reply";
-"按描述列出歌曲，发送前会问你" = "You’ll be asked before sending a description";
 "来源" = "Sources";
 "单曲由 $1 在网页搜索" = "$1 searches the web for individual songs";
 "请选择支持网页搜索的 Agent" = "Choose an agent with web search";
 "请选择来源" = "Choose a source";
-"抖音和 TikTok 需要支持网页搜索的 Agent" = "Douyin and TikTok require an agent with web search";
 "版本" = "Version";
 "10 分钟内" = "≤ 10 min";
 "不要合集、串烧和循环播放的长视频" = "Exclude long compilations, medleys and loops";
@@ -124,6 +124,8 @@
 "相似歌曲…" = "Similar Songs…";
 "再加一首…" = "Add Another…";
 "从曲库选择参考曲" = "Select a reference song from your library";
+"抖音需要支持网页搜索的 Agent" = "Douyin requires an agent with web search";
+"按描述列出歌曲，使用订阅额度" = "Lists songs that match a description. Uses your subscription.";
 
 /* PlayerBar */
 "上一首" = "Previous";
@@ -131,6 +133,7 @@
 "下一首" = "Next";
 "播放选项" = "Playback options";
 "播放进度" = "Playback position";
+"播放顺序" = "Playback order";
 
 /* CollectionView */
 "操作失败" = "Action failed";
@@ -191,23 +194,19 @@
 "网页" = "Web";
 "没有链接" = "No link";
 "查找" = "Find";
-"更换" = "Change";
 "文件" = "File";
 "找不到文件" = "File missing";
-"定位…" = "Locate…";
-"解除文件关联，保留原文件" = "Unlink and keep the original file";
-"加入" = "Add";
+"加入" = "Added";
 "歌单名称" = "Playlist name";
 "默认顺序" = "Default Order";
 "歌名" = "Title";
 "艺人" = "Artist";
 "专辑" = "Album";
-"时长" = "Duration";
+"时长" = "Time";
 "播放 " = "Play ";
 "已复制" = "Copied";
 "打开链接" = "Open Link";
 "备注" = "Notes";
-"用在哪、什么感觉，之后能搜到" = "Add searchable notes";
 "编辑信息" = "Edit Info";
 "标题" = "Title";
 "版本链接" = "Source link";
@@ -217,6 +216,34 @@
 "请输入分:秒或时:分:秒" = "Use mm:ss or hh:mm:ss";
 "这个版本已在曲库里。两条不能用同一个链接。" = "This link is already used by another song.";
 "版本链接需要有效的网页地址" = "Enter a valid web address";
+"$1（$2）" = "$1 ($2)";
+"$1，$2" = "$1, $2";
+"不再按这个标签筛选" = "Stop filtering by this tag";
+"筛选有这个标签的歌。右键可以移除" = "Show songs with this tag. Right-click to remove it.";
+"按标签筛选" = "Filter by tag";
+"标签" = "Tags";
+"新标签" = "New tag";
+"添加标签" = "Add Tag";
+"移除标签" = "Remove Tag";
+"正在识别…" = "Finding tags…";
+"识别失败，重试" = "Couldn’t find tags. Retry";
+"识别艺人和标签" = "Find Artist and Tags";
+"重新识别艺人和标签" = "Find Artist and Tags Again";
+"识别 $1 首的艺人和标签" = "Find Artists and Tags for $1 Songs";
+"识别 $1 首的艺人和标签 [one:1]" = "Find Artist and Tags for $1 Song";
+"清除筛选" = "Clear filter";
+"清除筛选 (Esc)" = "Clear filter (Esc)";
+"按$1排序" = "Sort by $1";
+"加入日期" = "Date Added";
+"备注：用在哪、什么感觉" = "Notes: where you’d use it, how it feels";
+"之后可以按备注筛选歌曲" = "Songs can be filtered by their notes";
+"打开 " = "Open ";
+"在访达中显示 " = "Show in Finder ";
+"定位" = "Locate";
+"找一个能下载的版本" = "Find a version to download";
+"解除「$1」的关联" = "Unlink “$1”";
+"侧栏宽度" = "Sidebar width";
+"歌曲信息宽度" = "Song info width";
 
 /* CatalogMenu */
 "新建曲库" = "New Library";
@@ -261,16 +288,14 @@
 "浅" = "Light";
 "深" = "Dark";
 "单次批量上限" = "Batch limit";
-"下载后清空输入" = "Clear input after download";
 "Agent 与登录" = "Agent & Sign-In";
 "本机 Agent" = "Local agent";
 "自行复制和粘贴，不会自动发送" = "Copy and paste manually. Nothing is sent automatically.";
-"检查登录不会发送搜歌请求" = "Checks your sign-in without searching";
+"检查登录不会发送搜歌请求" = "Checking sends no search";
 "检查登录" = "Check Sign-In";
 "请求超时" = "Timeout";
 "单次 CLI 推理最长等待时间" = "Maximum wait per CLI request";
 "$1 秒" = "$1 sec";
-"勾选抖音或 TikTok 后，搜单曲会自动向 $1 发送搜索词和所选站点，使用订阅额度。" = "When Douyin or TikTok is selected, single-song searches send your query and selected sites to $1 and use your subscription.";
 "仅通过已登录的订阅调用，超额费用由服务商管理。" = "Uses your signed-in subscription. Your provider manages overages.";
 "已检测到的 Agent · $1" = "Detected Agents · $1";
 "重新检测" = "Rescan";
@@ -323,12 +348,21 @@
 "启动参数 --mcp" = "Launch argument --mcp";
 "复制路径" = "Copy Path";
 "复制 JSON" = "Copy JSON";
+"下载链接后清空输入" = "Clear input after downloading a link";
+"搜到的结果不会自动收起" = "Search results stay open";
+"勾选抖音后，搜单曲会自动向 $1 发送搜索词，使用订阅额度。" = "When Douyin is selected, single-song searches send your query to $1 and use your subscription.";
+"描述找歌和核对歌单时，相关文字会直接发给 $1，不再逐次询问。" = "Descriptions and playlists to check are sent to $1 without asking each time.";
+"自动识别艺人和标签" = "Find artists and tags";
+"由选中的 Agent 补上缺少的艺人，写上曲风、情绪、场景等标签" = "Uses the selected agent for missing artists, genres and moods";
+"识别时只发送歌名、艺人、专辑、发布频道和文件里的风格，最多 $1 首合用一次请求。备注、链接和音频不会发送。" = "Sends titles, artists, albums, channels and genres, up to $1 songs per request. Notes, links and audio stay on this Mac.";
 
 /* Player */
 "无法试听" = "Preview unavailable";
 "这个版本暂时不能试听" = "This version can’t be previewed right now";
 "本地文件已移除" = "Local file removed";
 "无法播放这个文件" = "Unable to play this file";
+"顺序播放" = "Play in Order";
+"单曲循环" = "Repeat One";
 
 /* Downloader */
 "$1 $2 个" = "$1 · $2";
@@ -351,10 +385,6 @@
 "其中一条是长视频里的一段，请把它单独拿出来搜索" = "One link points to part of a video. Search it separately.";
 "正在搜索…" = "Searching…";
 "按你的选择直接搜索" = "Direct search";
-"列出了" = "listed";
-"$1 $2 $3 首" = "$1 $2 $3 songs";
-"$1 $2 $3 首 [one:3]" = "$1 $2 $3 song";
-" · 试听后勾选要下载的" = " · Preview and select songs to download";
 " · $1 首待确认" = " · $1 to review";
 "$1 认为是「$2」" = "$1 suggests “$2”";
 "正在核对线索…" = "Checking clues…";
@@ -383,7 +413,6 @@
 "一次最多 $1 首，请分批添加" = "Select up to $1 songs at a time";
 "一次最多 $1 首，请分批添加 [one:1]" = "Select up to $1 song at a time";
 "一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个" = "Select YouTube or Bilibili for multi-song searches";
-"抖音和 TikTok 需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源" = "Choose a web search agent for Douyin or TikTok, or select another source";
 "$1 个版本 · 正在搜索 " = "$1 versions · Searching ";
 "$1 个版本 · 正在搜索  [one:1]" = "$1 version · Searching ";
 "正在搜索 · $1 / $2 首已有结果" = "Results for $1 of $2 songs";
@@ -399,10 +428,6 @@
 "已为 $1$2 首选好版本 [one:2]" = "Versions selected for $1$2 song";
 "由 $1 上网找" = "Searching the web with $1";
 "暂无可用版本" = "No versions available";
-"正在核对版本…" = "Checking versions…";
-"没有推荐 · " = "No recommendation · ";
-"这些版本都不合适" = "No matching versions";
-" 推荐第一个版本" = " recommends the first version";
 "视频音轨 · " = "Original audio · ";
 "这条只有链接。请先在曲库里写上歌名，再来搜索。" = "Add a song title in your library before searching.";
 "浏览器 · " = "Browser · ";
@@ -424,6 +449,15 @@
 "已记进「$1」$2 首，还没下载" = "Saved $2 songs to “$1” without downloading";
 "已记进「$1」$2 首，还没下载 [one:2]" = "Saved $2 song to “$1” without downloading";
 "歌单 " = "Playlist ";
+"$1 列出了 $2 首" = "$1 listed $2 songs";
+"$1 列出了 $2 首 [one:2]" = "$1 listed $2 song";
+"推荐了 $1 首" = "recommended $1 songs";
+"推荐了 $1 首 [one:1]" = "recommended $1 song";
+"列出了 $1 首可能的歌" = "listed $1 possible songs";
+"列出了 $1 首可能的歌 [one:1]" = "listed $1 possible song";
+" · 没搜到 " = " · Not found: ";
+"标题里没有找到这首歌名，先试听一下" = "The video title does not mention the song. Preview it first.";
+"抖音需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源" = "Choose a web search agent for Douyin, or select another source";
 
 /* Bilibili */
 "正在查找简介、置顶评论和热门歌单…" = "Checking description, pinned comments and playlists…";
@@ -493,15 +527,12 @@
 "这个短链接没有指向$1$2$3视频" = "This link does not point to a $2 video";
 "这条抖音视频不公开，或已经删除" = "Douyin video is private or deleted";
 "抖音视频 " = "Douyin video ";
-"视频原链接" = "Original link";
 "搜索受限" = "Search restricted";
 "链接无效" = "Invalid link";
 "$1 条未能验证" = "$1 unverified";
-"超出时长" = "Too long";
 "网页搜索返回格式有误" = "Invalid web search response";
 "网页搜索没有返回有效的视频链接" = "No valid video links returned";
 "核对链接…" = "Checking links…";
-"TikTok 视频 " = "TikTok video ";
 
 /* BiliCLI */
 "BV 号或分 P 无效" = "Invalid Bilibili ID or part";
@@ -571,10 +602,7 @@
 "下一条 · " = "Next · ";
 
 /* LegacyReview */
-"交给 $1 处理？" = "Send to $1?";
-"下列资料会发送给所选订阅服务。本次任务最多调用一次。" = "This information goes to the selected subscription service, once per task.";
 "本次允许" = "Allow Once";
-"不发送" = "Don’t Send";
 "复制提问到你选择的客户端，确认计费方式后自行发送。将完整 JSON 回复粘贴到下方。" = "Copy the question to your client and check pricing before sending. Paste its full JSON response below.";
 "复制提问" = "Copy Question";
 "粘贴回复" = "Paste Reply";
@@ -621,7 +649,6 @@
 "已取消手动交接" = "Manual request cancelled";
 "请粘贴 Agent 返回的完整 JSON 对象。" = "Paste the full JSON object returned by the agent.";
 "请先选择 Agent 或手动交接。" = "Choose an agent or manual mode.";
-"已取消发送" = "Sending cancelled";
 
 /* MCPService */
 "允许直接写入" = "Allow Direct Writes";
@@ -715,3 +742,9 @@
 "只接受支持平台的完整视频链接。" = "Use a full video URL from a supported platform.";
 "查询和管理 Mac 当前打开的 TrackCrate 曲库。先查找再用返回的 ID 或链接操作。下载只提交任务，使用 download_status 检查结果。" = "Manage the open TrackCrate library on this Mac. Search first and use returned IDs or links. Check queued downloads with download_status.";
 "调用未完成。" = "Request incomplete.";
+
+/* Theme */
+"拖动调整宽度，双击恢复" = "Drag to resize, double-click to reset";
+
+/* Tagging */
+"Agent 没有返回标签" = "The agent returned no tags";

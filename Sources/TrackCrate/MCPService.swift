@@ -170,6 +170,7 @@ import Combine
             let song = try track()
             var result = summary(song)
             result["note"] = song.note
+            result["tags"] = song.tags.map(\.name)
             result["playlists"] = library.playlists.filter { $0.songs.contains(song.id) }.map(playlist)
             return result
         case .save:

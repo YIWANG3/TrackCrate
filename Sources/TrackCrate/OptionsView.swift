@@ -10,18 +10,17 @@ struct OptionsView: View {
 
     let expanded: Bool
     @State private var height: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         controls
             .padding(.horizontal, 22)
             .padding(.top, 4)
-            .padding(.bottom, 8)
+            .padding(.bottom, 12)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .modifier(PanelReveal(height: expanded ? height : 0))
             .opacity(expanded ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
+            .moves(with: expanded)
             .disabled(!expanded)
             .allowsHitTesting(expanded)
             .accessibilityHidden(!expanded)
@@ -34,19 +33,19 @@ struct OptionsView: View {
                     Chip(L("直接搜索"), selected: !lib.asksAgent) { lib.options.agent = false }
                     Chip(L("请 \(lib.agentName) 找"), selected: lib.asksAgent) { lib.options.agent = true }
                         .disabled(lib.backend.isEmpty)
-                        .help(lib.manualAgent ? L("复制提问，粘贴 Agent 的回复") : L("按描述列出歌曲，发送前会问你"))
+                        .help(lib.manualAgent ? L("复制提问，粘贴 Agent 的回复") : L("按描述列出歌曲，使用订阅额度"))
                 }
             }
             if lib.choosesSites {
                 row(L("来源")) {
-                    ForEach(Site.allCases, id: \.self) { site in
+                    ForEach(Site.searched, id: \.self) { site in
                         let reachable = site.isOpen || lib.canSearchWeb
                         Chip(site.name, selected: reachable && lib.options.sites.contains(site)) { lib.toggle(site) }
                             .disabled(!reachable)
                             .help(site.isOpen ? L("直接搜索") : reachable ? L("单曲由 \(lib.agentName) 在网页搜索") : L("请选择支持网页搜索的 Agent"))
                     }
                     if lib.hasNoSite { hint(L("请选择来源")) }
-                    else if !lib.canSearchWeb { hint(L("抖音和 TikTok 需要支持网页搜索的 Agent")) }
+                    else if !lib.canSearchWeb { hint(L("抖音需要支持网页搜索的 Agent")) }
                 }
             }
             row(L("版本")) {
@@ -149,16 +148,21 @@ struct OptionsView: View {
 
 struct ChipStyle: ButtonStyle {
     let selected: Bool
+    /// What the capsule has when it isn't selected.
+    var fill = 0.0
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(TrackFont.detail)
             .foregroundStyle(selected ? .primary : .secondary)
-            .padding(.horizontal, InterfaceLanguage.shared.english ? 6 : 8)
+            .padding(.horizontal, InterfaceLanguage.shared.english ? 7 : 9)
             .frame(height: 24)
-            .background(Color.ink.opacity(selected ? 0.1 : 0), in: .rect(cornerRadius: 6))
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .background(Color.ink.opacity(selected ? 0.11 + fill : fill), in: .capsule)
+            .contentShape(.capsule)
+            .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .moves(Motion.fade, with: selected)
+            .moves(Motion.press, with: configuration.isPressed)
             .pointerStyle(.link)
     }
 }

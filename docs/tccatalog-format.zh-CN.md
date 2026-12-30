@@ -24,7 +24,10 @@
 | `assets` | 每个音频文件一行，`asset_type` 为 `audio` |
 | `asset_files` | 文件路径，`role` 为 `primary` |
 | `image_lookup_registry` | 每个文件一行 `unmatched`，AfterFrame 的列表靠它显示素材 |
-| `asset_tags` | 文件里的风格标签，`source` 为 `file` |
+| `asset_tags` | 文件的标签。`source` 为 `ai` 或 `user` 的是歌曲标签，来自 `tc_track_tags`，歌的每个文件都有。`file` 是写在文件里的风格 |
+| `tag_groups`、`tag_groups_deleted` | 标签分组。写入 AfterFrame 的 13 个内置分组，编号和顺序相同 |
+| `tags` | 每个标签一行。`group_id` 是曲风、情绪、场合等所属分组，没有合适的为空 |
+| `tag_aliases` | 标签的另一种语言写法，例如 `jazz` 指向 `爵士` |
 | `collections`、`collection_items` | 歌单，`kind` 是 `manual`。`collection_items` 里是歌单中已下载歌曲的文件，每首歌一个，取第一个还在磁盘上的。没下载的歌和顺序在 `tc_playlist_tracks` |
 | `deleted_files` | 从曲库移除、但文件仍在的歌，扫描时不会再加回来 |
 
@@ -48,10 +51,14 @@
 | --- | --- |
 | `tc_info` | `format_version`、`catalog_uuid`、`music_folder`，以及 `music_root`：上次扫描时音乐文件夹的绝对路径，用来发现搬家 |
 | `tc_tracks` | 每首歌一行：歌名、艺人、专辑、备注、版本链接、发现来源、排序和加入时间 |
+| `tc_track_tags` | 歌曲的标签，没下载的歌也有。`tag`、`source` 和 `created_at` 与 `asset_tags` 的同名列含义相同。标签用小写，常见的统一成中文写法 |
+| `tc_tag_runs` | 已经请 Agent 找过标签的歌，不会再自动找。`artist` 为 1 的也问过艺人 |
 | `tc_playlist_tracks` | 歌单里有哪些歌，按 `position` 排。`collection_id` 指向 `collections`，没下载的歌也在里面。早期的曲库没有这张表，第一次建歌单时加上 |
 | `tc_track_files` | 歌和文件的对应关系。没有对应文件的歌就是“未下载” |
 
 `sources_json` 是数组，每项有 `caption`，以及可选的 `link` 和 `seconds`（来源视频里的秒数）。
+
+早期的曲库没有标签分组、别名和 `tc_track_tags`、`tc_tag_runs` 这几张表，第一次写标签时加上。
 
 ## 在 AfterFrame 里导入
 

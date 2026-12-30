@@ -36,6 +36,10 @@ struct FinderTests {
         precondition(env["HOME"] == "/tmp" && env["EXAMPLE_SECRET"] == nil && env["ANTHROPIC_API_KEY"] == nil)
         precondition(codex.requestArguments().contains("forced_login_method=\"chatgpt\"") && !claude.requestArguments().contains("--bare"))
         precondition(Subscription.requestError("quota exceeded").message.contains("额度"))
+        // The app's own reasons are recognized in both languages of the interface.
+        for (reason, message) in [("已取消", "已取消"), ("Cancelled", "已取消"), ("codex 超时，请检查登录和网络连接", "超时"), ("codex timed out. Check your sign-in and connection.", "超时")] {
+            precondition(Subscription.requestError(reason).message.contains(message), reason)
+        }
         print("PASS: only positive subscription status accepted, alternate billing blocked, no credentials forwarded")
 
         let video = "https://www.bilibili.com/video/BV12g4y137UA/?p=2&t=222"

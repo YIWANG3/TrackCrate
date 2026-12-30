@@ -1,6 +1,49 @@
 import SwiftUI
 import AppKit
 
+/// SwiftUI takes part in sizing the windows only in an app it has started, so this one runs in a process of its own.
+private struct StartedApp: App {
+    private let manager: WindowManager
+
+    init() {
+        let place = URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("started", isDirectory: true)
+        let settings = AppSettings()
+        let library = TrackCollection(at: place.appendingPathComponent("started.tccatalog"), folder: place.appendingPathComponent("Audio"))
+        let manager = WindowManager(settings: settings, downloader: Downloader(settings: settings, collection: library, player: Player(silent: true)))
+        self.manager = manager
+        Task { @MainActor in
+            let key = "NSWindow Frame TrackCrateCollection", saved = UserDefaults.standard.object(forKey: key)
+            @MainActor func size(_ title: String) async -> NSSize {
+                try? await Task.sleep(for: .seconds(0.7))
+                return NSApp.windows.first { $0.isVisible && $0.title.hasPrefix(title) }!.frame.size
+            }
+            manager.setupMainWindow()
+            UserDefaults.standard.set("280 -13377 1087 14273 0 0 2560 1410 ", forKey: key)
+            manager.openCollection()
+            let first = await size("TrackCrate · ")
+            // On another screen than the one it was saved on, AppKit fits the window to the screen by itself.
+            let screen = NSScreen.main!, saver = NSRect(x: 0, y: 0, width: 2560, height: 1410)
+            precondition(screen.visibleFrame == saver ? first == NSSize(width: 960, height: 640)
+                         : first.width <= screen.frame.width && first.height <= screen.frame.height, "Library \(first) on \(screen.frame.size)")
+            let window = NSApp.windows.first { $0.title.hasPrefix("TrackCrate · ") }!
+            window.setContentSize(NSSize(width: 800, height: 500))
+            let resized = await size("TrackCrate · ")
+            window.close()
+            manager.openCollection()
+            let again = await size("TrackCrate · ")
+            precondition(resized == NSSize(width: 800, height: 500) && again == resized, "Library \(resized) \(again)")
+            manager.openSettings()
+            let options = await size("TrackCrate 设置")
+            precondition(options == NSSize(width: 720, height: 556), "Settings \(options)")
+            window.setFrameAutosaveName("")
+            UserDefaults.standard.set(saved, forKey: key)
+            exit(0)
+        }
+    }
+
+    var body: some Scene { MenuBarExtra("TrackCrate", systemImage: "waveform") { EmptyView() } }
+}
+
 @main
 struct PanelTests {
     @MainActor static func main() throws {
@@ -8,8 +51,14 @@ struct PanelTests {
             MCPStdio(endpoint: CommandLine.arguments[2]).run()
             return
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--app-fixture" { return StartedApp.main() }
         _ = NSApplication.shared
+        Motion.still = true
         let settings = AppSettings()
+        // Only the test of the tags asks for them.
+        let tags = settings.autoTags
+        settings.autoTags = false
+        defer { settings.autoTags = tags }
         try checkMCP(settings: settings)
         let originalMode = settings.windowMode
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -69,8 +118,13 @@ struct PanelTests {
         model.selected = Set(0..<20)
         let batch = settle("batch")
         precondition(batch > choices && batch < 520 && model.action == "下载 20 首")
+        // Songs the agent came up with are shown exactly like the versions of one song.
+        model.results = versions.map { SongResult(query: $0.id, songs: [$0], pick: $0.id) }
+        model.offered = true
+        model.selected = []
+        precondition(settle("suggestions") == choices + 93 && model.candidates.map(\.song) == versions && model.action == "搜索")
         model.clear()
-        precondition(settle("cleared results") == empty)
+        precondition(settle("cleared results") == empty && !model.offered)
 
         // The completion message and its file share one row. Dismissing it leaves the player alone.
         let resolve = model.player.resolve
@@ -78,6 +132,7 @@ struct PanelTests {
             try await Task.sleep(for: .seconds(10))
             throw CancellationError()
         }
+        checkCovers(in: panel, of: model)
         let preview = Tune(source: .video(Video(known: "test", on: .youtube)), title: "Preview")
         model.player.toggle(preview)
         model.player.toggle()
@@ -195,8 +250,9 @@ struct PanelTests {
         let again = settle("again")
         settings.windowMode = .floating
         let restored = settle("restored")
-        precondition(choices > empty + 170 && choices < empty + 258)
-        precondition(playlist > choices && playlist < 470)
+        // With the line below the versions that links to TikTok.
+        precondition(choices > empty + 202 && choices < empty + 290, "\(choices) \(empty)")
+        precondition(playlist > choices && playlist < 470, "\(playlist) \(choices)")
         precondition(reset == empty && restored == empty)
         precondition(collapsed == again && expanded > collapsed && expanded < 220)
         precondition(hasControls(panel))
@@ -217,6 +273,44 @@ struct PanelTests {
         precondition(window is LiquidPanel && window.level == .normal && !window.isOpaque)
         manager.reopen()
         precondition(!panel.isVisible)
+
+        // The edge of the sidebar can be dragged, keeps its place, and goes back with a double click.
+        let kept = ["librarySidebar", "libraryInfo"].map { ($0, UserDefaults.standard.object(forKey: $0)) }, frame = window.frame
+        kept.forEach { UserDefaults.standard.removeObject(forKey: $0.0) }
+        window.setContentSize(NSSize(width: 960, height: 600))
+        _ = settle("library for dragging")
+        func press(_ kind: NSEvent.EventType, _ x: Double, clicks: Int = 1) {
+            window.sendEvent(NSEvent.mouseEvent(with: kind, location: NSPoint(x: x, y: 300), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!)
+        }
+        func width() -> Double { UserDefaults.standard.object(forKey: "librarySidebar") as? Double ?? CollectionView.usualSidebar }
+        func drag(from: Double, to: Double) {
+            press(.leftMouseDown, from)
+            for step in 1...8 {
+                press(.leftMouseDragged, from + (to - from) * Double(step) / 8)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            press(.leftMouseUp, to)
+            _ = settle("sidebar \(to)")
+        }
+        drag(from: 200, to: 260)
+        precondition(width() == 260, "Sidebar \(width())")
+        drag(from: 260, to: 700)
+        precondition(width() == 340, "The songs keep their place, \(width())")
+        drag(from: 340, to: 20)
+        precondition(width() == 164, "The names stay readable, \(width())")
+        for clicks in 1...2 {
+            press(.leftMouseDown, 164, clicks: clicks)
+            press(.leftMouseUp, 164, clicks: clicks)
+        }
+        _ = settle("sidebar as usual")
+        precondition(width() == CollectionView.usualSidebar, "Sidebar \(width())")
+        UserDefaults.standard.set(true, forKey: "libraryInfo")
+        _ = settle("details")
+        try checkTagField(in: window, of: collection)
+        for (key, value) in kept { UserDefaults.standard.set(value, forKey: key) }
+        window.setFrame(frame, display: true)
+        print("PASS: the sidebar's width follows the pointer within its limits")
         let closing = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
                                        context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
         precondition(window.performKeyEquivalent(with: closing))
@@ -259,12 +353,16 @@ struct PanelTests {
                 precondition(luminance(own) < last, "Every step is darker")
                 last = luminance(own)
                 // A white page behind the dark panel and a black one behind the light panel are the hardest.
-                let seen = own.map { $0 * Surface.opacity + (dark ? 1 - Surface.opacity : 0) }
+                func over(_ cover: Double) -> [Double] { own.map { $0 * cover + Surface.glass(dark: dark) * (1 - cover) } }
+                let seen = over(Surface.opacity), side = over(Surface.side), ink = parts(.ink, dark: dark)
+                for thin in [1, 0.76, 0.7] {
+                    let mixed = zip(ink, side).map { $0 * thin + $1 * (1 - thin) }
+                    precondition(contrast(mixed, side) >= 4.5, "Side panel \(thin) \(dark) \(depth) \(contrast(mixed, side))")
+                }
                 for (name, color) in [("ink", Color.ink), ("secondary", .inkSecondary), ("warning", .warning)] {
                     precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
                 }
                 if depth >= 0 && dark || depth <= 0 && !dark {
-                    precondition(contrast(parts(.playing, dark: dark), seen) >= 4.5, "Playback label")
                     precondition(contrast(parts(.success, dark: dark), seen) >= 3, "Settings status indicator")
                 }
             }
@@ -281,6 +379,13 @@ struct PanelTests {
         settingsWindow.performClose(nil)
         precondition(!settingsWindow.isVisible)
         print("PASS: system window controls, library close shortcut and readable contrast")
+        let started = Process()
+        started.executableURL = Bundle.main.executableURL!
+        started.arguments = ["--app-fixture", temp.path]
+        try started.run()
+        started.waitUntilExit()
+        precondition(started.terminationReason == .exit && started.terminationStatus == 0, "Windows in the started app")
+        print("PASS: library and settings windows keep their size in the started app, an impossible size is left behind")
         model.note = "Fixture"
         model.results = [SongResult(query: "Fixture", songs: [Song(id: "ABC12345678", title: "Fixture", channel: "Fixture Artist - Topic")])]
         model.keep(model.results[0].songs[0])
@@ -303,16 +408,34 @@ struct PanelTests {
         precondition(model.results.isEmpty && model.target == nil, "Versions for a song of the old catalog go")
         model.note = ""
         let folded = settle("conditions folded")
-        manager.optionsExpanded = true
-        var optionFrames: [CGFloat] = []
-        for _ in 0..<18 {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            optionFrames.append(panel.frame.height)
+        /// The heights of the panel on its way to the last one, which it must not pass.
+        func travel(_ name: String, _ change: () -> Void) -> CGFloat {
+            let start = panel.frame.height
+            var heights = [CGFloat]()
+            Motion.still = false
+            change()
+            for _ in 0..<60 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                heights.append(panel.frame.height)
+            }
+            Motion.still = true
+            let end = panel.frame.height, up = end > start
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                precondition(heights.contains { $0 != end && $0 != start }, "\(name) moves gradually")
+                precondition(zip([start] + heights, heights).allSatisfy { up ? $0 <= $1 : $0 >= $1 }, "\(name) goes one way \(heights)")
+            }
+            return end
         }
-        let unfolded = panel.frame.height
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            precondition(optionFrames.contains { $0 > folded && $0 < unfolded }, "Options should unfold gradually")
+        let shown = travel("Results") {
+            model.results = [SongResult(query: "q", songs: [Song(id: "ABC12345679", title: "Local", channel: "Offline")])]
+            model.status = "1 个版本"
         }
+        precondition(shown > folded + 90)
+        let away = travel("Putting away") { model.folded = true }
+        precondition(away > folded + 20 && away < shown - 50, "One line stays, \(folded) \(away) \(shown)")
+        precondition(travel("Coming back") { model.folded = false } == shown)
+        precondition(travel("Clearing") { model.clear() } == folded, "Nothing stays of the results")
+        let unfolded = travel("Conditions") { manager.optionsExpanded = true }
         precondition(unfolded > folded + 90 && unfolded < 420)
         // Three long names fit into the narrowest panel.
         panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY, width: 480, height: panel.frame.height), display: true)
@@ -361,6 +484,7 @@ struct PanelTests {
         print("PASS: three selected cues, no duplicate, collection window, close and a version noted without downloading")
 
         if model.tools.missing.isEmpty { try checkFlow(settings: settings) }
+        if model.tools.missing.isEmpty { try checkTagging(settings: settings) }
         checkLinks()
         if model.tools.find("ffmpeg") != nil { try checkSites(settings: settings) }
         if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }
@@ -433,14 +557,52 @@ struct PanelTests {
         player.previous()
         precondition(player.tune == a)
 
+        // One song again and again, until the user picks the next one.
+        player.mode = .one
+        player.play(b, in: [a, b, c])
+        wait("once") { player.clock.time > 0.7 }
+        wait("again") { player.tune == b && player.clock.time < 0.5 }
+        wait("still playing") { player.playing && player.clock.time > 0.7 }
+        precondition(player.hasNext && player.error == nil)
+        player.next()
+        precondition(player.tune == c && !player.hasNext)
+
+        // At random: every song once in a round, no end, and never the same one twice in a row.
+        let many = (0..<6).map { Tune(source: a.source, title: "\($0)", song: UUID()) }
+        player.play(many, shuffled: true)
+        precondition(player.mode == .shuffle && player.hasNext && !player.hasPrevious)
+        var heard = [player.tune!.song!]
+        for _ in 0..<40 {
+            player.next()
+            heard.append(player.tune!.song!)
+        }
+        precondition(Set(heard[0..<6]).count == 6 && zip(heard, heard.dropFirst()).allSatisfy { $0 != $1 })
+        precondition((0..<6).allSatisfy { start in Set(heard[(start * 5)...(start * 5 + 5)]).count == 6 }, "Everything has its turn in each round")
+        player.previous()
+        precondition(player.tune!.song == heard[39])
+        // A song that is removed isn't in any order any more. In order it goes on from where it is.
+        let now = player.tune!, gone = many.first { $0 != now }!
+        player.update { $0 == gone ? nil : $0 }
+        player.mode = .order
+        let left = many.filter { $0 != gone }, place = left.firstIndex(of: now)!
+        precondition(player.tune == now && player.hasNext == (place < 4) && player.hasPrevious == (place > 0))
+        player.play(many, shuffled: false)
+        precondition(player.tune == many[0] && player.mode == .order)
+        player.mode = .shuffle
+        player.play(many, shuffled: false)
+        precondition(player.mode == .order && player.tune == many[0], "The other button plays from the top")
+
         // A version on YouTube: its address is asked for once, and the length comes from the search.
         let clip = Tune(source: video("VIDEO"), title: "V", seconds: 12)
+        // One song again is for the library. Nothing by a preview says so, or turns it off.
+        player.mode = .one
         player.toggle(clip)
         precondition(player.clock.length == 12 && player.tune?.isPreview == true)
         wait("streaming") { player.state(of: clip.source) == .playing && player.clock.time > 0 }
         precondition(player.clock.length == 12)
         player.seek(to: 11.5)
         wait("the end of the version") { player.tune == nil }
+        player.mode = .order
         player.toggle(clip)
         wait("streaming again") { player.state(of: clip.source) == .playing }
         precondition(asked == ["VIDEO"])

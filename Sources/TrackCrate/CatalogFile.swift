@@ -114,7 +114,7 @@ struct CatalogFile: Equatable, Sendable {
     var name: String { url.deletingPathExtension().lastPathComponent }
     var database: URL { (copy ?? url).appendingPathComponent("catalog.sqlite3") }
     var exists: Bool { fm.fileExists(atPath: database.path) }
-    private var writable: Bool { fm.isWritableFile(atPath: database.path) && fm.isWritableFile(atPath: (copy ?? url).path) }
+    var isWritable: Bool { fm.isWritableFile(atPath: database.path) && fm.isWritableFile(atPath: (copy ?? url).path) }
 
     struct Contents: Sendable {
         var folder: URL
@@ -142,6 +142,7 @@ struct CatalogFile: Equatable, Sendable {
             let db = try Database(draft.database, create: true)
             try db.transaction {
                 for statement in schema { try db.run(statement) }
+                try prepareTags(db)
                 try db.run("INSERT INTO catalog_info (catalog_id, catalog_path, schema_version) VALUES (1, '', 17)")
                 try file.set("format_version", String(formatVersion), db)
                 try file.set("catalog_uuid", UUID().uuidString.lowercased(), db)
@@ -164,7 +165,7 @@ struct CatalogFile: Equatable, Sendable {
         try Self.turn.withLock {
             guard exists else { throw Failure(L("找不到曲库「\(name)」，它可能在未连接的磁盘上，或已被移动")) }
             if copy == nil {
-                guard writable else {
+                guard isWritable else {
                     if writing { throw Database.readOnly }
                     return try onCopy { try $0.use(body) }
                 }
@@ -285,13 +286,23 @@ struct CatalogFile: Equatable, Sendable {
                         playlists: playlists)
     }
 
-    private func songs(_ db: Database) throws -> (rows: [Object], files: [Object]) {
-        (try db.rows("SELECT * FROM tc_tracks ORDER BY sort_order DESC"),
-         try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid"))
+    private typealias Songs = (rows: [Object], files: [Object], tags: [Object], tagged: [Object])
+
+    private func songs(_ db: Database) throws -> Songs {
+        let hasTags = try Self.hasTags(db)
+        return (try db.rows("SELECT * FROM tc_tracks ORDER BY sort_order DESC"),
+                try db.rows("SELECT track_id, path FROM tc_track_files ORDER BY rowid"),
+                hasTags ? try db.rows("SELECT track_id, tag, source FROM tc_track_tags ORDER BY rowid") : [],
+                hasTags ? try db.rows("SELECT * FROM tc_tag_runs") : [])
     }
 
-    private func items(_ songs: (rows: [Object], files: [Object]), knownPaths: [String: URL] = [:]) -> [Favorite] {
-        var files = [String: [URL]]()
+    private func items(_ songs: Songs, knownPaths: [String: URL] = [:]) -> [Favorite] {
+        var files = [String: [URL]](), tags = [String: [SongTag]]()
+        for row in songs.tags {
+            guard let id = row["track_id"] as? String, let tag = row["tag"] as? String else { continue }
+            tags[id, default: []].append(SongTag(name: tag, source: row["source"] as? String == "user" ? .user : .ai))
+        }
+        let runs = Dictionary(songs.tagged.compactMap { row in (row["track_id"] as? String).map { ($0, row["artist"] as? Int == 1) } }, uniquingKeysWith: { first, _ in first })
         for row in songs.files {
             guard let id = row["track_id"] as? String, let path = row["path"] as? String else { continue }
             files[id, default: []].append(knownPaths[path] ?? URL(fileURLWithPath: path).canonical)
@@ -304,7 +315,7 @@ struct CatalogFile: Equatable, Sendable {
             return Favorite(id: id, title: text("title"), artist: text("artist"), album: text("album"), note: text("note"),
                             recording: URL(string: text("recording_url")).flatMap { Discovery.webURL($0) ? $0 : nil },
                             sources: sources.filter { $0.link.map(Discovery.webURL) ?? true }, files: files[key],
-                            created: Date(timeIntervalSince1970: row["created"] as? Double ?? 0))
+                            tags: tags[key] ?? [], tagged: runs[key] != nil, credited: runs[key] == true, created: Date(timeIntervalSince1970: row["created"] as? Double ?? 0))
         }
     }
 
@@ -395,11 +406,69 @@ struct CatalogFile: Equatable, Sendable {
     /// Write what changed between two versions of the list and leave every other row alone.
     func save(old: [Favorite], new: [Favorite]) throws {
         try use(writing: true) { db in
-            try db.transaction { if try write(old: old, new: new, db) { try fillCollections(db) } }
+            try db.transaction { if try write(old: old, new: new, db) { try fill(db) } }
         }
     }
 
-    /// Whether songs or their files changed, not only what is written about them.
+    // MARK: Tags
+
+    private static func hasTags(_ db: Database) throws -> Bool {
+        try !db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tc_track_tags'").isEmpty
+    }
+
+    /// Catalogs from before there were tags get the tables with the first ones.
+    private static func prepareTags(_ db: Database) throws {
+        for statement in tagTables { try db.run(statement) }
+        if try !db.rows("PRAGMA table_info(tc_tag_runs)").contains(where: { $0["name"] as? String == "artist" }) {
+            try db.run("ALTER TABLE tc_tag_runs ADD COLUMN artist INTEGER NOT NULL DEFAULT 0")
+        }
+        for (order, group) in tagGroups.enumerated() {
+            try db.run("""
+                INSERT OR IGNORE INTO tag_groups (group_id, name, kind, sort_order, ai_fill)
+                SELECT ?, ?, 'builtin', ?, ? WHERE ? NOT IN (SELECT group_id FROM tag_groups_deleted)
+                """, [group.id, group.name, order, group.id == "workflow" ? 0 : 1, group.id])
+        }
+    }
+
+    private func writeTags(of item: Favorite, _ db: Database) throws {
+        let key = item.id.uuidString
+        let since = Dictionary(try db.rows("SELECT tag, created_at FROM tc_track_tags WHERE track_id=?", [key]).compactMap { row in
+            (row["tag"] as? String).flatMap { tag in (row["created_at"] as? String).map { (tag, $0) } }
+        }, uniquingKeysWith: { first, _ in first })
+        try db.run("DELETE FROM tc_track_tags WHERE track_id=?", [key])
+        for tag in item.tags {
+            try db.run("""
+                INSERT OR IGNORE INTO tc_track_tags (track_id, tag, source, created_at) VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+                """, [key, tag.name, tag.source.rawValue, since[tag.name]])
+            let concept = TagWords.concept(tag.name)
+            try db.run("INSERT OR IGNORE INTO tags (tag, group_id) VALUES (?, (SELECT group_id FROM tag_groups WHERE group_id=?))", [tag.name, concept?.group])
+            if let other = concept?.other { try db.run("INSERT OR IGNORE INTO tag_aliases (alias, tag) VALUES (?, ?)", [TagWords.key(other), tag.name]) }
+        }
+        guard item.tagged else { return try db.run("DELETE FROM tc_tag_runs WHERE track_id=?", [key]) }
+        try db.run("INSERT INTO tc_tag_runs (track_id, artist) VALUES (?, ?) ON CONFLICT(track_id) DO UPDATE SET artist=excluded.artist", [key, item.credited ? 1 : 0])
+    }
+
+    /// AfterFrame's tags belong to files. Each file of a song gets the song's, beside those that are written in the file.
+    private func fillTags(_ db: Database) throws {
+        guard try Self.hasTags(db) else { return }
+        let from = "FROM tc_track_tags t JOIN tc_track_files own ON own.track_id=t.track_id JOIN asset_files f ON f.path=own.path"
+        try db.run("DELETE FROM asset_tags WHERE source<>'file' AND (asset_id, tag) NOT IN (SELECT f.asset_id, t.tag \(from))")
+        // Two songs may share a file. MAX prefers "user" to "ai".
+        try db.run("""
+            INSERT INTO asset_tags (asset_id, tag, source, created_at)
+            SELECT f.asset_id, t.tag, MAX(t.source), MIN(t.created_at) \(from) WHERE true GROUP BY f.asset_id, t.tag
+            ON CONFLICT(asset_id, tag) DO UPDATE SET source=excluded.source WHERE source<>'file' AND source<>excluded.source
+            """)
+        try db.run("INSERT OR IGNORE INTO tags (tag) SELECT DISTINCT LOWER(tag) FROM asset_tags WHERE LOWER(tag) NOT IN (SELECT alias FROM tag_aliases)")
+    }
+
+    /// What AfterFrame reads follows from our own tables.
+    private func fill(_ db: Database) throws {
+        try fillCollections(db)
+        try fillTags(db)
+    }
+
+    /// Whether songs, their files or tags changed, not only what else is written about them.
     @discardableResult
     private func write(old: [Favorite], new: [Favorite], _ db: Database) throws -> Bool {
         let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
@@ -416,6 +485,11 @@ struct CatalogFile: Equatable, Sendable {
             }
             try db.run("DELETE FROM tc_tracks WHERE track_id=?", [item.id.uuidString])
         }
+        func retagged(_ item: Favorite) -> Bool {
+            guard let old = before[item.id] else { return !item.tags.isEmpty || item.tagged }
+            return old.tags != item.tags || old.tagged != item.tagged || old.credited != item.credited
+        }
+        if new.contains(where: retagged) { try Self.prepareTags(db) }
         var order = try db.rows("SELECT MAX(sort_order) AS top FROM tc_tracks").first?["top"] as? Int ?? 0
         for item in new.reversed() where before[item.id] != item {
             let key = item.id.uuidString
@@ -428,6 +502,10 @@ struct CatalogFile: Equatable, Sendable {
                     note=excluded.note, recording_url=excluded.recording_url, sources_json=excluded.sources_json
                 """, [key, item.title, item.artist, item.album, item.note, item.recording?.absoluteString, sources, order,
                       item.created.timeIntervalSince1970])
+            if retagged(item) {
+                try writeTags(of: item, db)
+                moved = true
+            }
             guard before[item.id]?.files != item.files else { continue }
             moved = true
             unlinked += try paths(key)
@@ -481,7 +559,7 @@ struct CatalogFile: Equatable, Sendable {
                 Self.adopt([track], [track.file: claim], present: local, into: &updated)
             }
             try write(old: old, new: updated, db)
-            try fillCollections(db)
+            try fill(db)
             return Contents(folder: try folder(db), items: updated, local: local, playlists: try playlists(db))
         } }
     }
@@ -491,7 +569,7 @@ struct CatalogFile: Equatable, Sendable {
     func sync(claims: [Claim] = []) throws -> Contents {
         // Nothing can be saved there, but the songs are shown the way the folder is now.
         if !claims.isEmpty { return try indexDownloads(claims, known: read().local) }
-        if copy == nil, exists, !writable { return try onCopy { try $0.sync() } }
+        if copy == nil, exists, !isWritable { return try onCopy { try $0.sync() } }
         try relocate()
         let start = try read()
         let linked = start.items.flatMap { $0.files ?? [] }
@@ -536,7 +614,7 @@ struct CatalogFile: Equatable, Sendable {
                 .sorted { $0.stamp.modified < $1.stamp.modified }
             Self.adopt(unknown, [:], present: local, into: &items)
             try write(old: old, new: items, db)
-            try fillCollections(db)
+            try fill(db)
             return Contents(folder: start.folder, items: items, local: local, playlists: try playlists(db))
         } }
     }
@@ -632,6 +710,61 @@ struct CatalogFile: Equatable, Sendable {
             try db.run("INSERT OR IGNORE INTO asset_tags (asset_id, tag, source) VALUES (?, ?, 'file')", [id, genre])
         }
     }
+
+    /// AfterFrame's built-in groups of tags, in its order.
+    private static let tagGroups: [(id: String, name: String)] = [
+        ("weather", "Weather"), ("season", "Season"), ("time", "Time of day"), ("light", "Light"), ("subject", "Subject"), ("place", "Place type"),
+        ("event", "Occasion"), ("gear", "Gear"), ("technique", "Technique"), ("style", "Style"), ("color", "Color"), ("mood", "Mood"), ("workflow", "Workflow"),
+    ]
+
+    // Like `asset_tags`, all but the last two are AfterFrame's own definitions. Change them only with AfterFrame's.
+    private static let tagTables = [
+        """
+        CREATE TABLE IF NOT EXISTS tag_groups (
+            group_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('builtin', 'custom')),
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            ai_fill INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        "CREATE TABLE IF NOT EXISTS tag_groups_deleted (group_id TEXT PRIMARY KEY)",
+        """
+        CREATE TABLE IF NOT EXISTS tags (
+            tag TEXT PRIMARY KEY,
+            group_id TEXT REFERENCES tag_groups(group_id) ON DELETE SET NULL,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_tags_group ON tags(group_id)",
+        """
+        CREATE TABLE IF NOT EXISTS tag_aliases (
+            alias TEXT PRIMARY KEY,
+            tag TEXT NOT NULL REFERENCES tags(tag) ON UPDATE CASCADE ON DELETE CASCADE
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag ON tag_aliases(tag)",
+        // Songs without a file have tags too.
+        """
+        CREATE TABLE IF NOT EXISTS tc_track_tags (
+            track_id TEXT NOT NULL REFERENCES tc_tracks(track_id) ON DELETE CASCADE,
+            tag TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'ai',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (track_id, tag)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS tc_tag_runs (
+            track_id TEXT PRIMARY KEY REFERENCES tc_tracks(track_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            artist INTEGER NOT NULL DEFAULT 0
+        )
+        """,
+    ]
 
     // The first eight tables are AfterFrame's own definitions. Change them only with AfterFrame's.
     private static let schema = [

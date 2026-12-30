@@ -36,6 +36,22 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             media.stream({"format": "mp4", "durl": [{"url": "file:///private/file"}]}, False)
 
+    def test_unnamed_picture_codecs(self):
+        # As Bilibili lists them: the same quality in several codecs, H.265 as "hvc1".
+        def listing(*codecs):
+            rows = [{"id": 32, "baseUrl": f"https://example.org/{codec}", "codecs": codec + ".1"} for codec in codecs]
+            return {"dash": dict(DASH["dash"], video=rows)}
+
+        mixed = listing("avc1", "hvc1", "av01")
+        self.assertEqual(media.stream(mixed, False), "https://example.org/192")
+        self.assertIn(media.stream(mixed, True), {f"https://example.org/{codec}" for codec in ("avc1", "hvc1", "av01")})
+        self.assertEqual(media.stream(listing("hvc1"), True), "https://example.org/hvc1")
+        self.assertEqual(media.stream(listing("vvc1", "avc1", "vvc1"), True), "https://example.org/avc1")
+        self.assertEqual(media.stream(listing("vvc1", "vvc1"), False), "https://example.org/192")
+        with self.assertRaises(media.NotFoundError):
+            media.stream(listing("vvc1", "vvc1"), True)
+        self.assertEqual(mixed["dash"]["video"][1]["codecs"], "hvc1.1", "The reply itself stays as it is")
+
     def test_search(self):
         row = dict(INFO, pic="//i1.hdslb.com/cover.jpg", author="U", duration="03:40")
         with patch.object(media.client, "search_video", AsyncMock(return_value=[row])) as search:

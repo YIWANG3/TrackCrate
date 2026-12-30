@@ -209,13 +209,10 @@ func checkAgents() throws {
     precondition(!exists("blocked-init"))
     var deep = engine("dsh")
     try fixture("dsh","success")
-    deep.config.review = { _, _ in false }
-    FinderTests.refuses { _ = try deep.ask("", [:]) }
     FinderTests.refuses { _ = try engine("dsh").ask("", [:], web: true) }
     precondition(!exists("success-init"))
     let checked = try deep.subscriptionStatus()
     precondition(checked.contains("DeepSeek") && exists("success-set") && !exists("success-prompt"))
-    deep.config.review = { _, _ in true }
     let answer = try deep.ask("", [:])
     precondition(answer["answer"] as? Int == 42 && exists("success-prompt"))
     let opened = try engine("opencode").ask("", [:])

@@ -1,53 +1,62 @@
 import SwiftUI
 
-/// Phosphor Fill templates inherit the foreground color of their controls.
+/// Solid shapes in two strengths of the control's color: what the icon is about is full, what is behind or around it
+/// is fainter. The names are those of the Solar icon set, the bold duotone style. A mark of one piece, like the one for
+/// playing, what is selected and warnings are in its bold style, which is full.
 enum CrateIcon: String, CaseIterable {
     case play
     case pause
-    case previous = "skip-back"
-    case next = "skip-forward"
+    case previous = "skip-previous"
+    case next = "skip-next"
     case stop
     case shuffle
-    case waveform
+    case queueOrder = "playlist-minimalistic"
+    case repeatOne = "repeat-one"
+    case waveform = "soundwave"
     case playCircle = "play-circle"
-    case search = "magnifying-glass"
-    case agent = "sparkle"
-    case image = "image-square"
-    case edit = "pencil-simple"
+    case search = "magnifier"
+    case agent = "stars"
+    case image = "gallery-minimalistic"
+    case edit = "pen"
     case remove = "minus-circle"
-    case expand = "caret-down"
-    case collapse = "caret-up"
-    case external = "arrow-square-out"
-    case add = "plus-circle"
-    case addToPlaylist = "music-notes-plus"
-    case download = "arrow-circle-down"
-    case queue = "tray-arrow-down"
+    case expand = "alt-arrow-down"
+    case collapse = "alt-arrow-up"
+    case external = "square-top-down"
+    case add = "add-circle"
+    case clear = "close-circle"
+    case choose = "alt-arrow-up-down"
+    case tag
+    case addToPlaylist = "list-plus-minimalistic"
+    case download = "round-arrow-down"
+    /// For a button that is a circle or a capsule itself.
+    case arrowDown = "arrow-down"
+    case queue = "inbox-in"
     case stopCircle = "stop-circle"
-    case folder = "folder-simple"
+    case folder = "folder-2"
     case unlink = "minus-square"
-    case more = "dots-three-outline"
-    case order = "arrows-down-up"
-    case ascending = "sort-ascending"
-    case descending = "sort-descending"
-    case info
-    case bookmark = "bookmark-simple"
-    case settings = "gear-six"
+    case more = "menu-dots"
+    case order = "sort-vertical"
+    case ascending = "list-arrow-down-minimalistic"
+    case descending = "list-arrow-up-minimalistic"
+    case info = "info-circle"
+    case bookmark
+    case settings
     case processor = "cpu"
-    case connection = "plugs"
-    case automatic = "circle-half"
-    case light = "sun"
+    case connection = "plug"
+    case automatic = "contrast"
+    case light = "sun-2"
     case dark = "moon"
-    case refresh = "arrows-clockwise"
-    case copy = "copy-simple"
-    case check
+    case refresh
+    case copy
+    case check = "check-square"
     case unselected = "circle"
     case selected = "check-circle"
-    case warning
+    case warning = "danger-triangle"
 
     @MainActor private static let images: [CrateIcon: NSImage] = {
         var result: [CrateIcon: NSImage] = [:]
         for icon in allCases {
-            guard let url = Bundle.main.url(forResource: icon.rawValue + "-fill", withExtension: "svg", subdirectory: "Icons"),
+            guard let url = Bundle.main.url(forResource: icon.rawValue, withExtension: "svg", subdirectory: "Icons"),
                   let image = NSImage(contentsOf: url) else { continue }
             image.isTemplate = true
             result[icon] = image
@@ -56,6 +65,9 @@ enum CrateIcon: String, CaseIterable {
     }()
 
     @MainActor var template: NSImage? { Self.images[self] }
+
+    /// Drawn as a circle, which nothing round is put around.
+    var isRound: Bool { self == .download || self == .automatic || rawValue.contains("circle") }
 }
 
 struct Glyph: View {
@@ -71,6 +83,7 @@ struct Glyph: View {
         if let template = icon.template {
             Image(nsImage: template).renderingMode(.template)
                 .resizable().scaledToFit().frame(width: size, height: size)
+                .contentTransition(.opacity)
                 .accessibilityHidden(true)
         }
     }

@@ -76,8 +76,8 @@ private struct NotchContainer: View {
         .clipShape(shape)
         .overlay(shape.stroke(Color.white.opacity(expanded ? 0.09 : 0), lineWidth: 0.5).allowsHitTesting(false))
         .shadow(color: Color.black.opacity(expanded ? 0.48 : 0), radius: expanded ? 22 : 0, x: 0, y: 10)
-        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: expanded)
-        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: lib.working)
+        .moves(Motion.content, with: expanded)
+        .moves(with: lib.working)
         .onHover { hovering in
             onHoverChanged(hovering)
         }
@@ -145,7 +145,6 @@ struct GhostButton: View {
     var expanded: Bool?
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     init(_ title: String, symbol: CrateIcon? = nil, expanded: Bool? = nil, action: @escaping () -> Void) {
@@ -166,19 +165,33 @@ struct GhostButton: View {
                 if let expanded {
                     Glyph(.expand, size: 12)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
+                        .moves(with: expanded)
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .frame(height: 28)
             .foregroundStyle(hover ? .primary : .secondary)
-            .background(Color.ink.opacity(hover && isEnabled ? 0.05 : 0), in: .rect(cornerRadius: 7))
-            .contentShape(Rectangle())
+            .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .capsule)
+            .contentShape(.capsule)
+            .moves(Motion.hover, with: hover)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .pointerStyle(isEnabled ? .link : .default)
         .onHover { hover = $0 }
+        .geometryGroup()
+    }
+}
+
+/// Gives a little under the pointer.
+struct PressStyle: ButtonStyle {
+    var scale = 0.95
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !Motion.reduced ? scale : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .moves(Motion.press, with: configuration.isPressed)
     }
 }
 
@@ -186,6 +199,8 @@ struct GhostIconButton: View {
     let symbol: CrateIcon
     let help: String
     var size: CGFloat = 14
+    /// What the button shows is there now.
+    var on = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hover = false
@@ -193,16 +208,23 @@ struct GhostIconButton: View {
     var body: some View {
         Button(action: action) {
             Glyph(symbol, size: size + 3)
+                .moves(Motion.fade, with: symbol)
                 .frame(width: 28, height: 28)
-                .foregroundStyle(hover ? .primary : .secondary)
-                .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .rect(cornerRadius: 7))
-                .contentShape(Rectangle())
+                .foregroundStyle(hover || on ? .primary : .secondary)
+                // An icon with a circle of its own doesn't get another one around it.
+                .background(Color.ink.opacity(hover && isEnabled && !symbol.isRound ? 0.07 : 0), in: .circle)
+                .contentShape(.circle)
+                .moves(Motion.hover, with: hover)
+                .moves(Motion.fade, with: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.9))
         .pointerStyle(isEnabled ? .link : .default)
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .onHover { hover = $0 }
+        // SwiftUI puts what a clicked button shows straight to its new place. Around the button, the place moves with the rest.
+        .geometryGroup()
     }
 }
 
@@ -223,12 +245,15 @@ struct BrandIcon: View {
 
 struct PanelButtonStyle: ButtonStyle {
     var prominent = false
+    /// On a piece of glass of its own, for the controls that float over the content.
+    var glass = false
 
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, prominent: prominent, glass: glass) }
 
     private struct Face: View {
         let configuration: Configuration
         let prominent: Bool
+        let glass: Bool
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.controlSize) private var size
         @State private var hover = false
@@ -241,12 +266,21 @@ struct PanelButtonStyle: ButtonStyle {
                 .foregroundStyle(filled ? Color.onInk : isEnabled ? .ink : .inkSecondary)
                 .padding(.horizontal, size == .small ? 9 : 12)
                 .frame(height: size == .small ? 26 : 30)
-                .background(Color.ink.opacity(filled ? (hover ? 0.9 : 1) : hover && isEnabled ? 0.065 : 0), in: .rect(cornerRadius: 9))
-                .contentShape(.rect(cornerRadius: 9))
-                .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.6)
+                .background(Color.ink.opacity(filled ? (hover ? 0.88 : 1) : hover && isEnabled ? 0.07 : 0), in: .capsule)
+                .contentShape(.capsule)
+                .modifier(Pane(shown: glass && !filled))
+                .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
+                .opacity(configuration.isPressed ? 0.8 : isEnabled ? 1 : 0.6)
+                .moves(Motion.hover, with: hover)
+                .moves(Motion.press, with: configuration.isPressed)
                 .pointerStyle(isEnabled ? .link : .default)
                 .onHover { hover = $0 }
         }
+    }
+
+    private struct Pane: ViewModifier {
+        let shown: Bool
+        @ViewBuilder func body(content: Content) -> some View { if shown { content.controlGlass() } else { content } }
     }
 }
 
@@ -324,6 +358,7 @@ struct Inbox: View {
     private var bv: String? { Bili.id(lib.note.trimmingCharacters(in: .whitespacesAndNewlines)) }
     /// Songs to tick are on screen, instead of the text they came from.
     private var listing: Bool { !lib.playlist.isEmpty || lib.isBatch }
+    private var showsResults: Bool { !lib.results.isEmpty && !lib.folded }
 
     var body: some View {
         let hasDrawer = !lib.results.isEmpty || (!lib.playlist.isEmpty && !lib.working) || !lib.entries.isEmpty
@@ -333,45 +368,42 @@ struct Inbox: View {
                 .padding(.leading, 15)
                 .padding(.trailing, 16)
                 .padding(.vertical, 6)
-            if !listing && !lib.options.evidence.isEmpty {
-                HStack {
-                    Button(action: lib.removeImage) {
-                        HStack(spacing: 6) {
-                            Glyph(.image, size: 16)
-                            Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
-                            Glyph(.remove, size: 13)
-                        }
+            // Every part follows its own height, and the panel their sum.
+            Growing {
+                VStack(spacing: 0) {
+                    if !listing && !lib.options.evidence.isEmpty { imageChip.transition(.opacity) }
+                    if let target = lib.target {
+                        TargetChip(target: target) { lib.dropTarget() }
+                            .disabled(lib.working)
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, 5)
+                            .transition(.opacity)
                     }
-                    .buttonStyle(ChipStyle(selected: true))
-                    .accessibilityLabel(L("移除图片"))
-                    .accessibilityValue(lib.options.evidence)
-                    .help(lib.options.evidence)
-                    .disabled(lib.working || lib.reading)
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 20).padding(.bottom, 6)
+                .moves(Motion.fade, with: lib.options.evidence.isEmpty)
+                .moves(Motion.fade, with: lib.target == nil)
             }
-            if let target = lib.target {
-                TargetChip(target: target) { lib.dropTarget() }
-                    .disabled(lib.working)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 5)
+            OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded && !listing)
+            Growing { ZStack { if !listing { actions.transition(.opacity) } }.moves(Motion.fade, with: listing) }
+            Growing {
+                VStack(spacing: 0) {
+                    if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                                .fill(Color.ink.opacity(0.14))
+                                .frame(height: 1 / displayScale)
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 12)
+                            response
+                                .padding(.bottom, listing ? 5 : 10)
+                        }
+                        .transition(.opacity)
+                    }
+                }
+                .moves(with: stage)
             }
-            if !listing {
-                OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded)
-            }
-            if !listing { actions }
-            if !lib.status.isEmpty || !lib.tools.missing.isEmpty || hasDrawer {
-                Rectangle()
-                    .fill(Color.ink.opacity(0.14))
-                    .frame(height: 1 / displayScale)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-                response
-                    .padding(.bottom, listing ? 5 : 10)
-            }
-            if listing { actions }
-            PlayerBar(player: player)
+            Growing { ZStack { if listing { actions.transition(.opacity) } }.moves(Motion.fade, with: listing) }
+            Growing { PlayerBar(player: player) }
         }
         .padding(.horizontal, isNotchMode ? 12 : 0)
         .frame(
@@ -396,7 +428,7 @@ struct Inbox: View {
             Button(L("好")) { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
-        .onExitCommand(perform: !lib.working && (!lib.entries.isEmpty || !lib.results.isEmpty) ? dismissResults : nil)
+        .onExitCommand(perform: !lib.working && (showsResults || lib.results.isEmpty && !lib.entries.isEmpty) ? dismissResults : nil)
         .onChange(of: lib.working) { _, busy in
             if busy { editingLink = false }
             focused = !busy && !listing
@@ -407,6 +439,31 @@ struct Inbox: View {
         .onChange(of: settings.maxBatchSize) { _, cap in
             if lib.partTitle == nil && lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
         }
+    }
+
+    /// What the lower half shows. Its parts trade places when this changes.
+    private var stage: String {
+        let kind = lib.folded ? "folded" : lib.isBatch ? "batch" : !lib.results.isEmpty ? "songs" : !lib.playlist.isEmpty && !lib.working ? "playlist" : !lib.entries.isEmpty ? "entries" : ""
+        return kind + (lib.status.isEmpty && lib.tools.missing.isEmpty ? "" : " status")
+    }
+
+    private var imageChip: some View {
+        HStack {
+            Button(action: lib.removeImage) {
+                HStack(spacing: 6) {
+                    Glyph(.image, size: 16)
+                    Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
+                    Glyph(.remove, size: 13)
+                }
+            }
+            .buttonStyle(ChipStyle(selected: true))
+            .accessibilityLabel(L("移除图片"))
+            .accessibilityValue(lib.options.evidence)
+            .help(lib.options.evidence)
+            .disabled(lib.working || lib.reading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 6)
     }
 
     private var actions: some View {
@@ -427,19 +484,20 @@ struct Inbox: View {
                     .padding(.horizontal, 12)
             }
         } else {
-            let direct = lib.active != nil && lib.results.isEmpty
+            let direct = lib.active != nil && !showsResults
             statusRow
                 .padding(.leading, 8).padding(.trailing, 2)
                 .padding(.vertical, direct ? 6 : 0)
                 .downloadProgress(direct ? lib.progress : nil)
                 .padding(.horizontal, 12)
-                .padding(.bottom, lib.results.isEmpty ? 2 : 6)
-            results
+                .padding(.bottom, showsResults ? 6 : 2)
+            if !lib.folded { results }
         }
     }
 
+    /// Results are only put away. An error has nothing to come back for.
     private func dismissResults() {
-        if lib.partTitle != nil { lib.backFromParts() } else { lib.clear() }
+        if lib.partTitle != nil { lib.backFromParts() } else if lib.results.isEmpty { lib.clear() } else { lib.folded = true }
         focused = !listing
     }
 
@@ -451,11 +509,11 @@ struct Inbox: View {
                 GhostIconButton(symbol: .collapse, help: L("收起到顶部"), action: onDismiss)
             }
             Button { wm.openCollection() } label: {
-                BrandIcon(size: 26)
+                BrandIcon(size: 28)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle(scale: 0.92))
             .pointerStyle(.link)
             .help(L("我的曲库"))
             .accessibilityLabel(L("我的曲库"))
@@ -528,11 +586,14 @@ struct Inbox: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(height: lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30))
+                .frame(height: inputHeight)
+                .moves(with: inputHeight)
             }
         }
         .disabled(lib.working)
     }
+
+    private var inputHeight: CGFloat { lib.note.contains("\n") ? 94 : (lib.note.count > 44 ? 52 : 30) }
 
     private var statusRow: some View {
         HStack(spacing: 8) {
@@ -549,10 +610,12 @@ struct Inbox: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .contentTransition(.opacity)
+                    .moves(Motion.fade, with: lib.status)
                     .help(lib.status)
             }
             Spacer()
-            if lib.active != nil && lib.results.isEmpty {
+            if lib.active != nil && !showsResults {
                 DownloadMeter(progress: lib.progress)
                     .padding(.trailing, 8)
             }
@@ -563,7 +626,7 @@ struct Inbox: View {
             }
             if listing && !lib.working {
                 let cap = lib.selectionLimit, choices = lib.selectable
-                if !lib.choosesOne && !choices.isEmpty {
+                if !choices.isEmpty {
                     let all = Set(choices.prefix(cap))
                     let complete = lib.selected == all
                     Text("\(lib.selected.count) / \(all.count)").monospacedDigit().foregroundStyle(.secondary)
@@ -572,14 +635,13 @@ struct Inbox: View {
                     }
                 }
             }
-            if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
-                GhostButton(L("请 \(lib.agentName) 推荐"), symbol: .agent) { lib.recommend() }
-                    .fixedSize()
-                    .help(L("把这些候选交给 Agent 比较，发送前会先让你确认"))
-            }
-            if !lib.working && !listing && !lib.results.isEmpty {
-                GhostButton(L("收起结果"), action: dismissResults)
-                    .fixedSize()
+            // The parts of a video have their own way back.
+            if !lib.working && !lib.results.isEmpty && lib.partTitle == nil {
+                GhostButton(lib.folded ? L("展开结果") : L("收起结果"), expanded: !lib.folded) {
+                    if lib.folded { lib.folded = false } else { dismissResults() }
+                }
+                .fixedSize()
+                .help(lib.folded ? L("结果还在，不会重新搜索") : L("结果会留着，随时可以展开 (Esc)"))
             }
         }
         .font(TrackFont.detail)
@@ -607,25 +669,29 @@ struct Inbox: View {
             .disabled(lib.working)
             .padding(.horizontal, 14)
             .padding(.bottom, 2)
-        } else if let result = lib.results.first {
+        } else if !lib.results.isEmpty {
+            let candidates = lib.candidates
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(Array(result.songs.enumerated()), id: \.element.id) { index, song in
-                        CandidateRow(song: song, recommended: index == 0 && result.recommended, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
+                    ForEach(candidates) { candidate in
+                        let song = candidate.song
+                        CandidateRow(song: song, hint: candidate.hint, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
                                      saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
                             lib.keep(song)
                         } choose: {
                             lib.download(song)
                         }
+                        .transition(.arrive)
                     }
                 }
+                .moves(with: candidates.map(\.id))
             }
             .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
-            .frame(height: max(0, min(275, CGFloat(result.songs.count) * 62 - 4)))
+            .frame(height: max(0, min(275, CGFloat(candidates.count) * 62 - 4)))
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
-            if let search = lib.webSearch { webRow(search) }
+            if let phrase = lib.webPhrase { webRow(phrase) }
         } else if !lib.playlist.isEmpty && !lib.working {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -661,36 +727,48 @@ struct Inbox: View {
         return lib.collection.download(of: song.link).map(SongState.downloaded) ?? .idle
     }
 
-    private func webRow(_ search: Downloader.WebSearch) -> some View {
-        HStack(spacing: 8) {
-            if search.state == .searching {
-                ProgressView().controlSize(.small)
-                Text(L("正在搜索") + search.sites.map(\.name).joined(separator: "、"))
-                Spacer(minLength: 0)
-                GhostButton(L("停止")) { lib.giveUpWebSearch() }
-            } else {
-                if case .failed(let reason) = search.state, search.counts.isEmpty {
-                    Text(reason).foregroundStyle(.warning).lineLimit(1).help(reason)
+    private func pageLink(_ title: String, to page: URL) -> some View {
+        Link(destination: page) {
+            HStack(spacing: 3) {
+                Text(title)
+                Glyph(.external, size: 14)
+            }
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .fixedSize()
+    }
+
+    /// What the web search found, and the way to TikTok, which can only be searched in the browser.
+    private func webRow(_ phrase: String) -> some View {
+        let search = lib.webSearch
+        return HStack(spacing: 8) {
+            if let search {
+                if search.state == .searching {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在搜索") + search.sites.map(\.name).joined(separator: "、"))
+                } else if case .failed(let reason) = search.state, search.counts.isEmpty {
+                    Text(reason).foregroundStyle(.warning).help(reason)
                 } else {
                     ForEach(search.sites, id: \.self) { site in
                         if site != search.sites.first { Text("·") }
-                        if search.counts[site] == 0, let page = site.searchPage(search.phrase) {
-                            Link(destination: page) {
-                                HStack(spacing: 3) {
-                                    Text(search.label(site))
-                                    Glyph(.external, size: 14)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .pointerStyle(.link)
-                            .help(L("在\(site.name)搜索「\(search.phrase)」"))
+                        if search.counts[site] == 0, let page = site.searchPage(phrase) {
+                            pageLink(search.label(site), to: page).help(L("在\(site.name)搜索「\(phrase)」"))
                         } else {
                             Text(search.label(site))
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                if search.canRetry {
+                Text("·")
+            }
+            if let page = Site.tiktok.searchPage(phrase) {
+                pageLink(L("去 TikTok 搜"), to: page).help(L("在浏览器里搜索「\(phrase)」，把视频链接贴回来就能下载"))
+            }
+            Spacer(minLength: 0)
+            if let search {
+                if search.state == .searching {
+                    GhostButton(L("停止")) { lib.giveUpWebSearch() }
+                } else if search.canRetry {
                     GhostButton(L("重试")) { lib.searchWeb() }.disabled(lib.working)
                 }
             }
@@ -747,9 +825,10 @@ struct Inbox: View {
                         Glyph(.expand, size: 12)
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 11)
+                    .frame(height: 30)
+                    .contentShape(.capsule)
+                    .controlGlass()
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 .fixedSize()
@@ -757,7 +836,7 @@ struct Inbox: View {
                 .disabled(lib.testing || lib.working)
             }
 
-            if listing && !lib.choosesOne {
+            if listing {
                 DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)
             }
             if !listing {
@@ -766,6 +845,8 @@ struct Inbox: View {
                     wm.optionsExpanded.toggle()
                 }
                 .fixedSize()
+                .padding(1)
+                .controlGlass()
                 .keyboardShortcut("j", modifiers: .command)
                 .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或添加图片")) + " (⌘J)")
                 .accessibilityValue(wm.optionsExpanded ? L("已展开") : L("已收起"))
@@ -790,7 +871,7 @@ struct Inbox: View {
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .disabled(!lib.canSubmit)
                         .fixedSize()
-                        .help(listing ? lib.action : lib.action + " (↩)")
+                        .help(listing ? lib.action : lib.reopens ? L("关键词没变，展开上次的结果 (↩)") : lib.action + " (↩)")
                 }
             }
         }
@@ -943,11 +1024,12 @@ private struct BatchRow: View {
     let choose: (Song) -> Void
     @State private var hover = false
 
+    private static let cover: CGFloat = 34
+
     private var alreadySaved: Bool {
         if case .downloaded = state { return true }
         return false
     }
-
     private var detail: (text: String, color: Color) {
         if case .failed(let reason) = state { return (reason, .warning) }
         if let song = result.picked, let part = song.video.part {
@@ -965,6 +1047,7 @@ private struct BatchRow: View {
                     Glyph(selected ? .selected : .unselected, size: 18)
                         .foregroundStyle(selected ? Color.ink : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
+                    Color.clear.frame(width: Self.cover)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.query)
                             .font(TrackFont.body)
@@ -982,6 +1065,12 @@ private struct BatchRow: View {
             .disabled(result.pick == nil || full && !selected || (result.picked?.video.part != nil && alreadySaved))
             .help([result.reason, result.picked.map { $0.title + " · " + $0.summary } ?? detail.text].filter { !$0.isEmpty }.joined(separator: "\n"))
             .accessibilityValue(selected ? L("已选") : L("未选"))
+            .overlay(alignment: .leading) {
+                CoverButton(picture: result.picked.flatMap { $0.picture ?? $0.video.picture }, width: Self.cover, height: Self.cover, radius: 6, state: sound,
+                            enabled: result.picked != nil, near: hover, label: L("试听 ") + (result.picked?.title ?? "")) { if let song = result.picked { listen(song) } }
+                    .contextMenu { if let song = result.picked, let link = song.link { Button(L("在 \(song.site.name) 打开")) { NSWorkspace.shared.open(link) } } }
+                    .padding(.leading, 29)
+            }
 
             switch state {
             case .downloading(let progress): DownloadMeter(progress: progress)
@@ -990,10 +1079,6 @@ private struct BatchRow: View {
                 if result.recommended && !result.certain {
                     Text(L("待确认")).font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? L("Agent 不确定这是不是你要的版本") : L("搜到的视频标题里没有这首歌名，先试听一下"))
                 }
-            }
-            if let song = result.picked {
-                ListenButton(sound: sound, title: song.title) { listen(song) }
-                    .contextMenu { if let link = song.link { Button(L("在 \(song.site.name) 打开")) { NSWorkspace.shared.open(link) } } }
             }
             if !result.songs.isEmpty && result.picked?.video.part == nil {
                 Menu {
@@ -1019,10 +1104,10 @@ private struct BatchRow: View {
     }
 }
 
-/// One version of the song that was searched for.
+/// One version of the song that was searched for, or a song the agent came up with.
 private struct CandidateRow: View {
     let song: Song
-    let recommended: Bool
+    let hint: String
     let state: SongState
     let busy: Bool
     /// Tools that a download needs and that aren't there.
@@ -1036,33 +1121,28 @@ private struct CandidateRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, label: L("试听"), action: listen)
+            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, near: hover, label: L("试听 ") + song.title, action: listen)
                 .padding(.trailing, 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(TrackFont.body)
-                    .help(song.title)
                 if case .failed(let reason) = state {
                     Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
-                    HStack(spacing: 6) {
-                        if recommended { Text(L("推荐")).foregroundStyle(.primary) }
-                        Text(song.summary).foregroundStyle(.secondary)
-                    }
-                    .font(TrackFont.detail)
+                    Text(song.summary).foregroundStyle(.secondary).font(TrackFont.detail)
                 }
             }
             .lineLimit(1)
-
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(hint)
 
             if let link = song.link {
                 GhostIconButton(symbol: .external, help: L("在 \(song.site.name) 打开"), size: 11) { NSWorkspace.shared.open(link) }
                     .opacity(hover ? 1 : 0)
                     .allowsHitTesting(hover)
             }
-            ListenButton(sound: sound, title: song.title, action: listen)
 
             if case .downloaded(let file) = state {
                 GhostIconButton(symbol: .folder, help: L("在访达中显示"), size: 13) {
@@ -1086,32 +1166,6 @@ private struct CandidateRow: View {
         .contentShape(Rectangle())
         .background(Color.ink.opacity(sound != .idle ? 0.07 : hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
         .onHover { hover = $0 }
-    }
-}
-
-/// Plays a version here, before anything is downloaded.
-private struct ListenButton: View {
-    let sound: Player.State
-    let title: String
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let on = sound == .playing || sound == .loading
-        Button(action: action) {
-            Group {
-                if sound == .loading { ProgressView().controlSize(.mini) }
-                else { Glyph(on ? .pause : .play, size: 15) }
-            }
-            .foregroundStyle(on ? Color.playing : hover ? .ink : .inkSecondary)
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
-        .onHover { hover = $0 }
-        .help(on ? L("暂停") : L("试听"))
-        .accessibilityLabel((on ? L("暂停 ") : L("试听 ")) + title)
     }
 }
 

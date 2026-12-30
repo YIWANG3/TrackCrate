@@ -82,6 +82,8 @@ final class LiquidPanel: NSPanel {
         ignoresMouseEvents = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // The system's own way of letting a window appear and go.
+        animationBehavior = .utilityWindow
     }
 
     /// Where a window can still be dragged by its header: below the menu bar, on a screen that is there.
@@ -96,6 +98,22 @@ final class LiquidPanel: NSPanel {
         frame.origin.x = min(max(frame.minX, area.minX + grip - frame.width), area.maxX - grip)
         frame.origin.y = min(max(frame.maxY, area.minY + header), area.maxY) - frame.height
         return frame
+    }
+
+    /// Shows a view in a window that keeps the size the user gives it.
+    func hold(_ view: some View) {
+        let host = PanelHost(rootView: view)
+        host.safeAreaRegions = []
+        host.sizingOptions = []
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        // As the content view itself, SwiftUI's host sizes the window. It added the height of the
+        // title bar on every layout, until AppKit gave up and ended the app.
+        let box = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        host.frame = box.bounds
+        host.autoresizingMask = [.width, .height]
+        box.addSubview(host)
+        contentView = box
     }
 
     func bringWithinReach() {
@@ -361,9 +379,7 @@ final class WindowManager: ObservableObject {
         retractTask?.cancel()
         panel.ignoresMouseEvents = false
         if !notchExpanded {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                notchExpanded = true
-            }
+            Motion.run(Motion.content) { notchExpanded = true }
         }
         positionNotchCanvas()
         panel.orderFrontRegardless()
@@ -376,9 +392,7 @@ final class WindowManager: ObservableObject {
         downloader.player.stopPreview()
         optionsExpanded = false
         if notchExpanded {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                notchExpanded = false
-            }
+            Motion.run { notchExpanded = false }
         }
         panel.ignoresMouseEvents = true
         positionNotchCanvas()
@@ -405,13 +419,14 @@ final class WindowManager: ObservableObject {
         Task { await library.sync() }
         if collectionWindow == nil {
             // Looks like the other panels, but stays among the ordinary windows.
-            let window = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640))
+            let size = NSSize(width: 960, height: 640)
+            let window = LiquidPanel(contentRect: NSRect(origin: .zero, size: size))
             window.isFloatingPanel = false
             window.level = .normal
             window.collectionBehavior = [.managed, .participatesInCycle]
             library.$file.sink { [weak window] in window?.title = "TrackCrate · " + $0.name }.store(in: &cancellables)
             window.minSize = NSSize(width: 720, height: 420)
-            let host = PanelHost(rootView: CollectionView(
+            window.hold(CollectionView(
                 library: library, model: downloader, player: downloader.player, settings: settings,
                 onInbox: { [weak self] in self?.showMainWindow() },
                 onSimilar: { [weak self] song in
@@ -421,13 +436,13 @@ final class WindowManager: ObservableObject {
                     self.showMainWindow()
                 }
             ))
-            host.safeAreaRegions = []
-            host.sizingOptions = []
-            host.wantsLayer = true
-            host.layer?.backgroundColor = NSColor.clear.cgColor
-            window.contentView = host
             window.center()
             window.setFrameAutosaveName("TrackCrateCollection")
+            // The build that let the window grow also saved its size, taller than any screen.
+            if !NSScreen.screens.contains(where: { $0.frame.height >= window.frame.height }) {
+                window.setContentSize(size)
+                window.center()
+            }
             collectionWindow = window
             NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
                 .sink { [weak self] _ in
@@ -456,21 +471,14 @@ final class WindowManager: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 556))
+        let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 556))
         panel.title = L("TrackCrate 设置")
-        panel.minSize = NSSize(width: 500, height: 420)
-        panel.maxSize = NSSize(width: 720, height: 640)
+        panel.minSize = NSSize(width: 670, height: 420)
+        panel.maxSize = NSSize(width: 900, height: 680)
         panel.level = .floating
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = PanelHost(
-            rootView: SettingsView(lib: downloader, library: downloader.collection, settings: settings)
-        )
-        host.safeAreaRegions = []
-        host.sizingOptions = []
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        panel.contentView = host
+        panel.hold(SettingsView(lib: downloader, library: downloader.collection, settings: settings))
         panel.center()
         self.settingsPanel = panel
         panel.makeKeyAndOrderFront(nil)

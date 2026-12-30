@@ -189,8 +189,9 @@ enum Subscription: String, CaseIterable {
         if ["limit", "quota", "credit", "429", "额度"].contains(where: detail.contains) {
             return Failure(L("订阅额度不足或请求受限。已停止，不会切换到付费 API。"))
         }
-        if detail.contains(L("取消")) { return Failure(L("已取消")) }
-        if detail.contains("超时") { return Failure(L("订阅客户端响应超时，已停止。")) }
+        // The reason may come from this app, in either language of the interface.
+        if ["取消", "cancel"].contains(where: detail.contains) { return Failure(L("已取消")) }
+        if ["超时", "timed out"].contains(where: detail.contains) { return Failure(L("订阅客户端响应超时，已停止。")) }
         return Failure(L("订阅客户端未能完成请求，请检查登录、网络或更新官方 CLI。可以继续手动搜歌。"))
     }
 }
@@ -262,18 +263,15 @@ extension Engine {
             + instruction + (InterfaceLanguage.shared.english ? "\nUse English for questions and explanations. Keep original song titles and artist names." : "")
             + "\n" + content
         try cancellation.check()
-        let name = AgentClient.title(backend)
         if AgentClient.isManual(backend) {
             guard !web else { throw Failure(L("手动交接不支持网页搜索。")) }
-            guard let answer = config.handoff?(name, prompt) else { throw Failure(L("已取消手动交接")) }
+            guard let answer = config.handoff?(AgentClient.title(backend), prompt) else { throw Failure(L("已取消手动交接")) }
             try cancellation.check()
             guard let reply = try? parse(answer) else { throw Failure(L("请粘贴 Agent 返回的完整 JSON 对象。")) }
             return reply
         }
         guard let provider = Subscription(rawValue: backend) else { throw Failure(L("请先选择 Agent 或手动交接。")) }
         guard !web || provider.supportsWeb else { throw Failure(L("当前 Agent 不支持网页搜索。")) }
-        if let review = config.review, !review(name, content) { throw Failure(L("已取消发送")) }
-        try cancellation.check()
         let result = try invoke(prompt, web: web)
         try cancellation.check()
         guard let reply = try? parse(result) else { throw Subscription.requestError(result) }

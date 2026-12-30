@@ -164,7 +164,6 @@ struct EngineConfig {
     var longest: Double?
     /// Where to search for songs, as ticked by the user.
     var sites: Set<Site> = [.youtube]
-    var review: ((String, String) -> Bool)?
     var handoff: ((String, String) -> String?)?
     var cliTimeout: Double = 150
     var ocrInterval: Int = 6

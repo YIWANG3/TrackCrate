@@ -9,7 +9,7 @@ let records = source.components(separatedBy: "\n").filter {
     $0.trimmingCharacters(in: CharacterSet(charactersIn: "| `"))
   }
 }
-precondition(records.count == 48)
+precondition(records.count == 54)
 let paths = "Resources/Assets.xcassets/"
 let music = Bundle(path: "/System/Applications/Music.app")!.image(forResource: "Empty_Music_Note")!
 let font: (CGFloat, NSFont.Weight) -> NSFont = { NSFont.systemFont(ofSize: $0, weight: $1) }
@@ -21,7 +21,7 @@ func rgb(_ hex: Int) -> NSColor {
 let ink = rgb(0x19191b)
 let grey = rgb(0x68696d)
 let line = rgb(0xe6e6e6)
-let symbols = Set(records[4..<45].map { $0[2] })
+let symbols = Set(records[4..<51].map { $0[2] })
 func glyph(_ name: String) -> NSImage {
   NSImage(contentsOfFile: "Resources/Icons/" + name + ".svg")!
 }
@@ -30,7 +30,7 @@ let bundled = try FileManager.default.contentsOfDirectory(atPath: "Resources/Ico
 precondition(symbols == Set(bundled))
 func board(_ scale: Int, file: String) throws {
   let W: CGFloat = 1344
-  let H: CGFloat = 1372
+  let H: CGFloat = 1520
   let rep = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: Int(W) * scale, pixelsHigh: Int(H) * scale, bitsPerSample: 8,
     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
@@ -81,7 +81,7 @@ func board(_ scale: Int, file: String) throws {
   image(NSImage(contentsOfFile: paths + "BrandMark.imageset/light.png")!, 67, 59, 52)
   text("TrackCrate", 106, 32, 29, .semibold)
   text("图标审阅", 106, 69, 15, .medium, grey)
-  text("48 项    /    浅色与深色", 1111, 45, 17, .medium, grey)
+  text("54 项    /    浅色与深色", 1111, 45, 17, .medium, grey)
   box(46, 108, W - 92, 1, ink)
   for (index, row) in records.enumerated() {
     let col = index % 3
@@ -113,22 +113,22 @@ func board(_ scale: Int, file: String) throws {
         image(
           NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)!, xmid, ymid, 19,
           dark ? .white : ink)
-      case 46...48:
-        let c = [0xff5f57, 0xfebc2e, 0x28c840][num - 46]
+      case 52...54:
+        let c = [0xff5f57, 0xfebc2e, 0x28c840][num - 52]
         box(xmid - 9, ymid - 9, 18, 18, rgb(c), 9)
       default:
-        let alpha: CGFloat = num == 43 ? 0.25 : (num < 10 || num == 44 ? 0.95 : 0.68)
+        let alpha: CGFloat = name == "circle" ? 0.25 : (num < 10 || name == "check-circle" ? 0.95 : 0.68)
         image(glyph(name), xmid, ymid, 26, (dark ? NSColor.white : ink).withAlphaComponent(alpha))
       }
     }
     text(row[3], x + 135, y + 16, 15, .medium, ink, false, 267)
     text(name, x + 135, y + 41, 13, .regular, grey, true, 267)
   }
-  box(46, 1311, W - 92, 1, ink)
+  box(46, 1459, W - 92, 1, ink)
   text(
-    "01–03  品牌与音乐标志       04  系统备用音符       05–45  Phosphor Fill       46–48  macOS 窗口控件示意", 46,
-    1330, 14, .regular, grey)
-  text("macOS 26", 1215, 1330, 14, .regular, grey, true)
+    "01–03  品牌与音乐标志       04  系统备用音符       05–51  Solar 两层灰     52–54  macOS 窗口控件示意", 46,
+    1478, 14, .regular, grey)
+  text("macOS 26", 1215, 1478, 14, .regular, grey, true)
   NSGraphicsContext.restoreGraphicsState()
   try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
 }

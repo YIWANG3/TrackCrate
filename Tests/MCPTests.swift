@@ -63,7 +63,7 @@ import AppKit
             let playlist = try await service.execute(.playlist,["playlist_id":list])
             precondition((playlist["items"] as? [Object])?.compactMap { $0["track_id"] as? String } == [b,a])
             let details = try await service.execute(.getTrack,["track_id":a])
-            precondition(details["note"] as? String == "draft" && (details["playlists"] as? [Object])?.count == 1)
+            precondition(details["note"] as? String == "draft" && details["tags"] as? [String] == [] && (details["playlists"] as? [Object])?.count == 1)
             let reopened = TrackCollection(at:library.file.url, folder:library.folder)
             precondition(reopened.playlists.first?.name == "Renamed" && reopened.items.count == 2)
             _ = try await service.execute(.take,["playlist_id":list,"track_ids":[a]])

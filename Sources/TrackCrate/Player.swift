@@ -24,6 +24,24 @@ struct Tune: Hashable {
         /// A click pauses it.
         var isOn: Bool { self == .loading || self == .playing }
     }
+    /// What comes when a song is over.
+    enum Mode: String, CaseIterable {
+        case order, shuffle, one
+        var title: String {
+            switch self {
+            case .order: L("顺序播放")
+            case .shuffle: L("随机播放")
+            case .one: L("单曲循环")
+            }
+        }
+        var symbol: CrateIcon {
+            switch self {
+            case .order: .queueOrder
+            case .shuffle: .shuffle
+            case .one: .repeatOne
+            }
+        }
+    }
     /// On its own, so that only the progress bar is drawn again several times a second.
     @MainActor final class Clock: ObservableObject {
         @Published fileprivate(set) var time = 0.0
@@ -35,14 +53,22 @@ struct Tune: Hashable {
     @Published private(set) var loading = false
     @Published private(set) var error: String?
     private(set) var problem: String?
+    @Published var mode = Mode.order {
+        didSet {
+            guard mode != oldValue else { return }
+            line = mode == .shuffle ? mixed() : queue
+            if !silent { UserDefaults.standard.set(mode.rawValue, forKey: "playMode") }
+            announce()
+        }
+    }
     let clock = Clock()
     /// Where a video can be streamed from, the likeliest to work first.
     var resolve: (Video) async throws -> [URLRequest] = { _ in throw Failure(L("无法试听")) }
     /// Puts a file in a container the system plays with exact times. nil when it can't.
     var convert: (URL) async -> URL? = { _ in nil }
 
-    /// What comes before and after, for songs of the catalog.
-    private var queue = [Tune]()
+    /// The list a song of the catalog was chosen from, and the order it is played in.
+    private var queue = [Tune](), line = [Tune]()
     private let engine = AVPlayer()
     private var opening: Task<Void, Never>?
     private var watching = Set<AnyCancellable>()
@@ -58,6 +84,7 @@ struct Tune: Hashable {
     init(silent: Bool = false) {
         self.silent = silent
         engine.isMuted = silent
+        if !silent, let saved = UserDefaults.standard.string(forKey: "playMode").flatMap(Mode.init) { mode = saved }
         ticker = engine.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 // The last report of what played before can come late.
@@ -80,14 +107,28 @@ struct Tune: Hashable {
     /// Start it, or pause and resume when it is on already.
     func toggle(_ tune: Tune, in queue: [Tune] = []) {
         if state(of: tune.source, song: tune.song) != .idle {
+            let same = Set(queue) == Set(self.queue)
             self.queue = queue
+            if mode != .shuffle { line = queue } else if !same { line = mixed() }
             return toggle()
         }
-        start(tune, in: queue)
+        play(tune, in: queue)
     }
 
     /// Play a list from one of its songs, from the beginning.
-    func play(_ tune: Tune, in queue: [Tune]) { start(tune, in: queue) }
+    func play(_ tune: Tune, in queue: [Tune]) {
+        start(tune)
+        self.queue = queue
+        line = mode == .shuffle ? mixed() : queue
+        announce()
+    }
+
+    /// Play a list from the top, or from any of its songs with the others following at random.
+    func play(_ list: [Tune], shuffled: Bool) {
+        guard let first = shuffled ? list.randomElement() : list.first else { return }
+        if shuffled { mode = .shuffle } else if mode == .shuffle { mode = .order }
+        play(first, in: list)
+    }
 
     func toggle() {
         guard tune != nil else { return }
@@ -100,27 +141,40 @@ struct Tune: Hashable {
     var hasNext: Bool { neighbor(1) != nil }
     var hasPrevious: Bool { neighbor(-1) != nil }
 
-    func next() { if let tune = neighbor(1) { start(tune, in: queue) } }
+    func next() {
+        // Every song has had its turn. The next round starts with another one.
+        if mode == .shuffle && place == line.count - 1 { line = mixed() }
+        if let tune = neighbor(1) { start(tune) }
+    }
 
     /// Back to the beginning first, like every player does.
     func previous() {
         if clock.time > 3 || !hasPrevious { return seek(to: 0) }
-        if let tune = neighbor(-1) { start(tune, in: queue) }
+        if let tune = neighbor(-1) { start(tune) }
     }
 
+    private func isCurrent(_ other: Tune) -> Bool { other.source == tune?.source && other.song == tune?.song }
+    private var place: Int? { line.firstIndex(where: isCurrent) }
+
     private func neighbor(_ step: Int) -> Tune? {
-        guard let place = queue.firstIndex(where: { $0.source == tune?.source && $0.song == tune?.song }), queue.indices.contains(place + step) else { return nil }
-        return queue[place + step]
+        guard let place else { return nil }
+        if line.indices.contains(place + step) { return line[place + step] }
+        // At random there is always another one.
+        return mode == .shuffle && step > 0 && line.count > 1 ? line[0] : nil
     }
+
+    /// What is on now, and the rest of the list in any order.
+    private func mixed() -> [Tune] { queue.filter(isCurrent) + queue.filter { !isCurrent($0) }.shuffled() }
 
     /// The catalog has changed. `current` is what a song is now, nil when it was removed and isn't played any more.
     func update(_ current: (Tune) -> Tune?) {
         guard let tune else { return }
         guard let now = current(tune) else { return stop() }
-        let left = queue.compactMap(current)
-        guard now != tune || left != queue else { return }
+        let left = queue.compactMap(current), order = line.compactMap(current)
+        guard now != tune || left != queue || order != line else { return }
         self.tune = now
         queue = left
+        line = order
         announce()
     }
 
@@ -155,6 +209,7 @@ struct Tune: Hashable {
         close()
         tune = nil
         queue = []
+        line = []
         playing = false
         problem = nil
         error = nil
@@ -184,10 +239,9 @@ struct Tune: Hashable {
         error = title.isEmpty ? reason : "\(title) · \(reason)"
     }
 
-    private func start(_ tune: Tune, in queue: [Tune]) {
+    private func start(_ tune: Tune) {
         close()
         self.tune = tune
-        self.queue = queue
         problem = nil
         error = nil
         playing = true
@@ -260,13 +314,18 @@ struct Tune: Hashable {
         let center = NotificationCenter.default
         center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
-            if self.hasNext { self.next() } else { self.stop() }
+            if self.mode == .one && !tune.isPreview { self.again() } else if self.hasNext { self.next() } else { self.stop() }
         }.store(in: &watching)
         center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.lose(tune)
         }.store(in: &watching)
         engine.replaceCurrentItem(with: item)
         if playing { engine.play() } else { loading = false }
+    }
+
+    private func again() {
+        seek(to: 0)
+        engine.play()
     }
 
     private func lose(_ tune: Tune) {

@@ -2,10 +2,16 @@ import SwiftUI
 
 /// Use the same monochrome double note that Music uses for unillustrated songs.
 /// The system app's artwork can vary by OS release. Keep a system-symbol fallback.
+/// The beam is fainter than the heads, to go with the two strengths of the other icons.
 struct SongNote: View {
     static let template = Bundle(path: "/System/Applications/Music.app")?.image(forResource: "Empty_Music_Note")
 
     var body: some View {
+        note.mask(LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0.35), .init(color: .black, location: 0.6)],
+                                 startPoint: .top, endPoint: .bottom))
+    }
+
+    @ViewBuilder private var note: some View {
         if let image = Self.template {
             Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
         } else {
@@ -31,7 +37,7 @@ struct Cover: View {
     }
 }
 
-/// A picture that plays what it shows.
+/// A picture that plays what it shows. The one place to start a song in every list.
 struct CoverButton: View {
     let picture: URL?
     let width: CGFloat
@@ -39,32 +45,37 @@ struct CoverButton: View {
     var radius: CGFloat = 8
     let state: Player.State
     var enabled = true
+    /// The pointer is on the row that the picture belongs to.
+    var near = false
     let label: String
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
-        let shown = enabled && (hover || state != .idle), small = height < 60
+        let shown = enabled && (hover || near || state != .idle), small = height < 60
         Button(action: action) {
             Cover(picture: picture, size: small ? 14 : 30)
                 .frame(width: width, height: height)
                 .background(Color.ink.opacity(0.06))
                 .overlay {
-                    if shown {
-                        Color.black.opacity(0.42)
-                        if state == .loading {
-                            ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
-                        } else if state == .playing && !hover {
-                            Glyph(.waveform, size: small ? 19 : 30).foregroundStyle(.white)
-                        } else {
-                            Glyph(state == .playing ? .pause : .play, size: small ? 17 : 30).foregroundStyle(.white)
+                    ZStack {
+                        if shown {
+                            Color.black.opacity(0.42)
+                            if state == .loading {
+                                ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
+                            } else {
+                                Glyph(state == .playing ? hover ? .pause : .waveform : .play, size: small ? 17 : 30).foregroundStyle(.white)
+                            }
                         }
                     }
+                    .moves(Motion.fade, with: shown)
+                    .moves(Motion.fade, with: state)
+                    .moves(Motion.fade, with: hover)
                 }
                 .clipShape(.rect(cornerRadius: radius))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.97))
         .disabled(!enabled)
         .pointerStyle(enabled ? .link : .default)
         .onHover { hover = $0 }
@@ -77,8 +88,11 @@ struct CoverButton: View {
 struct PlayerBar: View {
     @ObservedObject var player: Player
     @Environment(\.colorScheme) private var scheme
+    @State private var width: CGFloat = 600
 
     private let inset: CGFloat = 12
+    /// Beside both side panels there is only room for one of the times.
+    private var narrow: Bool { width < 430 }
     private var height: CGFloat { player.error == nil ? 68 : 48 }
     private var visible: Bool { player.tune != nil || player.error != nil }
 
@@ -86,31 +100,41 @@ struct PlayerBar: View {
     var reservedHeight: CGFloat { visible ? height + inset + 2 : 0 }
 
     var body: some View {
-        if visible {
-            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-            let dark = scheme == .dark
-            transport
-                .padding(.horizontal, 11)
-                .frame(height: height)
-                .background {
-                    // Give the glass a little depth even over the plain area below the last song.
-                    shape.fill(.linearGradient(
-                        colors: [.white.opacity(dark ? 0.045 : 0.74), .white.opacity(dark ? 0.012 : 0.32)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ))
-                    .glassEffect(.regular, in: shape)
-                    .overlay {
-                        shape.strokeBorder(.linearGradient(
-                            colors: [.white.opacity(0.64), .white.opacity(0.17), .white.opacity(0.055), .white.opacity(0.32)],
-                            startPoint: .top, endPoint: .bottom
-                        ), lineWidth: 0.85)
-                    }
-                    .shadow(color: .black.opacity(dark ? 0.25 : 0.12), radius: 6, y: 3)
-                }
-                .padding(.horizontal, inset)
-                .padding(.bottom, inset)
-                .padding(.top, 2)
+        ZStack(alignment: .bottom) {
+            // The place it slides out of, also when it is not there.
+            Color.clear.frame(height: 0)
+            if visible { bar.geometryGroup().transition(.offset(y: 26).combined(with: .opacity)) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .moves(with: visible)
+        .moves(Motion.fade, with: player.tune)
+        .moves(with: height)
+    }
+
+    private var bar: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let dark = scheme == .dark
+        return transport
+            .padding(.horizontal, 11)
+            .frame(height: height)
+            .background {
+                // Give the glass a little depth even over the plain area below the last song.
+                shape.fill(.linearGradient(
+                    colors: [.white.opacity(dark ? 0.045 : 0.74), .white.opacity(dark ? 0.012 : 0.32)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
+                .glassEffect(.regular, in: shape)
+                .overlay {
+                    shape.strokeBorder(.linearGradient(
+                        colors: [.white.opacity(0.64), .white.opacity(0.17), .white.opacity(0.055), .white.opacity(0.32)],
+                        startPoint: .top, endPoint: .bottom
+                    ), lineWidth: 0.85)
+                }
+                .shadow(color: .black.opacity(dark ? 0.25 : 0.12), radius: 6, y: 3)
+            }
+            .padding(.horizontal, inset)
+            .padding(.bottom, inset)
+            .padding(.top, 2)
     }
 
     private var transport: some View {
@@ -126,9 +150,9 @@ struct PlayerBar: View {
                     .background(Color.ink.opacity(0.06))
                     .clipShape(.rect(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 4) {
-                    names(tune)
+                    names(tune).id(tune).transition(.swap)
                     // A drag doesn't carry over into the next song.
-                    Scrubber(clock: player.clock) { player.seek(to: $0) }.id(tune)
+                    Scrubber(clock: player.clock, narrow: narrow) { player.seek(to: $0) }.id(tune)
                 }
                 controls(tune).fixedSize()
             }
@@ -149,7 +173,8 @@ struct PlayerBar: View {
 
     private func controls(_ tune: Tune) -> some View {
         let queue = player.hasNext || player.hasPrevious
-        return HStack(spacing: 5) {
+        return HStack(spacing: narrow ? 2 : 5) {
+            if !tune.isPreview { modes }
             if queue { GhostIconButton(symbol: .previous, help: L("上一首")) { player.previous() } }
             Button { player.toggle() } label: {
                 Group {
@@ -157,6 +182,7 @@ struct PlayerBar: View {
                         ProgressView().controlSize(.small).environment(\.colorScheme, scheme == .dark ? .light : .dark)
                     } else {
                         Glyph(player.playing ? .pause : .play, size: 19)
+                            .moves(Motion.fade, with: player.playing)
                             .offset(x: player.playing ? 0 : 1)
                     }
                 }
@@ -165,7 +191,7 @@ struct PlayerBar: View {
                 .background(Color.ink, in: .circle)
                 .contentShape(.circle)
             }
-            .buttonStyle(.plain).pointerStyle(.link)
+            .buttonStyle(PressStyle(scale: 0.9)).pointerStyle(.link)
             .help(player.playing ? L("暂停") : L("播放")).accessibilityLabel(player.playing ? L("暂停") : L("播放"))
             if queue {
                 GhostIconButton(symbol: .next, help: L("下一首")) { player.next() }
@@ -186,8 +212,26 @@ struct PlayerBar: View {
     }
 }
 
+extension PlayerBar {
+    private var modes: some View {
+        Menu {
+            Picker(L("播放顺序"), selection: $player.mode) {
+                ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            Glyph(player.mode.symbol, size: 17)
+                .foregroundStyle(player.mode == .order ? .secondary : .primary)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .pointerStyle(.link).help(player.mode.title).accessibilityLabel(L("播放顺序")).accessibilityValue(player.mode.title)
+    }
+}
+
 private struct Scrubber: View {
     @ObservedObject var clock: Player.Clock
+    var narrow = false
     let seek: (Double) -> Void
     @State private var dragged: Double?
     @State private var hover = false
@@ -199,10 +243,12 @@ private struct Scrubber: View {
             GeometryReader { space in
                 let width = space.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 3)
-                    Capsule().fill(Color.ink).frame(width: width * part, height: 3)
+                    let thick: CGFloat = hover || dragged != nil ? 5 : 3
+                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: thick)
+                    Capsule().fill(Color.ink).frame(width: width * part, height: thick)
                     Circle().fill(Color.ink).frame(width: 10, height: 10).offset(x: width * part - 5).opacity(hover || dragged != nil ? 1 : 0)
                 }
+                .moves(Motion.hover, with: hover)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
@@ -212,9 +258,9 @@ private struct Scrubber: View {
                         dragged = nil
                     })
             }
-            .frame(minWidth: 60).frame(height: 20)
+            .frame(minWidth: narrow ? 40 : 60).frame(height: 20)
             .onHover { hover = $0 }
-            label(clock.length)
+            if !narrow { label(clock.length) }
         }
         .disabled(clock.length <= 0)
         .accessibilityElement(children: .ignore)

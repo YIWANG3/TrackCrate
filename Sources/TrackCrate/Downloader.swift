@@ -55,6 +55,8 @@ struct SongResult: Identifiable {
     @Published var backend = UserDefaults.standard.string(forKey: "provider") ?? "" {
         didSet {
             if backend != oldValue {
+                if !working && !results.isEmpty { outdated = true }
+                restartTagging()
                 stopWebSearch()
                 check = ""
                 checkError = ""
@@ -68,11 +70,12 @@ struct SongResult: Identifiable {
             if oldValue != note && !working { clear() }
         }
     }
-    @Published var options = SearchOptions(sites: Set(Site.allCases).subtracting((UserDefaults.standard.stringArray(forKey: "skippedSites") ?? []).compactMap(Site.init))) {
+    @Published var options = SearchOptions(sites: SearchOptions.sites(without: UserDefaults.standard.stringArray(forKey: "skippedSites") ?? [])) {
         didSet {
+            if options != oldValue && !working && !results.isEmpty { outdated = true }
             guard options.sites != oldValue.sites else { return }
             // A site that is added later starts ticked.
-            UserDefaults.standard.set(Site.allCases.filter { !options.sites.contains($0) }.map(\.rawValue), forKey: "skippedSites")
+            UserDefaults.standard.set(Site.searched.filter { !options.sites.contains($0) }.map(\.rawValue), forKey: "skippedSites")
         }
     }
     /// A song of the catalog that is looked for, until the user is done with it or starts over.
@@ -110,6 +113,13 @@ struct SongResult: Identifiable {
     private var watching = Set<AnyCancellable>()
     /// One result lists its versions, several are a batch with one version each.
     @Published var results: [SongResult] = []
+    /// The results are songs the user didn't name. They are listened to and downloaded one by one,
+    /// like the versions of a single song.
+    @Published var offered = false
+    /// The results are put away, and come back with one click instead of another search.
+    @Published var folded = false
+    /// The conditions have changed since these results were found.
+    private var outdated = false
     /// The chosen lines of `playlist`, or songs of a batch.
     @Published var selected = Set<Int>()
     @Published var status = ""
@@ -131,8 +141,6 @@ struct SongResult: Identifiable {
     @Published var testing = false { didSet { if oldValue && !testing { drainDownloads() } } }
     @Published var checkError = ""
     @Published var collectionError = ""
-    /// Non-search agent jobs get one confirmation per job.
-    private let review: () -> (String, String) -> Bool
     private let session: SiteSession
     private let readVideo: ((VideoSource) async throws -> VideoClues)?
     private let readList: (String, Engine) async throws -> TrackList
@@ -158,7 +166,7 @@ struct SongResult: Identifiable {
             issues = reply.issues
             for site in sites { counts[site] = songs.count { $0.site == site } }
             let visible = counts.values.reduce(0, +)
-            if visible == 0 && issues.values.contains(where: { $0 != .tooLong }) {
+            if visible == 0 && !issues.isEmpty {
                 state = .failed(sites.map(label).joined(separator: " · "))
             } else {
                 state = .found(visible)
@@ -167,6 +175,17 @@ struct SongResult: Identifiable {
     }
     @Published private(set) var webSearch: WebSearch?
     private var webJob: Task<Void, Never>?
+    /// The songs an agent is finding tags for.
+    @Published private(set) var tagging = Set<UUID>()
+    /// Why there are no tags. They aren't asked for again by themselves then.
+    @Published private(set) var tagProblem = ""
+    private var tagJob: Task<Void, Never>?
+    /// Songs whose tags the user wants to have found anew.
+    private var toTag = Set<UUID>()
+    /// How many songs are still tagged without being asked to, until the app is opened again.
+    private var tagAllowance = 200
+    /// Songs that are added one after the other share a request.
+    var tagDelay = Duration.seconds(3)
     private var job: Task<Void, Never>?
     private var cancellation: JobCancellation?
 
@@ -174,9 +193,31 @@ struct SongResult: Identifiable {
     /// A link to a playlist on YouTube, which says exactly which videos are in it.
     var isPlaylistLink: Bool { Engine.playlistID(input) != nil }
     var isPlaylist: Bool { isPlaylistLink || Bili.id(input) != nil || Bili.timedRows(note).count >= 3 }
-    var isBatch: Bool { results.count > 1 || fromList && !results.isEmpty }
-    /// Guesses for one song of the catalog, which can only be one of them.
-    var choosesOne: Bool { isBatch && results.contains { $0.item != nil } }
+    var isBatch: Bool { !folded && (!offered && results.count > 1 || fromList && !results.isEmpty) }
+    /// The button brings back what it has found for the same words and conditions.
+    var reopens: Bool { folded && !outdated }
+    struct Candidate: Identifiable {
+        let song: Song
+        /// Shown while the pointer rests on it.
+        var hint: String
+        var id: Song.ID { song.id }
+    }
+    /// The versions of the one song, or a version of each song the agent came up with.
+    var candidates: [Candidate] {
+        guard results.count > 1 else { return (results.first?.songs ?? []).map { Candidate(song: $0, hint: $0.title) } }
+        var seen = Set<Song.ID>()
+        return results.compactMap { result in
+            guard let song = result.picked, seen.insert(song.id).inserted else { return nil }
+            let unsure = result.recommended && !result.certain ? L("标题里没有找到这首歌名，先试听一下") : ""
+            return Candidate(song: song, hint: [[result.query, result.reason].filter { !$0.isEmpty }.joined(separator: "："), unsure, song.title]
+                .filter { !$0.isEmpty }.joined(separator: "\n"))
+        }
+    }
+    /// What to look for on sites that are only searched in the browser.
+    var webPhrase: String? {
+        if results.count == 1 { return webSearch?.phrase ?? options.phrase(results[0].query) }
+        return offered && canChooseAgent && !input.isEmpty && input.count <= 60 && !input.contains("\n") ? input : nil
+    }
     var agentName: String { AgentClient.title(backend) }
     var manualAgent: Bool { AgentClient.isManual(backend) }
     var canSearchWeb: Bool { Subscription(rawValue: backend)?.supportsWeb == true }
@@ -248,7 +289,7 @@ struct SongResult: Identifiable {
     }
 
     init(settings: AppSettings, collection: TrackCollection? = nil,
-         player: Player? = nil, session: SiteSession = SiteSession(), review: @escaping () -> (String, String) -> Bool = { LegacyReview().confirm },
+         player: Player? = nil, session: SiteSession = SiteSession(),
          readVideo: ((VideoSource) async throws -> VideoClues)? = nil,
          readList: @escaping (String, Engine) async throws -> TrackList = { try await Bili.fetch($0, engine: $1) },
          douyinFile: @escaping (String) async throws -> URL = { try await DouyinPage.file($0) },
@@ -259,7 +300,6 @@ struct SongResult: Identifiable {
         self.resolveDouyin = douyinFile
         self.followLink = followLink
         self.readVideo = readVideo
-        self.review = review
         self.collection = collection ?? TrackCollection()
         self.player = player ?? Player()
         self.player.resolve = { [weak self] video in
@@ -284,6 +324,8 @@ struct SongResult: Identifiable {
         self.collection.$playlists.sink { [weak self] lists in
             if case .playlist(let id) = self?.destination, !lists.contains(where: { $0.id == id }) { self?.destination = nil }
         }.store(in: &watching)
+        self.collection.$items.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.tagSoon() }.store(in: &watching)
+        settings.$autoTags.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.restartTagging() }.store(in: &watching)
         refresh()
     }
 
@@ -363,6 +405,17 @@ struct SongResult: Identifiable {
         clueProblem = ""
     }
 
+    /// The song of the catalog has its file. What is typed next is about any song again.
+    /// Another version from these results takes the place of that one, another guess is a song of its own.
+    private func settleTarget(as name: String) {
+        // The conditions were about that song. The name that was found says more than the link of its video.
+        options.forgetSong()
+        if hasVideo, !results.isEmpty { note = name }
+        if results.count > 1 { return dropTarget() }
+        target = nil
+        for index in results.indices where results[index].item != nil { results[index].replacing = true }
+    }
+
     /// Look for any song again. What is found becomes a song of its own.
     func dropTarget() {
         target = nil
@@ -429,6 +482,9 @@ struct SongResult: Identifiable {
         destination = nil
         startFiling()
         fromList = false
+        offered = false
+        folded = false
+        outdated = false
         playlistInfo = nil
         playlistName = ""
     }
@@ -443,13 +499,10 @@ struct SongResult: Identifiable {
     // MARK: Jobs
 
     /// Work beside the panel's own job is `quiet`, the status line belongs to that job.
-    private func engine(asking: Bool = true, quiet: Bool = false) -> Engine {
+    private func engine(quiet: Bool = false) -> Engine {
         var config = settings.engineConfig
         config.sites = options.sites
-        if asking {
-            config.review = review()
-            if manualAgent { config.handoff = LegacyReview.handoff }
-        }
+        if manualAgent { config.handoff = Handoff.ask }
         if options.short { config.longest = SearchOptions.longest }
         return Engine(tools: tools, backend: backend, root: collection.folder, config: config, session: session, pictureReady: { [weak collection] file in
             DispatchQueue.main.async { collection?.coverArrived(for: file) }
@@ -463,7 +516,7 @@ struct SongResult: Identifiable {
     func test() {
         guard !testing, !working, !backend.isEmpty, !manualAgent else { return }
         checkError = ""
-        let engine = engine(asking: false)
+        let engine = engine()
         testing = true
         check = L("检查中…")
         Task {
@@ -524,6 +577,7 @@ struct SongResult: Identifiable {
             working = false
             if done { next?() }
             drainDownloads()
+            tagSoon()
         }
     }
 
@@ -555,9 +609,11 @@ struct SongResult: Identifiable {
 
     // MARK: Search
 
-    /// The panel's one button. What it does is what `action` says.
+    /// The panel's one button. What it does is what `action` says, unless it `reopens` the results.
     func submit() {
         guard isReady, !working, !testing, !reading else { return }
+        if reopens { return folded = false }
+        if folded { clear() }
         if isBatch {
             let jobs = selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } }
             if partTitle != nil { downloadParts(jobs[...]) }
@@ -606,15 +662,16 @@ struct SongResult: Identifiable {
             SongResult(query: song.query, songs: [], browse: song.browse, origin: origin, item: target?.item, replacing: target?.replacing ?? false,
                        title: song.title, reason: song.reason)
         }
-        try await search(requests, spent: reading.asked ? Engine.requestSpent : options.agent == false ? L("按你的选择直接搜索") : nil, with: engine)
+        try await search(requests, spent: reading.asked ? Engine.requestSpent : options.agent == false ? L("按你的选择直接搜索") : nil,
+                         offering: reading.suggested || guessing || target != nil, with: engine)
         guard reading.asked else { return }
-        if isBatch {
+        if offered {
+            let missing = results.filter { $0.picked == nil }.map(\.query)
+            status = "\(agentName) " + (reading.suggested ? L("推荐了 \(candidates.count) 首") : L("列出了 \(candidates.count) 首可能的歌"))
+                + (missing.isEmpty ? "" : L(" · 没搜到 ") + missing.joined(separator: "、"))
+        } else if isBatch {
             let unsure = results.count { $0.pick != nil && !$0.certain }
-            // The user didn't name these songs, so none is taken for them.
-            let unknown = reading.suggested || guessing
-            if unknown { selected = [] }
-            status = L("\(agentName) \(reading.suggested ? L("推荐了") : L("列出了")) \(results.count) 首") + (unknown ? L(" · 试听后勾选要下载的") : "")
-                + (unsure > 0 ? L(" · \(unsure) 首待确认") : "")
+            status = L("\(agentName) 列出了 \(results.count) 首") + (unsure > 0 ? L(" · \(unsure) 首待确认") : "")
         } else if let song = results.first, song.title != nil {
             status = [L("\(agentName) 认为是「\(song.query)」"), song.reason].filter { !$0.isEmpty }.joined(separator: " · ")
         }
@@ -662,11 +719,12 @@ struct SongResult: Identifiable {
                                                       title: playlistInfo?.videoTitle))
     }
 
-    /// Text on screen is recognized roughly, so those lines wait for a look before they are searched.
     /// Read once before auditioning or saving a search hit. The subsequent
     /// streams/audio request reuses this same public metadata.
+    /// While something else is going on the list stays as it is. A single recording plays or waits in the queue,
+    /// and a multipart upload says itself that it has to be opened first.
     private func withRecording(_ video: Video, preferred: Int? = nil, expanded: (() -> Void)? = nil, single: @escaping () -> Void) {
-        guard video.site == .bilibili, video.part == nil, collection.download(of: video.link) == nil else {
+        guard video.site == .bilibili, video.part == nil, collection.download(of: video.link) == nil, !working, !testing else {
             return single()
         }
         let previous = status
@@ -692,13 +750,15 @@ struct SongResult: Identifiable {
         }
         if !results.isEmpty {
             let previousWeb = webJob == nil ? webSearch : nil
-            restoreResults = { [weak self, results, selected, status, fromList, playlist, playlistInfo, playlistName,
+            restoreResults = { [weak self, results, selected, status, fromList, offered, outdated, playlist, playlistInfo, playlistName,
                                 destination, ownList, filed, target, failures] in
                 guard let self else { return }
                 self.results = results
                 self.selected = selected
                 self.status = status
                 self.fromList = fromList
+                self.offered = offered
+                self.outdated = outdated
                 self.playlist = playlist
                 self.playlistInfo = playlistInfo
                 self.playlistName = playlistName
@@ -720,6 +780,9 @@ struct SongResult: Identifiable {
         partTitle = playlistName.isEmpty ? L("B 站分 P") : playlistName
         destination = .new(suggestedName)
         fromList = true
+        offered = false
+        folded = false
+        outdated = false
         results = parts.map { SongResult(query: $0.title, songs: [$0], pick: $0.id, certain: true) }
         selected = Set(selectable.filter { preferred == nil || parts[$0].video.part == preferred })
         status = L("B 站 · \(parts.count) 首")
@@ -732,8 +795,11 @@ struct SongResult: Identifiable {
         restore?()
     }
 
+    /// Text on screen is recognized roughly, so those lines wait for a look before they are searched.
     func readPlaylist(frames: Bool = false) {
         stopWebSearch()
+        folded = false
+        outdated = false
         let text = input, limit = settings.maxBatchSize
         if let id = Engine.playlistID(text) {
             return run(L("正在读取歌单…")) { engine in
@@ -742,6 +808,7 @@ struct SongResult: Identifiable {
                 self.playlistName = list.title
                 self.destination = .new(self.suggestedName)
                 self.fromList = true
+                self.offered = false
                 self.results = list.songs.map { SongResult(query: $0.title, songs: [$0], pick: $0.id, certain: true) }
                 self.startFiling()
                 self.selected = Set(self.results.indices.filter { !self.isHere($0) }.prefix(limit))
@@ -769,6 +836,7 @@ struct SongResult: Identifiable {
             }
             self.results = []
             self.fromList = false
+            self.offered = false
             self.startFiling()
             self.playlistInfo = list
             self.playlist = list.rows
@@ -791,19 +859,21 @@ struct SongResult: Identifiable {
 
     /// `spent` says why the agent isn't asked about a batch, usually because it already read the list.
     /// A `video` that is about the one song is a version of it too, whatever else is found.
-    private func search(_ requests: [SongResult], spent: String? = nil, about video: Song? = nil, with engine: Engine) async throws {
+    /// `offering` songs the user didn't name leaves the choice to them.
+    private func search(_ requests: [SongResult], spent: String? = nil, about video: Song? = nil, offering: Bool = false, with engine: Engine) async throws {
         guard !requests.isEmpty else { throw Failure(L("没有识别出歌曲，请补充歌名或歌手")) }
         guard requests.count <= settings.maxBatchSize else { throw Failure(L("一次最多 \(settings.maxBatchSize) 首，请分批添加")) }
         stopWebSearch()
         let options = options, open = options.sites.count { $0.isOpen }, web = requests.count == 1 ? webSites : []
         let own = requests.count == 1 ? video.flatMap { !options.short || ($0.duration ?? 0) <= SearchOptions.longest ? $0 : nil } : nil
         if open == 0 && web.isEmpty && own == nil {
-            throw Failure(requests.count > 1 ? L("一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个") : L("抖音和 TikTok 需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源"))
+            throw Failure(requests.count > 1 ? L("一次找多首时在 YouTube 和 B 站里搜，请在来源里至少勾上一个") : L("抖音需要网页搜索，请先安装并登录支持网页搜索的 Agent，或勾上别的来源"))
         }
         let songs = requests.map { (query: options.phrase($0.query), browse: $0.browse) }
         // A partially rendered batch is not a selection. Stopping a search
         // restores the chosen playlist lines so a retry never changes them.
         let before = (results, selected, failures)
+        offered = offering && requests.count > 1
         var finished = false
         defer {
             if !finished && (requests.count > 1 || !playlist.isEmpty) {
@@ -837,6 +907,7 @@ struct SongResult: Identifiable {
         if web.isEmpty, own == nil, let reason = reply.songs.first?.failure, reply.songs.allSatisfy({ $0.failure != nil }) { throw Failure(reason) }
         finished = true
         failures = [:]
+        outdated = false
         results = zip(requests, reply.songs).map { request, match in
             var result = request
             result.songs = match.checked ? match.songs : options.ordered(match.songs, for: request.query)
@@ -857,8 +928,8 @@ struct SongResult: Identifiable {
         playlist = []
         // The lines are the ones that were ticked before.
         filed = [:]
-        selected = Set(choosesOne ? [] : results.indices.filter { results[$0].picked != nil && !isHere($0) })
-        if !isBatch {
+        selected = Set(offered ? [] : results.indices.filter { results[$0].picked != nil && !isHere($0) })
+        if results.count == 1 {
             let missed = results[0].songs.isEmpty && own == nil ? results[0].failure.map { [$0] } ?? [] : reply.songs[0].missed
             if let own { results[0].songs = [own] + results[0].songs.filter { $0.id != own.id } }
             status = ([results[0].songs.isEmpty && !missed.isEmpty ? "" : L("\(results[0].songs.count) 个版本")] + missed).filter { !$0.isEmpty }.joined(separator: " · ")
@@ -873,13 +944,13 @@ struct SongResult: Identifiable {
             status = chosen.isEmpty ? L("没有找到合适的版本，可以逐首换版本")
                 : L("已为 \(chosen.count == results.count ? "" : "\(chosen.count) / ")\(results.count) 首选好版本") + (unsure > 0 ? L(" · \(unsure) 首待确认") : "")
         }
-        if isBatch, let missed = reply.songs.compactMap(\.missed.first).first { status += " · " + missed }
+        if results.count > 1, let missed = reply.songs.compactMap(\.missed.first).first { status += " · " + missed }
     }
 
     // MARK: Search on the web
 
     /// Ticked sites that only the agent can search. It is asked about one song at a time.
-    private var webSites: [Site] { !canSearchWeb ? [] : Site.allCases.filter { !$0.isOpen && options.sites.contains($0) } }
+    private var webSites: [Site] { !canSearchWeb ? [] : Site.searched.filter { !$0.isOpen && options.sites.contains($0) } }
 
     /// None of the ticked sites can be searched, for example because there is no agent any more.
     var hasNoSite: Bool { webSites.isEmpty && !options.sites.contains(where: \.isOpen) }
@@ -893,7 +964,7 @@ struct SongResult: Identifiable {
         let sites = webSites
         guard results.count == 1, let result = results.first, !sites.isEmpty else { return }
         // Web search is automatic for the selected sources, regardless of the supported provider.
-        let engine = engine(asking: false, quiet: true)
+        let engine = engine(quiet: true)
         let wanted = options.phrase(result.query), stop = engine.cancellation, options = options, waiting = waiting
         if !working && status == Self.nothing { status = waiting }
         let search = WebSearch(sites: sites, phrase: wanted)
@@ -932,9 +1003,81 @@ struct SongResult: Identifiable {
         status = going
     }
 
+    // MARK: Tags
+
+    var canTag: Bool { !backend.isEmpty && !manualAgent && collection.isWritable }
+
+    /// The songs of the next request: those the user asked about, then new ones.
+    private var untagged: [Favorite] {
+        guard canTag else { return [] }
+        let wanted = collection.items.filter { toTag.contains($0.id) }
+        guard settings.autoTags else { return Array(wanted.prefix(Engine.tagBatch)) }
+        let new = collection.items.lazy.filter { (!$0.tagged || $0.artist.isEmpty && !$0.credited) && !$0.isUntitled && !self.toTag.contains($0.id) }.prefix(max(0, min(tagAllowance, Engine.tagBatch)))
+        return Array((wanted + new).prefix(Engine.tagBatch))
+    }
+
+    private func tagSoon(after delay: Duration? = nil) {
+        guard tagJob == nil, tagProblem.isEmpty, !working, !untagged.isEmpty else { return }
+        let delay = delay ?? tagDelay
+        tagJob = Task {
+            try? await Task.sleep(for: delay)
+            // A download brings more songs. This goes on when it is over.
+            while !Task.isCancelled, !working, await findTags(for: untagged) { }
+            if !Task.isCancelled { tagJob = nil }
+        }
+    }
+
+    /// Whether there may be more to do.
+    private func findTags(for songs: [Favorite]) async -> Bool {
+        guard !songs.isEmpty else { return false }
+        let ids = songs.map(\.id), place = collection.file, engine = engine(quiet: true), stop = engine.cancellation
+        let rows = songs.map { song in
+            let file = collection.audio(song)
+            return Engine.Named(title: song.title, artist: song.artist, album: song.album,
+                                channel: song.artist.isEmpty ? file.flatMap(LocalTrack.channel) ?? "" : "", genres: file.flatMap { collection.local[$0]?.genres } ?? [])
+        }
+        let known = TagWords.concepts.map(\.name), own = collection.tagsInUse.prefix(60).map(\.name).filter { TagWords.concept($0) == nil }
+        tagging = Set(ids)
+        defer { if !Task.isCancelled { tagging = [] } }
+        do {
+            let found = try await withTaskCancellationHandler {
+                try await Self.inBackground { try engine.facts(about: rows, known: known + own) }
+            } onCancel: { stop.cancel() }
+            guard !Task.isCancelled else { return false }
+            let anew = toTag.intersection(ids)
+            tagAllowance -= ids.count - anew.count
+            toTag.subtract(ids)
+            guard collection.file == place else { return true }
+            try collection.describe(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, found[$0] ?? SongFacts()) }), anew: anew)
+            return true
+        } catch {
+            guard !Task.isCancelled else { return false }
+            toTag = []
+            tagProblem = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Ask for the tags of these songs, whether they have any or not.
+    func findTags(of ids: [UUID]) {
+        toTag.formUnion(ids)
+        tagProblem = ""
+        tagSoon(after: .zero)
+    }
+
+    /// Another agent, or the user has changed their mind.
+    private func restartTagging() {
+        tagJob?.cancel()
+        tagJob = nil
+        tagging = []
+        toTag = []
+        tagProblem = ""
+        tagSoon()
+    }
+
     /// Leave out a site or take it back, but keep one that can be searched here.
     func toggle(_ site: Site) {
-        options.toggle(site, usable: Set(Site.allCases.filter { $0.isOpen || canSearchWeb }))
+        options.toggle(site, usable: Set(Site.searched.filter { $0.isOpen || canSearchWeb }))
     }
 
     func stopWebSearch() {
@@ -945,7 +1088,6 @@ struct SongResult: Identifiable {
 
     /// Tick or untick a line of the playlist or a song of the batch.
     func toggle(_ index: Int) {
-        if choosesOne { return selected = selected.contains(index) ? [] : [index] }
         if selected.remove(index) == nil && selected.count < selectionLimit && (partTitle == nil || !isHere(index)) { selected.insert(index) }
     }
 
@@ -953,25 +1095,6 @@ struct SongResult: Identifiable {
     func choose(_ song: Song, at index: Int) {
         results[index].pick = song.id
         if !selected.contains(index) { toggle(index) }
-    }
-
-    /// Ask the agent to compare the versions of the one song on screen.
-    func recommend() {
-        guard results.count == 1, let result = results.first, !backend.isEmpty else { return }
-        let wanted = options.phrase(result.query)
-        run(L("正在核对版本…")) { engine in
-            let match = SongMatch(query: wanted, browse: result.browse, songs: result.songs)
-            let reply = try await Self.inBackground { try engine.check([match]) }
-            try engine.cancellation.check()
-            guard reply.problem == nil, reply.songs[0].checked else {
-                self.status = L("没有推荐 · ") + (reply.problem ?? L("这些版本都不合适"))
-                return
-            }
-            // Others may have been found on the web since.
-            self.results[0].songs = reply.songs[0].songs + self.results[0].songs.filter { song in !match.songs.contains { $0.id == song.id } }
-            self.results[0].recommended = true
-            self.status = AgentClient.title(engine.backend) + L(" 推荐第一个版本")
-        }
     }
 
     // MARK: Download
@@ -1002,8 +1125,13 @@ struct SongResult: Identifiable {
         }
     }
 
+    /// The result a song on screen belongs to. The same video may be among the versions of several.
+    private func result(of song: Song) -> SongResult? {
+        results.first { $0.pick == song.id } ?? results.first { $0.songs.contains(song) }
+    }
+
     func download(_ song: Song) {
-        guard let result = results.first(where: { $0.songs.contains(song) }) else { return }
+        guard let result = result(of: song) else { return }
         withRecording(song.video) { self.download([Download(song, for: result)]) }
     }
 
@@ -1287,11 +1415,14 @@ struct SongResult: Identifiable {
                     failed.append(Entry(text: job.query + " · " + error.localizedDescription, file: nil, failed: true))
                 }
             }
-            // The list stays when something is left to do in it: a retry, or more songs to choose from.
-            if fromInput && batch.remaining.isEmpty && failed.isEmpty && self.settings.autoClearInput && !self.hasMore {
-                self.note = ""
-                self.forget()
-                self.clear()
+            // What was found stays until the user closes it. A link has nothing else to show.
+            if fromInput && batch.remaining.isEmpty && failed.isEmpty {
+                if let job = jobs.first(where: { $0.item != nil }) { self.settleTarget(as: job.query) }
+                if self.results.isEmpty && self.settings.autoClearInput {
+                    self.note = ""
+                    self.forget()
+                    self.clear()
+                }
             }
             // A song from the catalog has no row in the results that could show what went wrong.
             let reason = !fromInput && !self.results.isEmpty ? failed.first?.text : nil
@@ -1305,16 +1436,6 @@ struct SongResult: Identifiable {
         count == 0 ? "" : L("已下载 \(count) 首到「\(collection.file.name)」")
     }
 
-    /// Songs in the results that could still be downloaded.
-    private var hasMore: Bool {
-        if restoreResults != nil { return true }
-        guard isBatch else { return results.first?.browse == true }
-        if choosesOne { return false }
-        return results.contains { result in
-            !result.songs.isEmpty && !result.songs.contains { collection.download(of: $0.link) != nil }
-        }
-    }
-
     // MARK: Save without downloading
 
     private func favorite(_ song: Song, for result: SongResult, title: String) -> Favorite {
@@ -1323,8 +1444,9 @@ struct SongResult: Identifiable {
     }
 
     func keep(_ song: Song) {
-        guard let result = results.first(where: { $0.songs.contains(song) }) else { return }
-        withRecording(song.video) { self.keep(song, for: result, title: song.title) }
+        guard let result = result(of: song) else { return }
+        let title = offered ? result.query : song.title
+        withRecording(song.video) { self.keep(song, for: result, title: title) }
     }
 
     private func keep(_ song: Song, for result: SongResult, title: String) {
@@ -1360,10 +1482,7 @@ struct SongResult: Identifiable {
         guard !working else { return }
         if !isBatch, playlist.isEmpty, ShortLink.first(in: note) != nil { return openShortLinks { [weak self] in self?.keepInput() } }
         let origin = Discovery.from(note)
-        if choosesOne {
-            guard let index = selected.first, let song = results[index].picked else { return }
-            keep(song, for: results[index], title: results[index].query)
-        } else if isBatch {
+        if isBatch {
             let lines = selected.sorted()
             keep(lines.map { index in
                 let result = results[index]

@@ -68,6 +68,10 @@ final class AppSettings: ObservableObject {
     @Published var depth: Double {
         didSet { defaults.set(depth, forKey: "depth") }
     }
+    /// New songs get their tags from the selected agent.
+    @Published var autoTags: Bool {
+        didSet { defaults.set(autoTags, forKey: "autoTags") }
+    }
     @Published var autoClearInput: Bool {
         didSet { defaults.set(autoClearInput, forKey: "autoClearInput") }
     }
@@ -91,6 +95,7 @@ final class AppSettings: ObservableObject {
         self.windowMode = WindowMode(rawValue: defaults.string(forKey: "windowMode") ?? "") ?? .floating
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         self.depth = min(1, max(-1, defaults.double(forKey: "depth")))
+        self.autoTags = defaults.object(forKey: "autoTags") as? Bool ?? true
         self.autoClearInput = defaults.object(forKey: "autoClearInput") as? Bool ?? true
         let savedBatch = defaults.integer(forKey: "maxBatchSize")
         self.maxBatchSize = savedBatch > 0 ? savedBatch : 30
@@ -145,70 +150,61 @@ struct SettingsView: View {
     @ObservedObject var library: TrackCollection
     @ObservedObject var settings: AppSettings
     @State private var tab: SettingsTab = .general
-    @Namespace private var tabNamespace
     @Namespace private var appearanceNamespace
+    @Namespace private var marks
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch tab {
-                    case .general: generalTab
-                    case .ai: aiTab
-                    case .mcp: MCPSettings(lib: lib, service: lib.mcp)
-                    case .download: downloadTab
+        HStack(spacing: 0) {
+            sidebar.onGlass()
+            ZStack {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch tab {
+                        case .general: generalTab
+                        case .ai: aiTab
+                        case .mcp: MCPSettings(lib: lib, service: lib.mcp)
+                        case .download: downloadTab
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 22)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 22)
+                .safeAreaInset(edge: .top, spacing: 0) { title }
+                .id(tab)
+                .transition(.asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity.animation(.easeOut(duration: 0.07))))
             }
-            .id(tab)
+            .moves(with: tab)
+            .contentSheet(depth: settings.depth)
+            .zIndex(1)
         }
-        .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-        .panelGlass(depth: settings.depth)
+        .frame(minWidth: 670, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+        .panelGlass(depth: settings.depth, cover: Surface.side)
     }
 
-    private var header: some View {
-        HStack {
-            Spacer(minLength: 0)
-            HStack(spacing: 2) {
-                ForEach(SettingsTab.allCases) { item in
-                    let active = tab == item
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { tab = item }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Glyph(item.symbol, size: 17)
-                                .foregroundStyle(active ? .primary : .secondary)
-                                .frame(width: 14, height: 14)
-                            Text(item.label)
-                                .font(active ? TrackFont.emphasis : TrackFont.body)
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                        .foregroundStyle(active ? .primary : .secondary)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(Color.ink.opacity(0.11))
-                                    .matchedGeometryEffect(id: "settingsTab", in: tabNamespace)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                }
+    private var title: some View {
+        Text(tab.label)
+            .font(TrackFont.heading)
+            .allowsHitTesting(false)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background { WindowDragArea() }
+            .background { HeaderFade(depth: settings.depth) }
+    }
+
+    /// The same column as in the library window, below the window's buttons.
+    private var sidebar: some View {
+        VStack(spacing: 2) {
+            WindowDragArea().frame(height: 51)
+            ForEach(SettingsTab.allCases) { item in
+                SidebarRow(title: item.label, symbol: item.symbol, selected: tab == item, marks: marks) { tab = item }
             }
-            .padding(3)
-            .background(Color.ink.opacity(0.05), in: .capsule)
-            Spacer(minLength: 0)
+            WindowDragArea()
         }
-        .padding(.leading, 92).padding(.trailing, 16)
-        .frame(height: 56)
-        .background { WindowDragArea() }
+        .padding(.horizontal, 10)
+        .frame(width: 176)
+        .moves(with: tab)
     }
 
     // MARK: - General Tab
@@ -221,18 +217,14 @@ struct SettingsView: View {
                     WindowModeCard(
                         mode: mode,
                         selected: settings.windowMode == mode
-                    ) {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            settings.windowMode = mode
-                        }
-                    }
+                    ) { Motion.run { settings.windowMode = mode } }
                 }
             }
 
             BrowserSettings(service: lib.browser)
 
             SettingsSectionLabel(L("偏好设置"))
-            SettingsCard {
+            Card {
                 SettingRow(title: L("「\(library.file.name)」的音乐文件夹"), subtitle: library.folder.tildePath, monospacedSubtitle: true) {
                     HStack(spacing: 6) {
                         GhostButton(L("更改…")) { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
@@ -240,19 +232,22 @@ struct SettingsView: View {
                     }
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("语言")) {
                     @Bindable var language = InterfaceLanguage.shared
-                    Picker(L("语言"), selection: $language.choice) {
-                        ForEach(AppLanguage.allCases, id: \.self) { choice in
-                            Text(choice.label).tag(choice)
+                    Menu {
+                        Picker(L("语言"), selection: $language.choice) {
+                            ForEach(AppLanguage.allCases, id: \.self) { choice in
+                                Text(choice.label).tag(choice)
+                            }
                         }
-                    }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                        .pickerStyle(.inline).labelsHidden()
+                    } label: { MenuFace(title: language.choice.label) }
+                        .settingsMenu().accessibilityLabel(L("语言")).accessibilityValue(language.choice.label)
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("外观")) {
                     HStack(spacing: 2) {
@@ -282,52 +277,42 @@ struct SettingsView: View {
                             .pointerStyle(.link)
                         }
                     }
-                    .padding(2)
-                    .background(Color.ink.opacity(0.05), in: .capsule)
-                    .animation(.easeOut(duration: 0.14), value: settings.appearance)
+                    .padding(3)
+                    .controlGlass(interactive: false)
+                    .moves(with: settings.appearance)
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("界面深浅"), subtitle: settings.windowMode == .notch ? L("刘海浮窗保持黑色") : "") {
                     HStack(spacing: 8) {
-                        Text(L("浅"))
+                        Text(L("浅")).fixedSize()
                         Slider(value: Binding(get: { settings.depth }, set: { settings.depth = abs($0) < 0.08 ? 0 : $0 }), in: -1...1)
                             .controlSize(.small)
                             .tint(Color.inkSecondary)
                             .frame(width: 150)
                             .accessibilityLabel(L("界面深浅"))
-                        Text(L("深"))
+                        Text(L("深")).fixedSize()
                     }
                     .font(TrackFont.detail)
                     .foregroundStyle(.secondary)
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("单次批量上限")) {
                     Menu {
                         ForEach([10, 20, 30, 50, 100], id: \.self) { count in
                             Button(L("\(count) 首")) { settings.maxBatchSize = count }
                         }
-                    } label: {
-                        Text(L("\(settings.maxBatchSize) 首"))
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: L("\(settings.maxBatchSize) 首")) }
+                    .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
-                SettingRow(title: L("下载后清空输入")) {
-                    Toggle(L("下载后清空输入"), isOn: $settings.autoClearInput)
+                SettingRow(title: L("下载链接后清空输入"), subtitle: L("搜到的结果不会自动收起")) {
+                    Toggle(L("下载链接后清空输入"), isOn: $settings.autoClearInput)
                         .toggleStyle(GlassSwitch())
                 }
             }
@@ -339,54 +324,50 @@ struct SettingsView: View {
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsSectionLabel(L("Agent 与登录"))
-            SettingsCard {
+            Card {
                 SettingRow(title: L("本机 Agent"), subtitle: lib.manualAgent ? L("自行复制和粘贴，不会自动发送") : L("检查登录不会发送搜歌请求")) {
                     HStack(spacing: 8) {
                         Menu {
                             AgentMenuItems(lib: lib)
-                        } label: {
-                            Text(lib.agentTitle)
-                                .font(TrackFont.emphasis)
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 6)
-                                .frame(height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
+                        } label: { MenuFace(title: lib.agentTitle) }
+                        .settingsMenu()
                         .disabled(lib.testing || lib.working)
 
                         Button(lib.check.isEmpty ? L("检查登录") : lib.check) { lib.test() }
                             .buttonStyle(PanelButtonStyle(prominent: true))
+                            .fixedSize(horizontal: lib.check.isEmpty, vertical: false)
                             .disabled(lib.testing || lib.working || lib.backend.isEmpty || lib.manualAgent)
                     }
                 }
 
-                SettingsRowDivider()
+                CardDivider()
+
+                SettingRow(title: L("自动识别艺人和标签"), subtitle: L("由选中的 Agent 补上缺少的艺人，写上曲风、情绪、场景等标签")) {
+                    Toggle(L("自动识别艺人和标签"), isOn: $settings.autoTags)
+                        .toggleStyle(GlassSwitch())
+                }
+
+                CardDivider()
 
                 SettingRow(title: L("请求超时"), subtitle: L("单次 CLI 推理最长等待时间")) {
                     Menu {
                         ForEach([60, 120, 150, 240, 300], id: \.self) { sec in
                             Button(L("\(sec) 秒")) { settings.cliTimeout = Double(sec) }
                         }
-                    } label: {
-                        Text(L("\(Int(settings.cliTimeout)) 秒"))
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: L("\(Int(settings.cliTimeout)) 秒")) }
+                    .settingsMenu()
                 }
             }
 
             VStack(alignment: .leading, spacing: 5) {
+                if !lib.backend.isEmpty && !lib.manualAgent {
+                    Text(L("描述找歌和核对歌单时，相关文字会直接发给 \(lib.agentName)，不再逐次询问。"))
+                }
                 if lib.canSearchWeb {
-                    Text(L("勾选抖音或 TikTok 后，搜单曲会自动向 \(lib.agentName) 发送搜索词和所选站点，使用订阅额度。"))
+                    Text(L("勾选抖音后，搜单曲会自动向 \(lib.agentName) 发送搜索词，使用订阅额度。"))
+                }
+                if settings.autoTags && !lib.backend.isEmpty && !lib.manualAgent {
+                    Text(L("识别时只发送歌名、艺人、专辑、发布频道和文件里的风格，最多 \(Engine.tagBatch) 首合用一次请求。备注、链接和音频不会发送。"))
                 }
                 Text(L("仅通过已登录的订阅调用，超额费用由服务商管理。"))
             }
@@ -411,9 +392,9 @@ struct SettingsView: View {
                 Text(L("未检测到本机客户端，仍可直接搜索或手动交接。"))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                SettingsCard {
+                Card {
                     ForEach(lib.agents) { agent in
-                        if agent.id != lib.agents.first?.id { SettingsRowDivider() }
+                        if agent.id != lib.agents.first?.id { CardDivider() }
                         SettingRow(title: agent.client.name, subtitle: agent.location, monospacedSubtitle: true) {
                             Text(agent.automatic && (lib.backend != agent.id || lib.check.isEmpty)
                                  ? L("待检查 · ") + agent.detail : agent.detail)
@@ -427,9 +408,9 @@ struct SettingsView: View {
             }
 
             SettingsSectionLabel(L("本地依赖检测"))
-            SettingsCard {
+            Card {
                 ForEach(["yt-dlp", "bili", "ffmpeg", "ffprobe"], id: \.self) { tool in
-                    if tool != "yt-dlp" { SettingsRowDivider() }
+                    if tool != "yt-dlp" { CardDivider() }
                     DependencyRow(name: tool == "bili" ? "bili-cli" : tool, path: lib.tools.find(tool))
                 }
             }
@@ -442,65 +423,36 @@ struct SettingsView: View {
     private var downloadTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsSectionLabel(L("B 站画面 OCR 识曲"))
-            SettingsCard {
+            Card {
                 SettingRow(title: L("抽帧间隔"), subtitle: L("间隔越短越不易漏歌名卡片，耗时略增")) {
                     Menu {
                         ForEach([3, 6, 10, 15], id: \.self) { sec in
                             Button(L("每 \(sec) 秒")) { settings.ocrInterval = sec }
                         }
-                    } label: {
-                        Text(L("每 \(settings.ocrInterval) 秒"))
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: L("每 \(settings.ocrInterval) 秒")) }
+                    .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("识别最大时长"), subtitle: L("超长合集视频的抽帧截断上限")) {
                     Menu {
                         ForEach([15, 30, 60, 120], id: \.self) { mins in
                             Button(L("\(mins) 分钟")) { settings.ocrMaxMinutes = mins }
                         }
-                    } label: {
-                        Text(L("\(settings.ocrMaxMinutes) 分钟"))
-                            .monospacedDigit()
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: L("\(settings.ocrMaxMinutes) 分钟")) }
+                    .settingsMenu()
                 }
 
-                SettingsRowDivider()
+                CardDivider()
 
                 SettingRow(title: L("画面裁剪区域"), subtitle: L("歌名卡片出现在上方或全屏时可切换")) {
                     Menu {
                         ForEach(OCRRegion.allCases) { region in
                             Button(region.label) { settings.ocrRegion = region }
                         }
-                    } label: {
-                        Text(settings.ocrRegion.label)
-                            .font(TrackFont.emphasis)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .pointerStyle(.link)
+                    } label: { MenuFace(title: settings.ocrRegion.label) }
+                    .settingsMenu()
                 }
             }
         }
@@ -510,8 +462,6 @@ struct SettingsView: View {
 // MARK: - Settings Components
 
 private struct GlassSwitch: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             let on = configuration.isOn
@@ -541,7 +491,7 @@ private struct GlassSwitch: ToggleStyle {
                         .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
                         .offset(x: on ? 8.5 : -8.5)
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: on)
+                .moves(Motion.press, with: on)
                 .frame(width: 44, height: 28)
                 .contentShape(Rectangle())
         }
@@ -615,10 +565,11 @@ private struct CopyAction: View {
             .font(TrackFont.detail)
             .foregroundStyle(iconOnly && result == nil ? .secondary : .primary)
             .frame(width: iconOnly ? 28 : (InterfaceLanguage.shared.english ? 164 : 108), height: 28)
-            .background(Color.ink.opacity(iconOnly ? 0 : 0.065), in: .rect(cornerRadius: 8))
-            .contentShape(Rectangle())
+            .background(Color.ink.opacity(iconOnly ? 0 : 0.065), in: .capsule)
+            .contentShape(.capsule)
+            .moves(Motion.fade, with: result)
         }
-        .buttonStyle(.plain).pointerStyle(.link)
+        .buttonStyle(PressStyle()).pointerStyle(.link)
         .fixedSize().help(result == nil ? text : title)
         .accessibilityLabel(title)
         .task(id: result) {
@@ -637,7 +588,7 @@ private struct BrowserSettings: View {
 
     var body: some View {
         SettingsSectionLabel(L("浏览器扩展"))
-        SettingsCard {
+        Card {
             SettingRow(title: "Google Chrome", subtitle: L("点扩展图标，将当前视频的音轨存入曲库")) {
                 Toggle(L("连接 Chrome 扩展"), isOn: Binding(get: { service.enabled }, set: { on in
                     service.setEnabled(on)
@@ -645,7 +596,7 @@ private struct BrowserSettings: View {
                 })).toggleStyle(GlassSwitch())
             }
             if service.enabled {
-                SettingsRowDivider()
+                CardDivider()
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 4) {
                         Text(L("在 Chrome 打开"))
@@ -678,26 +629,6 @@ private struct SettingsSectionLabel: View {
             .font(TrackFont.detail)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
-    }
-}
-
-private struct SettingsCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .background(Color.ink.opacity(0.045), in: .rect(cornerRadius: 14))
-    }
-}
-
-private struct SettingsRowDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.ink.opacity(0.065))
-            .frame(height: 0.5)
-            .padding(.leading, 14)
     }
 }
 
@@ -760,9 +691,34 @@ private struct WindowModeCard: View {
                     .stroke(Color.ink.opacity(selected ? 0.45 : 0), lineWidth: 1.2)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.985))
+        .moves(Motion.hover, with: hover)
+        .moves(with: selected)
         .pointerStyle(.link)
         .onHover { hover = $0 }
+    }
+}
+
+/// What a menu in a row of the settings is set to.
+private struct MenuFace: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).monospacedDigit().font(TrackFont.emphasis)
+            Glyph(.choose, size: 12).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .contentShape(.capsule)
+        .controlGlass()
+    }
+}
+
+private extension View {
+    func settingsMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().pointerStyle(.link)
     }
 }
 
@@ -843,9 +799,9 @@ private struct MCPSettings: View {
     }
 
     private var accessPicker: some View {
-        SettingsCard {
+        Card {
             ForEach(accessRows, id: \.access) { row in
-                if row.access != .read { SettingsRowDivider() }
+                if row.access != .read { CardDivider() }
                 Button { service.access = row.access } label: {
                     HStack(spacing: 12) {
                         Glyph(row.access == service.access ? .selected : .unselected, size: 18)
@@ -899,7 +855,7 @@ private struct MCPSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SettingsCard {
+            Card {
                 SettingRow(title: L("MCP 服务"), subtitle: L("开启后，本机客户端可读取曲库和备注")) {
                     Toggle(L("MCP 服务"), isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
                         .toggleStyle(GlassSwitch())
@@ -922,9 +878,9 @@ private struct MCPSettings: View {
             if !busy && clients.isEmpty {
                 Text(L("未检测到客户端")).font(TrackFont.detail).foregroundStyle(.secondary)
             } else if !clients.isEmpty {
-                SettingsCard {
+                Card {
                     ForEach(clients) { client in
-                        if client.id != clients.first?.id { SettingsRowDivider() }
+                        if client.id != clients.first?.id { CardDivider() }
                         SettingRow(title: client.name, subtitle: client.problem ?? client.file.tildePath,
                                    monospacedSubtitle: client.problem == nil) {
                             if client.problem == nil {
@@ -941,7 +897,7 @@ private struct MCPSettings: View {
                 }
             }
             SettingsSectionLabel(L("手动配置"))
-            SettingsCard {
+            Card {
                 SettingRow(title: "stdio", subtitle: L("启动参数 --mcp")) {
                     GhostButton(L("复制路径")) { copy(MCPClient.executable) }
                     GhostButton(L("复制 JSON")) {

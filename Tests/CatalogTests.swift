@@ -523,6 +523,7 @@ func checkCatalogAccess() async throws {
     print("PASS: songs saved during a scan")
 
     try await checkPlaylists()
+    try await checkTags()
 }
 
 @MainActor
@@ -789,4 +790,109 @@ private func checkPlaylists() async throws {
     await library.sync()
     precondition(library.picture(library.items[0]) == nil)
     print("PASS: playlists keep their order, survive scans and removed songs, reach AfterFrame and older catalogs")
+}
+
+@MainActor
+func checkTags() async throws {
+    let temp = fm.temporaryDirectory.appendingPathComponent("trackcrate-tests-" + UUID().uuidString)
+    defer { try? fm.removeItem(at: temp) }
+    let folder = temp.appendingPathComponent("BGM"), place = temp.appendingPathComponent("tags.tccatalog")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let library = TrackCollection(at: place, folder: folder)
+    func rows(_ sql: String) throws -> [Object] { try Database(CatalogFile(url: place).database).rows(sql) }
+    func reload() -> [Favorite] { TrackCollection(at: place, folder: folder).items }
+    func names(_ item: Favorite?) -> [String] { item?.tags.map(\.name) ?? [] }
+    func tag(_ library: TrackCollection, _ found: [UUID: [String]]) throws { try library.describe(found.mapValues { SongFacts(tags: $0) }, anew: Set(found.keys)) }
+    func song(_ title: String) -> Favorite { library.items.first { $0.title == title }! }
+
+    // One language is stored, both are found. Spellings are small letters as in AfterFrame.
+    precondition(TagWords.clean(" #Jazz ") == "爵士" && TagWords.clean("R&B") == "节奏布鲁斯" && TagWords.clean("City  Pop") == "城市流行" && TagWords.clean("Shoegaze") == "shoegaze")
+    precondition([" ", "#", "！", "https://a.example", String(repeating: "长", count: 25)].allSatisfy { TagWords.clean($0) == nil })
+    let twice = Dictionary(grouping: TagWords.concepts.flatMap { [$0.name, $0.other] }, by: { $0 }).filter { $0.value.count > 1 }
+    precondition(twice.isEmpty && TagWords.concepts.allSatisfy { $0.name == TagWords.key($0.name) && $0.other == TagWords.key($0.other) }, "\(twice.keys)")
+
+    // Songs with and without a file.
+    let file = folder.appendingPathComponent("rain.mp3")
+    try Data("rain".utf8).write(to: file)
+    await library.sync()
+    let rain = song("rain").id, wish = try library.add([Favorite(title: "wish", artist: "Iris")])
+    try tag(library, [rain: ["Jazz", "爵士", "calm", "rain", "Shoegaze", ""], wish: [], UUID(): ["流行"]])
+    precondition(names(song("rain")) == ["爵士", "宁静", "shoegaze"] && song("rain").tagged && song("wish").tagged && names(song("wish")).isEmpty)
+    precondition(reload() == library.items)
+    for word in ["jazz", "爵士", "JAZZ calm", "shoegaze"] { precondition(library.search(word).map(\.id) == [rain], word) }
+    precondition(library.tagsInUse.count == 3 && library.search("流行").isEmpty)
+
+    // The user's own stay when the agent looks again. What it doesn't know leaves the song as it is.
+    var edited = song("rain")
+    edited.add(tag: "Calm")
+    edited.add(tag: "巡演")
+    edited.tags.removeAll { $0.name == "shoegaze" }
+    try library.edit(edited, from: song("rain"))
+    precondition(song("rain").tags == [SongTag(name: "爵士"), SongTag(name: "宁静", source: .user), SongTag(name: "巡演", source: .user)])
+    try tag(library, [rain: ["宁静", "钢琴"]])
+    precondition(song("rain").tags == [SongTag(name: "宁静", source: .user), SongTag(name: "巡演", source: .user), SongTag(name: "钢琴")])
+    try tag(library, [rain: []])
+    precondition(names(song("rain")) == ["宁静", "巡演", "钢琴"] && reload() == library.items)
+
+    // Who plays it is filled in where nobody is named. Songs with tags keep them unless they are asked about anew.
+    try library.describe([rain: SongFacts(tags: ["摇滚"], artist: " Iris\n &  Leo "), wish: SongFacts(tags: [], artist: "Someone Else")])
+    precondition(names(song("rain")) == ["宁静", "巡演", "钢琴"] && song("rain").artist == "Iris & Leo" && song("rain").credited && song("wish").artist == "Iris")
+    for name in ["未知", "Unknown Artist", "https://a.example", String(repeating: "x", count: 81)] {
+        var nobody = Favorite(title: "x")
+        nobody.credit(name)
+        precondition(nobody.artist.isEmpty && nobody.credited, name)
+    }
+    precondition(reload() == library.items && library.search("leo").map(\.id) == [rain] && TagWords.clean("Ballad") == "抒情")
+
+    // What AfterFrame reads: tags of the file, their groups, and the other spelling.
+    func mirrored(_ expected: Set<String>, line: UInt = #line) throws {
+        let found = Set(
+        try rows("SELECT a.tag || ':' || a.source AS t FROM asset_tags a JOIN asset_files f USING (asset_id) ").map { $0["t"] as! String })
+        precondition(found == expected, "\(found)", line: line)
+    }
+    try mirrored(["宁静:user", "巡演:user", "钢琴:ai"])
+    let groups = try rows("SELECT g.group_id AS g, t.tag AS t FROM tags t LEFT JOIN tag_groups g USING (group_id)")
+    precondition(groups.contains { $0["t"] as? String == "宁静" && $0["g"] as? String == "mood" } && groups.contains { $0["t"] as? String == "巡演" && $0["g"] as? String == nil })
+    let alias = try rows("SELECT tag FROM tag_aliases WHERE alias='calm'"), builtin = try rows("SELECT group_id FROM tag_groups WHERE kind='builtin'")
+    precondition(alias.first?["tag"] as? String == "宁静" && builtin.count == 13)
+
+    // A song gets its file later, another one goes, and two become one.
+    try tag(library, [wish: ["流行", "女声"]])
+    let late = folder.appendingPathComponent("late.mp3")
+    try Data("late".utf8).write(to: late)
+    await library.sync([.init(file: late.canonical, item: wish)])
+    precondition(library.scanProblem == nil)
+    try mirrored(["宁静:user", "巡演:user", "钢琴:ai", "流行:ai", "女声:ai"])
+    let listed = try library.makePlaylist("Rain", songs: [rain, wish])
+    try library.remove([rain])
+    try mirrored(["流行:ai", "女声:ai"])
+    precondition(library.playlists.first { $0.id == listed }?.songs == [wish])
+    let kept = try rows("SELECT DISTINCT track_id FROM tc_track_tags"), broken = try rows("PRAGMA foreign_key_check")
+    precondition(kept.count == 1 && broken.isEmpty)
+    var one = Favorite(title: "one", tags: [SongTag(name: "流行"), SongTag(name: "夜晚", source: .user)])
+    one.absorb(song("wish"))
+    precondition(names(one) == ["流行", "夜晚", "女声"] && one.tagged)
+
+    // Catalogs from before there were tags open as they are, and get the tables with the first tag.
+    let db = CatalogFile(url: place).database
+    for table in ["tag_aliases", "tags", "tag_groups", "tag_groups_deleted", "tc_track_tags", "tc_tag_runs"] { try Database(db).run("DROP TABLE \(table)") }
+    let old = TrackCollection(at: place, folder: folder)
+    precondition(old.problem == nil && old.items.count == 1 && old.items[0].tags.isEmpty && !old.items[0].tagged)
+    var noted = old.items[0]
+    noted.note = "still works"
+    try old.edit(noted)
+    await old.sync()
+    let before = try rows("SELECT 1 FROM sqlite_master WHERE name='tc_track_tags'")
+    precondition(old.scanProblem == nil && before.isEmpty)
+    try tag(old, [wish: ["Rock"]])
+    precondition(names(reload().first) == ["摇滚"])
+    try mirrored(["摇滚:ai"])
+
+    // Tags from before artists were asked for are kept, and the songs count as not asked.
+    try Database(db).run("ALTER TABLE tc_tag_runs DROP COLUMN artist")
+    let earlier = TrackCollection(at: place, folder: folder)
+    precondition(earlier.items[0].tagged && !earlier.items[0].credited && names(earlier.items[0]) == ["摇滚"])
+    try earlier.describe([wish: SongFacts(tags: ["爵士"], artist: "Leo")])
+    precondition(reload()[0].credited && reload()[0].tagged && names(reload()[0]) == ["摇滚"])
+    print("PASS: tags in two languages, the user's own kept, mirrored for AfterFrame, added to older catalogs")
 }

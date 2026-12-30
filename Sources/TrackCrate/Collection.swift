@@ -124,6 +124,11 @@ struct Favorite: Identifiable, Equatable, Sendable {
     var recording: URL?
     var sources: [Discovery] = []
     var files: [URL]?
+    var tags: [SongTag] = []
+    /// An agent has been asked for tags. One the user removed doesn't come back by itself.
+    var tagged = false
+    /// The same for who sings or plays it.
+    var credited = false
     /// As exact as the catalog keeps it, so that a song read back is the same one.
     var created = Date(timeIntervalSince1970: Date().timeIntervalSince1970)
 
@@ -147,10 +152,16 @@ struct Favorite: Identifiable, Equatable, Sendable {
         return Favorite(title: Bili.query(normalized), sources: [cue])
     }
 
+    /// What the source said about the song, without the time and the name that are shown already.
+    func remark(of source: Discovery) -> String {
+        let text = source.caption.replacing(/^\s*(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d\s*/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text == title ? "" : text
+    }
+
     var searchable: String {
         let values = [title, artist, album, note, recording?.absoluteString ?? ""] + sources.flatMap {
             [$0.caption, $0.platform, $0.destination?.absoluteString ?? "", $0.seconds.map(Discovery.clock) ?? ""]
-        }
+        } + tagWords
         return values.joined(separator: " ")
     }
 
@@ -191,6 +202,10 @@ struct Favorite: Identifiable, Equatable, Sendable {
         if !incoming.note.isEmpty && incoming.note != note {
             note = [note, incoming.note].filter { !$0.isEmpty }.joined(separator: "\n")
         }
+        let known = Set(tags.map(\.name))
+        tags += incoming.tags.filter { !known.contains($0.name) }
+        tagged = tagged || incoming.tagged
+        credited = credited || incoming.credited
     }
 
     /// Take a file as this song's audio. What the user saved wins over the file's tags, except for
@@ -264,6 +279,7 @@ final class TrackCollection: ObservableObject {
     private var missing: Int?
     private var places: [UUID: Int]?
     private var pictures: [UUID: URL?] = [:]
+    private var tagUse: [TagUse]?
     private var revision = 0
     /// Notes that aren't saved yet. One that can't be saved stays for the next try.
     private var drafts: [UUID: String] = [:]
@@ -324,6 +340,7 @@ final class TrackCollection: ObservableObject {
         recordings = nil
         missing = nil
         places = nil
+        tagUse = nil
     }
 
     /// After a change to one song, what is known about thousands of others still holds.
@@ -331,6 +348,7 @@ final class TrackCollection: ObservableObject {
         recordings = nil
         missing = nil
         places = nil
+        tagUse = nil
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for item in items where before[item.id] != item {
             index[item.id] = nil
@@ -350,6 +368,33 @@ final class TrackCollection: ObservableObject {
         let known = missing ?? items.count { audio($0) == nil }
         missing = known
         return known
+    }
+
+    struct TagUse: Equatable { let name: String, count: Int }
+    /// The tags in the catalog, the most common first.
+    var tagsInUse: [TagUse] {
+        if let tagUse { return tagUse }
+        var counts = [String: Int]()
+        for item in items { for tag in item.tags { counts[tag.name, default: 0] += 1 } }
+        let sorted = counts.map { TagUse(name: $0.key, count: $0.value) }.sorted { one, two in
+            one.count != two.count ? one.count > two.count : one.name.localizedStandardCompare(two.name) == .orderedAscending
+        }
+        tagUse = sorted
+        return sorted
+    }
+
+    /// Changes would be saved.
+    var isWritable: Bool { problem == nil && file.isWritable }
+
+    /// Save what an agent said about songs that are still there. Only those the user asked about `anew` get other tags than they have.
+    func describe(_ found: [UUID: SongFacts], anew: Set<UUID> = []) throws {
+        var updated = items
+        for index in updated.indices {
+            guard let facts = found[updated[index].id] else { continue }
+            if !updated[index].tagged || anew.contains(updated[index].id) { updated[index].take(facts.tags) }
+            updated[index].credit(facts.artist)
+        }
+        try commit(updated)
     }
 
     private func remember() {
@@ -697,6 +742,9 @@ final class TrackCollection: ObservableObject {
                 incoming.files = previous.files
                 incoming.sources = previous.sources
                 incoming.note = previous.note
+                incoming.tags = previous.tags
+                incoming.tagged = previous.tagged
+                incoming.credited = previous.credited
                 incoming.absorb(found)
             }
             if let index = updated.firstIndex(where: { $0.includes(incoming) }) {
@@ -726,6 +774,7 @@ final class TrackCollection: ObservableObject {
         take(\.recording)
         take(\.sources)
         take(\.files)
+        take(\.tags)
         try commit(updated)
     }
 

@@ -38,18 +38,18 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音和 TikTok 的版本。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点书签图标只记进曲库，不下载。 |
-| 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音的版本。TikTok 要登录才能搜，点结果下方的 **去 TikTok 搜** 在浏览器里找，再把视频链接贴回来下载。点封面在浮窗里试听，点行尾的圆圈下箭头下载该版本，点书签图标只记进曲库，不下载。 |
+| 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 推荐几首歌，和直接搜索一样列出封面、标题、来源和时长，每首单独试听、记下或下载。鼠标停在歌上可以看推荐理由。描述会直接发送，不再弹窗确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。取消勾选不需要的曲目，点 **换版本** 调整，再点右下角的下载图标。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
 | B 站多分 P 视频 | 试听或下载 | 按分 P 顺序展开，逐首试听，勾选部分或全部下载。默认勾选尚未下载的曲目，带 ?p=N 的链接只预选第 N 首。超过单批上限时自动分批，取消后保留已完成的曲目。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
 | YouTube、抖音、TikTok 链接，包括 App 里分享出来的短链接和文字 | 下载图标 | 链接已经指明是哪一条，直接下载，不看 **来源** 里勾了哪些平台。 |
 
-- **Agent 核对**　歌单会把整批歌放进同一次请求。标着“待确认”的歌，Agent 不确定版本。单首歌默认不调用 Agent，需要时点 **请 Codex 推荐**。没有 Agent 也能用，歌单会先选搜索结果的第一条。
+- **Agent 核对**　歌单会把整批歌放进同一次请求。标着“待确认”的歌，Agent 不确定版本。单首歌不核对，版本由你试听后挑选。没有 Agent 也能用，歌单会先选搜索结果的第一条。
 - **更多条件 (⌘J)**　见下一节。收起后，按钮上会显示设了几个条件。
 - **试听**　不用先下载，声音直接从那个平台播放，底部的播放条可以拖进度。开始前要等几秒。指向一条结果，点右边的箭头打开原视频。
 - **下载进度**　歌曲行底色从左向右填充，右侧显示百分比。文件大小未知时显示转圈，传输结束后显示「处理中」。下载或排队时，窗口顶部会显示 **队列**。
-- **下载完成**　点文件夹图标在访达中查看，右键可复制完整文件名。按 **Esc** 或输入新内容收起结果，播放不受影响。
+- **下载完成**　点文件夹图标在访达中查看，右键可复制完整文件名。搜到的结果会留着。点 **收起结果** 或按 **Esc** 先收起来，点 **展开结果** 就能回来；关键词和条件没变时，点 **搜索** 也是直接展开，不会重新搜。改了关键词才会清掉。播放不受影响。
 - **存进歌单**　歌单和多首结果下面可以选一个歌单。下载或只记下的歌会按原来的顺序放进去。
 - **没下载成的歌**　原因写在那一行，勾选会保留，再点一次下载就是重试。
 - **只记下 (⌘D)**　把链接或勾选的歌记进曲库，标为“未下载”，来源和时间点一起保存。
@@ -62,7 +62,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 想做什么 | 怎么操作 |
 | --- | --- |
-| 找曲库里的歌 | 按 **⌘F**，输入歌名、歌手、专辑、年份、风格、来源或备注。 |
+| 找曲库里的歌 | 按 **⌘F**，输入歌名、歌手、专辑、年份、标签、来源或备注。常见标签中英文都能搜到，例如 `jazz` 和 `爵士`。 |
 | 播放或暂停 | 点封面或双击歌曲。点播放条右侧的 **… → 停止播放** 可收起播放条。 |
 | 下载记下的歌 | 点行尾下载图标。有音源链接时直接下载，否则先搜索。 |
 | 找类似的歌 | 右键点 **找类似的歌…**。 |
@@ -72,12 +72,16 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 ### 曲库窗口
 
-左侧栏可以查看未下载的歌、管理歌单。点左下角 **找歌** 回到浮窗。
+左侧栏可以查看未下载的歌、管理歌单。拖动侧栏或歌曲信息的边缘可以调整宽度，双击恢复。点左下角 **找歌** 回到浮窗。
 
 - **播放**　点封面或双击一首歌。用列表上方的 **播放** 或 **随机播放** 可以连播。指向歌曲，点行尾的 **…** 或右键查看歌曲操作。
 - **排序**　点列表上方的排序菜单（↑↓），选择歌名、艺人、专辑或时长，可勾选 **倒序**。选 **默认顺序** 恢复原来的顺序。
 - **歌单**　点 **新建歌单** 或 **＋**。把歌拖到歌单上，或右键选 **加入歌单**。一首歌可以在多个歌单里，没下载的也可以。在歌单的默认顺序下清空筛选，拖动歌曲可以调整顺序，按 **Delete** 移出歌单，歌仍在曲库里。
-- **歌曲信息 (⌘I)**　显示版本、来源、文件和备注。备注直接在那里写，会自动保存。
+- **歌曲信息 (⌘I)**　显示标签、版本、来源、文件和备注。备注直接在那里写，会自动保存。
+- **播放顺序**　播放条左侧的按钮选 **顺序播放**、**随机播放** 或 **单曲循环**，下次打开时保留。顺序播放到列表末尾停下。随机播放每轮把每首歌放一遍，然后换个顺序继续。
+- **列表信息**　窗口够宽时，歌名旁边显示标签、来源、文件、加入日期和时长。点表头按那一列排序，再点一次倒序，第三次恢复。窗口较窄时，艺人和标签显示在歌名下面。
+- **艺人**　视频网站通常只给标题和频道名。选好 Agent 后，没有艺人的歌会根据标题和频道自动补上，没有把握的留空。你写过的艺人不会被改掉，在 **编辑信息…** 里可以更正。
+- **标签**　选好 Agent 后，新歌和还没有标签的歌会自动得到曲风、情绪、场景、人声和语言等标签。点一个标签就筛选出同类的歌，**+** 手动添加，右键移除。自己加的标签不会被 Agent 改掉。右键歌曲可以重新识别，也可以选中多首一起识别。在 **设置 → AI 与工具** 关闭自动识别。
 
 ### 文件放在哪里
 
@@ -95,14 +99,14 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 | 条件 | 作用 |
 | --- | --- |
 | 找法 | **直接搜索** 用原话去搜。**请 Codex 找** 会读懂描述，再列出歌曲。不选时按输入自动决定：简单的歌名直接搜，成句的描述或一行多首歌请 Agent。主按钮会写明这次用哪一种。 |
-| 来源 | YouTube、B 站、抖音和 TikTok，默认全选，会记住你的选择。YouTube 和 B 站直接搜。搜单曲时，支持网页搜索的 Agent 会自动接收搜索词和勾选的抖音、TikTok 站点，使用订阅额度，首次搜索和切换 Agent 后都不再弹窗。取消勾选这两个来源即可停用网页搜歌。贴链接时不用选。 |
+| 来源 | YouTube、B 站和抖音，默认全选，会记住你的选择。YouTube 和 B 站直接搜。搜单曲时，支持网页搜索的 Agent 会自动接收搜索词去找抖音视频，使用订阅额度，首次搜索和切换 Agent 后都不再弹窗。取消勾选抖音即可停用网页搜歌。贴链接时不用选。 |
 | 版本 | 原版、现场、伴奏或翻唱。会加进搜索词，标题标明是这个版本的排在前面，其他版本排在后面，不会删掉。 |
 | 10 分钟内 | 去掉合集、串烧和循环播放的长视频。 |
 | 参考 | 点 **相似歌曲…** 从曲库选最多三首参考曲。点 **添加图片** 在本机识别截图文字，原图不会发送。点识别结果可以移除图片。 |
 | 时间点 | 输入视频链接后出现。填上听到歌的时间，例如 `03:42`，只找那一刻的歌。先读视频的简介、章节和评论，里面写了歌名就不用 Agent。点 **只记下** 时，时间点会一起保存。 |
 
-- 画面文字、评论或歌单直接粘贴到主输入框。按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，会标上“待确认”，请先试听。
-- 抖音和 TikTok 的视频链接会先到原平台核对。结果下方分站显示找到的版本数、搜索限制或链接校验情况。点带箭头的站点状态可以在浏览器里继续搜，也可以点 **重试**。
+- 画面文字、评论或歌单直接粘贴到主输入框。按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，鼠标停在歌上会提示先试听。
+- Agent 找到的抖音链接会先到原平台核对。结果下方显示找到的版本数、搜索限制或链接校验情况。点带箭头的文字可以在浏览器里继续搜，也可以点 **重试**。
 - YouTube 和 B 站独立搜索，先有结果就可以试听。歌单里的相同查询共用一次搜索，每个时间点仍然保留。成功的结果在内存中复用两分钟。
 - 遇到限流、验证或网络超时，只暂停受影响的平台。其他平台照常工作。B 站的搜索、试听、下载和画面识别都使用 bilibili-cli，不自动切换到 yt-dlp。
 - 归档保留音频原编码。每首完成后立即更新曲库里的这首歌，远程封面在后台保存。用曲库刷新功能同步其他应用增删的文件。
@@ -127,14 +131,15 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 ## Storage and privacy
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
-- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
-- For Douyin, preview and download use the same muted, temporary public player. When no supported media URL appears, TrackCrate checks public metadata with yt-dlp if installed. Login-required content can still be unavailable. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
-- For a single song, the selected web-capable agent automatically receives the search phrase and the selected Douyin or TikTok domains. This uses your subscription quota. Deselect both sites under **更多条件 → 来源** to turn off web search.
-- For other agent tasks, the panel shows the text and asks for confirmation. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
+- Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin the selected agent searches the web for the song name. TikTok is not searched, the panel only links to its search page. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
+- For Douyin, preview and download use the same muted, temporary public player. When no supported media URL appears, TrackCrate checks public metadata with yt-dlp if installed. Login-required content can still be unavailable. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request.
+- For a single song, the selected web-capable agent automatically receives the search phrase and looks for videos on Douyin. This uses your subscription quota. Untick 抖音 under **更多条件 → 来源** to turn off web search.
+- Songs without tags or an artist are sent to the selected agent in the background, up to 40 in one request and 200 each time the app runs. The request holds their titles, artists, albums, the genres in their files, the channel that posted the video when no artist is known, and the names of tags in use. Notes, links and audio stay here. This uses your subscription quota. Turn it off with **自动识别艺人和标签** in the settings.
+- Other agent tasks start without a confirmation too: a description, clues for a song, or a playlist to check. They send your text, the names of reference songs you picked, and public text or search results about the videos in question. The main button names the agent before you press it, and **找法 → 直接搜索** keeps a description away from it. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 
-- `make icons` rebuilds the [light and dark icon sheet](docs/icons.zh-CN.md). The 41 action templates come from [Phosphor Fill 2.1.1](https://github.com/phosphor-icons/core) under the [MIT license](Resources/Icons/LICENSE.txt).
+- `make icons` rebuilds the [light and dark icon sheet](docs/icons.zh-CN.md). The 47 action templates are from [Solar](https://www.figma.com/community/file/1166831539721848736) by 480 Design, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); two of them are changed, see [their notice](Resources/Icons/LICENSE.txt).
 - `make test-interface` checks the icon resources, live language changes, plural forms and title preservation.
 
 - `make test` runs offline catalog, agent discovery, subscription, ACP, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
