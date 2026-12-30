@@ -7,7 +7,7 @@ struct SongNote: View {
     static let template = Bundle(path: "/System/Applications/Music.app")?.image(forResource: "Empty_Music_Note")
 
     var body: some View {
-        note.mask(LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0.35), .init(color: .black, location: 0.6)],
+        note.mask(LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0.35), .init(color: .black, location: 0.6)],
                                  startPoint: .top, endPoint: .bottom))
     }
 

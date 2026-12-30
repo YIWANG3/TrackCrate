@@ -117,7 +117,7 @@ func board(_ scale: Int, file: String) throws {
         let c = [0xff5f57, 0xfebc2e, 0x28c840][num - 52]
         box(xmid - 9, ymid - 9, 18, 18, rgb(c), 9)
       default:
-        let alpha: CGFloat = name == "circle-tone" ? 0.25 : (num < 10 || name == "check-circle-tone" ? 0.95 : 0.68)
+        let alpha: CGFloat = name == "circle" ? 0.25 : (num < 10 || name == "check-circle" ? 0.95 : 0.68)
         image(glyph(name), xmid, ymid, 26, (dark ? NSColor.white : ink).withAlphaComponent(alpha))
       }
     }
@@ -126,7 +126,7 @@ func board(_ scale: Int, file: String) throws {
   }
   box(46, 1459, W - 92, 1, ink)
   text(
-    "01–03  品牌与音乐标志       04  系统备用音符       05–51  Phosphor 两层灰     52–54  macOS 窗口控件示意", 46,
+    "01–03  品牌与音乐标志       04  系统备用音符       05–51  Solar 两层灰     52–54  macOS 窗口控件示意", 46,
     1478, 14, .regular, grey)
   text("macOS 26", 1215, 1478, 14, .regular, grey, true)
   NSGraphicsContext.restoreGraphicsState()
