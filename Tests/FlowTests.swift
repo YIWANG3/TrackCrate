@@ -1481,20 +1481,77 @@ func checkSites(settings: AppSettings) throws {
     model.note = "Four parts"
     let group = Song(id: "BV1iR4y127wd", title: "Four parts", channel: "U", site: .bilibili)
     model.results = [SongResult(query: "collection", songs: [group])]
+    // The parts of a video appear below it. The results stay, and the first part plays.
+    func plays(_ song: Song) -> Bool { model.player.tune?.source == .video(song.video) }
     model.listen(group)
-    wait("expand on preview") { !model.working }
+    wait("unfold on preview") { !model.working }
+    let four = model.parts[group.id] ?? []
+    precondition(four.map(\.title) == ["Part 1", "Part 2", "Part 3", "Part 4"] && model.unfolded == [group.id], model.status)
+    precondition(model.partTitle == nil && !model.isBatch && model.candidates.map(\.song) == [group] && plays(four[0]) && model.sound(group).isOn)
+    model.listen(four[2])
+    precondition(plays(four[2]) && model.sound(group).isOn && model.sound(four[0]) == .idle && !model.working)
+    model.listen(group)
+    precondition(plays(four[2]) && !model.sound(group).isOn, "The video pauses what it plays")
+    model.player.stop()
+    model.fold(group)
+    precondition(model.unfolded.isEmpty && model.parts[group.id] == four)
+    // They are known now. Nothing is downloaded before a part is chosen.
+    let reads = called("info BV1iR4y127wd")
+    model.download(group)
+    model.keep(group)
+    precondition(!model.working && model.unfolded == [group.id] && model.pendingDownloads.isEmpty && called("info BV1iR4y127wd") == reads && called("audio BV1iR4y127wd") == 0)
+    precondition(!library.contains(group.link))
+    // One part, while another one is still being downloaded.
+    model.download(four[3])
+    model.download(four[1])
+    precondition(model.working && model.isWaiting(four[1]) && !model.isWaiting(four[0]))
+    wait("two parts") { !model.working && model.pendingDownloads.isEmpty }
+    precondition(library.download(of: four[1].link) != nil && library.download(of: four[3].link) != nil && !model.isWaiting(four[1]))
+    precondition(library.items.contains { $0.title == "Part 2" } && library.playlists.isEmpty, "\(library.items.map(\.title))")
+    model.keep(four[0])
+    precondition(library.items.contains { $0.recording == four[0].link && $0.title == "Part 1" } && library.download(of: four[0].link) == nil)
+    // The rest, in two batches. All of them come into one playlist, in their order.
+    let limit = settings.maxBatchSize
+    settings.maxBatchSize = 1
+    model.downloadParts(of: group)
+    wait("the other parts") { !model.working && model.pendingDownloads.isEmpty }
+    settings.maxBatchSize = limit
+    let mine = four.compactMap { library.item(for: library.download(of: $0.link))?.id }
+    precondition(mine.count == 4 && called("audio BV1iR4y127wd") == 4 && library.playlists.map(\.name) == ["Four parts"], "\(library.playlists)")
+    precondition(library.playlists[0].songs == mine && model.partTitle == nil && model.results.count == 1, "\(library.playlists[0].songs) \(mine)")
+    model.downloadParts(of: group)
+    precondition(!model.working && library.playlists.count == 1)
+    for id in mine { try library.remove(id) }
+    try library.removePlaylist(library.playlists[0].id)
+    try four.compactMap { library.download(of: $0.link) }.forEach(fm.removeItem)
+    var synced = false
+    Task { await library.sync(); synced = true }
+    wait("their files are gone") { synced }
+    precondition(four.allSatisfy { library.download(of: $0.link) == nil })
+    // In a batch, a part is a version of the song. Searching for one song of the catalog, it is a version of that one.
+    model.results = [SongResult(query: "One", songs: [group], pick: group.id), SongResult(query: "Two", songs: [bili], pick: bili.id)]
+    model.choose(four[1], at: 0)
+    precondition(model.isBatch && model.results[0].picked == four[1] && model.results[0].songs == [group, four[1]] && model.selected == [0])
+    let wanted = Favorite(title: "Wanted", artist: "")
+    try library.add([wanted])
+    model.results = [SongResult(query: "Wanted", songs: [group], item: wanted.id)]
+    model.keep(four[2])
+    precondition(library.items.first { $0.id == wanted.id }?.recording == four[2].link && library.items.first { $0.id == wanted.id }?.title == "Wanted")
+    try library.remove(wanted.id)
+    model.clear()
+    precondition(model.parts.isEmpty && model.unfolded.isEmpty)
+    print("PASS: the parts of a video unfold among the results, play, wait in line and come into one playlist")
+    let audios = called("audio BV1iR4y127wd")
+    model.results = [SongResult(query: "collection", songs: [group])]
+    try model.showParts(four, title: group.title)
     precondition(model.partTitle == group.title && model.results.count == 4 && model.selected.count == 4, model.status)
-    list = TrackList(source: "Parts", rows: [], videoTitle: group.title, parts: model.results.compactMap(\.picked))
-    let stream = try engine.streams(list.parts[3].video)
+    list = TrackList(source: "Parts", rows: [], videoTitle: group.title, parts: four)
+    let stream = try engine.streams(four[3].video)
     precondition(stream.first?.url?.path == "/4.m4s")
     model.toggle(1)
     precondition(model.selected == [0, 2, 3])
     model.backFromParts()
     precondition(model.results.first?.songs == [group] && !model.isBatch)
-    model.download(group)
-    wait("expand on download") { !model.working }
-    precondition(model.isBatch && called("audio BV1iR4y127wd") == 0)
-    model.backFromParts()
     submit("https://www.bilibili.com/video/BV1iR4y127wd/?p=3")
     precondition(model.selected == [2])
     let oldLimit = settings.maxBatchSize
@@ -1505,7 +1562,7 @@ func checkSites(settings: AppSettings) throws {
     model.submit()
     wait("download all across two batches") { !model.working && model.pendingDownloads.isEmpty }
     let files = list.parts.compactMap { library.download(of: $0.link) }
-    precondition(Set(files).count == 4 && called("audio BV1iR4y127wd") == 4, "\(model.failures) \(model.status) \(files)")
+    precondition(Set(files).count == 4 && called("audio BV1iR4y127wd") == audios + 4, "\(model.failures) \(model.status) \(files)")
     let partIDs = files.compactMap { library.item(for: $0)?.id }
     precondition(Set(partIDs).count == 4 && library.playlists.contains { $0.songs == partIDs })
     precondition(model.selected.isEmpty && model.selectable.isEmpty)

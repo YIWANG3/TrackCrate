@@ -34,6 +34,8 @@ struct Cover: View {
 /// A picture that plays what it shows. The one place to start a song in every list.
 struct CoverButton: View {
     let picture: URL?
+    /// Shown instead of a picture that all the songs around it have in common.
+    var number: Int?
     let width: CGFloat
     let height: CGFloat
     var radius: CGFloat = 8
@@ -48,7 +50,13 @@ struct CoverButton: View {
     var body: some View {
         let shown = enabled && (hover || near || state != .idle), small = height < 60
         Button(action: action) {
-            Cover(picture: picture, size: small ? 14 : 30)
+            Group {
+                if let number {
+                    Text("\(number)").font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary).opacity(shown ? 0 : 1)
+                } else {
+                    Cover(picture: picture, size: small ? 14 : 30)
+                }
+            }
                 .frame(width: width, height: height)
                 .background(Color.ink.opacity(0.06))
                 .overlay {

@@ -396,6 +396,15 @@
 "$1是「$2」 · $3 个版本 [one:3]" = "$1 · “$2” · $3 version";
 "正在读取分 P…" = "Reading parts…";
 "没有这个分 P" = "Part not found";
+"$1 个分 P" = "$1 parts";
+"$1 个分 P [one:1]" = "$1 part";
+"展开分 P" = "Show Parts";
+"收起分 P" = "Hide Parts";
+"用这个" = "Use This";
+"用这个 " = "Use ";
+"排队中" = "Queued";
+"下载还没有的 $1 首，按顺序放进歌单「$2」" = "Download the $1 missing songs into the playlist “$2”, in order";
+"下载还没有的 $1 首，按顺序放进歌单「$2」 [one:1]" = "Download the missing song into the playlist “$2”";
 "B 站分 P" = "Bilibili Playlist";
 "B 站 · $1 首" = "Bilibili · $1 songs";
 "B 站 · $1 首 [one:1]" = "Bilibili · $1 song";
