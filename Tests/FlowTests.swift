@@ -894,22 +894,64 @@ func checkTagging(settings: AppSettings) throws {
     print("PASS: tags come by themselves in one request, only names are sent, removed ones stay away, failures wait for the user")
 }
 
+/// SwiftUI tells where its buttons are only when somebody asks for them this way.
+@MainActor
+func assist(_ on: Bool) {
+    _ = NSApp.perform(Selector(("accessibilitySetValue:forAttribute:")), with: on as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+}
+
+/// Where the buttons that start with these words are on the screen.
+@MainActor
+func places(of label: String, in element: Any, _ depth: Int = 0) -> [NSRect] {
+    guard depth < 40, let element = element as? NSObject else { return [] }
+    func value(_ name: String) -> Any? { element.responds(to: Selector((name))) ? element.value(forKey: name) : nil }
+    let frame = (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+    let own = (value("accessibilityLabel") as? String)?.hasPrefix(label) == true && frame.width > 0 ? [frame] : []
+    return own + (value("accessibilityChildren") as? [Any] ?? []).flatMap { places(of: label, in: $0, depth + 1) }
+}
+
+@MainActor
+func click(_ place: NSRect, in window: NSWindow) {
+    let point = window.convertPoint(fromScreen: NSPoint(x: place.midX, y: place.midY))
+    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+}
+
+/// Every version has one button that plays it, its picture. In a batch it plays without ticking the song.
+@MainActor
+func checkCovers(in panel: NSWindow, of model: Downloader) {
+    assist(true)
+    let had = (model.note, model.results, model.selected)
+    defer {
+        assist(false)
+        model.player.stop()
+        (model.note, model.results, model.selected) = had
+    }
+    let songs = ["One", "Two", "Three"].enumerated().map { Song(id: "ABC1234567\($0.offset)", title: $0.element, channel: "C", duration: 200) }
+    for batch in [false, true] {
+        model.note = "Covers"
+        model.results = batch ? songs.map { SongResult(query: $0.title, songs: [$0], pick: $0.id) } : [SongResult(query: "Covers", songs: songs)]
+        model.selected = []
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let covers = places(of: "试听", in: panel.contentView!)
+        precondition(covers.count == 3 && Set(covers.map(\.minX)).count == 1 && covers.allSatisfy { $0.width == $0.height && $0.width > 30 }, "\(covers)")
+        click(covers[1], in: panel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        precondition(model.player.tune?.title == "Two" && model.selected.isEmpty)
+        model.player.stop()
+    }
+    print("PASS: a version is played by its picture, alone or in a batch")
+}
+
 /// A tag that is being typed belongs to its song, wherever the user goes next.
 @MainActor
 func checkTagField(in window: NSWindow, of library: TrackCollection) throws {
-    // SwiftUI tells where its buttons are only when somebody asks for them this way.
-    let set = Selector(("accessibilitySetValue:forAttribute:")), assistance = "AXEnhancedUserInterface" as NSString
-    _ = NSApp.perform(set, with: true as NSNumber, with: assistance)
-    defer { _ = NSApp.perform(set, with: false as NSNumber, with: assistance) }
+    assist(true)
+    defer { assist(false) }
     func settle(_ seconds: Double = 0.25) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-    func find(_ label: String, in element: Any, _ depth: Int = 0) -> NSRect? {
-        guard depth < 40, let element = element as? NSObject else { return nil }
-        func value(_ name: String) -> Any? { element.responds(to: Selector((name))) ? element.value(forKey: name) : nil }
-        if value("accessibilityLabel") as? String == label, let frame = (value("accessibilityFrame") as? NSValue)?.rectValue, frame.width > 0 { return frame }
-        for child in value("accessibilityChildren") as? [Any] ?? [] { if let found = find(label, in: child, depth + 1) { return found } }
-        return nil
-    }
     func key(_ characters: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
                          context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
@@ -919,11 +961,7 @@ func checkTagField(in window: NSWindow, of library: TrackCollection) throws {
     func type(_ text: String) {
         library.selection = [songs[0]]
         settle()
-        let plus = window.convertFromScreen(find("添加标签", in: window.contentView!)!)
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: kind, location: NSPoint(x: plus.midX, y: plus.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-        }
+        click(places(of: "添加标签", in: window.contentView!)[0], in: window)
         settle()
         let editor = window.firstResponder as! NSTextView
         editor.insertText(text, replacementRange: editor.selectedRange())
@@ -950,7 +988,7 @@ func checkTagField(in window: NSWindow, of library: TrackCollection) throws {
     for shown in [false, true] {
         precondition(window.performKeyEquivalent(with: key("i", 34, .command)))
         settle()
-        precondition((find("添加标签", in: window.contentView!) != nil) == shown)
+        precondition(places(of: "添加标签", in: window.contentView!).count == (shown ? 1 : 0))
     }
     precondition(tags(0) == ["one", "two", "three"] && tags(1).isEmpty, "\(tags(0)) \(tags(1))")
     try library.edit(before)
@@ -1090,6 +1128,7 @@ func checkSites(settings: AppSettings) throws {
     let ids = model.results[0].songs.map(\.id)
     precondition(ids == ["vid0001___0", "BV1gb4y127eg", "vid0001___1", "BV1iR4y127wd", "vid0001___2"], "\(ids)")
     let bili = model.results[0].songs[1]
+    precondition(Engine.plain("&#x27;SHOW&#39; &#X1F3B5; &quot;<em>a</em>&quot; &amp;#39; &#0;b&#xFFFFFF; &nope;") == "'SHOW' 🎵 \"a\" &#39; b&#xFFFFFF; &nope;")
     precondition(bili.title == "Song1 & more" && bili.duration == 206 && bili.site == .bilibili && bili.link?.absoluteString == "https://www.bilibili.com/video/BV1gb4y127eg/")
     precondition(bili.picture?.absoluteString == "https://i1.hdslb.com/a.jpg@336w_190h_1c.jpg" && model.results[0].songs[3].duration == 6008)
     precondition(model.status == "5 个版本" && model.webSearch == nil && called("codex exec") == 0)

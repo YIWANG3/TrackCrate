@@ -129,6 +129,7 @@ struct PanelTests {
             try await Task.sleep(for: .seconds(10))
             throw CancellationError()
         }
+        checkCovers(in: panel, of: model)
         let preview = Tune(source: .video(Video(known: "test", on: .youtube)), title: "Preview")
         model.player.toggle(preview)
         model.player.toggle()
@@ -359,7 +360,6 @@ struct PanelTests {
                     precondition(contrast(parts(color, dark: dark), seen) >= 4.5, "\(name) \(dark) \(depth) \(contrast(parts(color, dark: dark), seen))")
                 }
                 if depth >= 0 && dark || depth <= 0 && !dark {
-                    precondition(contrast(parts(.playing, dark: dark), seen) >= 4.5, "Playback label")
                     precondition(contrast(parts(.success, dark: dark), seen) >= 3, "Settings status indicator")
                 }
             }

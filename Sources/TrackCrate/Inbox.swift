@@ -1019,6 +1019,8 @@ private struct BatchRow: View {
     let choose: (Song) -> Void
     @State private var hover = false
 
+    private static let cover: CGFloat = 34
+
     private var detail: (text: String, color: Color) {
         if case .failed(let reason) = state { return (reason, .warning) }
         if let song = result.picked { return (result.reason.isEmpty ? song.title + " · " + song.summary : result.reason, .secondary) }
@@ -1033,6 +1035,7 @@ private struct BatchRow: View {
                         .font(.system(size: 14, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Color.ink : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
+                    Color.clear.frame(width: Self.cover)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.query)
                             .font(TrackFont.body)
@@ -1050,6 +1053,12 @@ private struct BatchRow: View {
             .disabled(result.pick == nil || full && !selected)
             .help([result.reason, result.picked.map { $0.title + " · " + $0.summary } ?? detail.text].filter { !$0.isEmpty }.joined(separator: "\n"))
             .accessibilityValue(selected ? "已选" : "未选")
+            .overlay(alignment: .leading) {
+                CoverButton(picture: result.picked.flatMap { $0.picture ?? $0.video.picture }, width: Self.cover, height: Self.cover, radius: 6, state: sound,
+                            enabled: result.picked != nil, near: hover, label: "试听 " + (result.picked?.title ?? "")) { if let song = result.picked { listen(song) } }
+                    .contextMenu { if let song = result.picked, let link = song.link { Button("在 \(song.site.name) 打开") { NSWorkspace.shared.open(link) } } }
+                    .padding(.leading, 29)
+            }
 
             switch state {
             case .downloading(let progress): DownloadMeter(progress: progress)
@@ -1058,10 +1067,6 @@ private struct BatchRow: View {
                 if result.recommended && !result.certain {
                     Text("待确认").font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
                 }
-            }
-            if let song = result.picked {
-                ListenButton(sound: sound, title: song.title) { listen(song) }
-                    .contextMenu { if let link = song.link { Button("在 \(song.site.name) 打开") { NSWorkspace.shared.open(link) } } }
             }
             if !result.songs.isEmpty {
                 Menu {
@@ -1104,7 +1109,7 @@ private struct CandidateRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, label: "试听", action: listen)
+            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, near: hover, label: "试听 " + song.title, action: listen)
                 .padding(.trailing, 8)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -1126,7 +1131,6 @@ private struct CandidateRow: View {
                     .opacity(hover ? 1 : 0)
                     .allowsHitTesting(hover)
             }
-            ListenButton(sound: sound, title: song.title, action: listen)
 
             if case .downloaded(let file) = state {
                 GhostIconButton(symbol: "folder", help: "在访达中显示", size: 13) {
@@ -1150,32 +1154,6 @@ private struct CandidateRow: View {
         .contentShape(Rectangle())
         .background(Color.ink.opacity(sound != .idle ? 0.07 : hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
         .onHover { hover = $0 }
-    }
-}
-
-/// Plays a version here, before anything is downloaded.
-private struct ListenButton: View {
-    let sound: Player.State
-    let title: String
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let on = sound == .playing || sound == .loading
-        Button(action: action) {
-            Group {
-                if sound == .loading { ProgressView().controlSize(.mini) }
-                else { Image(systemName: on ? "pause.fill" : "play.fill").font(TrackFont.detail) }
-            }
-            .foregroundStyle(on ? Color.playing : hover ? .ink : .inkSecondary)
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
-        .onHover { hover = $0 }
-        .help(on ? "暂停" : "试听")
-        .accessibilityLabel((on ? "暂停 " : "试听 ") + title)
     }
 }
 

@@ -217,7 +217,13 @@ extension Engine {
     /// Text without the marks around the words that were searched for.
     static func plain(_ html: String) -> String {
         var text = html.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        for (code, character) in [("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&amp;", "&")] {
+        // Any character by its number, like &#39; and &#x27;.
+        text = text.replacing(/&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));/) { match -> String in
+            let code = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
+            guard let code, let character = Unicode.Scalar(code) else { return String(match.0) }
+            return code < 32 ? " " : String(Character(character))
+        }
+        for (code, character) in [("&quot;", "\""), ("&apos;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&amp;", "&")] {
             text = text.replacingOccurrences(of: code, with: character)
         }
         return oneLine(text)

@@ -28,7 +28,6 @@ private enum Palette {
     static let inkMuted = pair(dark: 0x898782, light: 0x6C6B6A)
     static let onInk = pair(dark: 0x131314, light: 0xF6F5F2)
     static let success = pair(dark: 0x2BB85B, light: 0x1B8744)
-    static let playing = pair(dark: 0xC18AF1, light: 0x8128BF)
     static let warning = pair(dark: 0xF6CA2D, light: 0x7A5200)
     static let danger = pair(dark: 0xEB3D31, light: 0xD92D20)
 }
@@ -42,7 +41,6 @@ extension ShapeStyle where Self == Color {
     static var onInk: Color { Palette.onInk }
 
     static var success: Color { Palette.success }
-    static var playing: Color { Palette.playing }
     static var warning: Color { Palette.warning }
     static var danger: Color { Palette.danger }
 }

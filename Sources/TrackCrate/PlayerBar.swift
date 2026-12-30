@@ -31,7 +31,7 @@ struct Cover: View {
     }
 }
 
-/// A picture that plays what it shows.
+/// A picture that plays what it shows. The one place to start a song in every list.
 struct CoverButton: View {
     let picture: URL?
     let width: CGFloat
@@ -39,12 +39,14 @@ struct CoverButton: View {
     var radius: CGFloat = 8
     let state: Player.State
     var enabled = true
+    /// The pointer is on the row that the picture belongs to.
+    var near = false
     let label: String
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
-        let shown = enabled && (hover || state != .idle), small = height < 60
+        let shown = enabled && (hover || near || state != .idle), small = height < 60
         Button(action: action) {
             Cover(picture: picture, size: small ? 14 : 30)
                 .frame(width: width, height: height)

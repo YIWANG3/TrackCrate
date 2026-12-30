@@ -448,8 +448,8 @@ struct CollectionView: View {
         let items = list.map(\.item)
         return Table(of: LibraryEntry.self, selection: $library.selection) {
             TableColumn("歌曲") { row in
-                SongLine(selected: library.selection.contains(row.id)) { columns in
-                    TitleCell(row: row, detail: row.detail(beside: columns), picture: library.picture(row.item), state: state(row.item)) { model.play(row.item, in: items) }
+                SongLine(selected: library.selection.contains(row.id)) { columns, hover in
+                    TitleCell(row: row, detail: row.detail(beside: columns), picture: library.picture(row.item), state: state(row.item), hover: hover) { model.play(row.item, in: items) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if columns.tags {
                         Group {
@@ -963,14 +963,14 @@ private final class SortedEntries {
 /// The table doesn't draw its rows anew when only their width changes, so each finds out itself what it has room for.
 private struct SongLine<Content: View, Actions: View>: View {
     let selected: Bool
-    @ViewBuilder let content: (SongColumns) -> Content
+    @ViewBuilder let content: (SongColumns, _ hover: Bool) -> Content
     @ViewBuilder let actions: Actions
     @State private var hover = false
 
     var body: some View {
         GeometryReader { space in
             HStack(spacing: SongColumns.spacing) {
-                content(SongColumns(width: space.size.width + 2 * SongColumns.inset))
+                content(SongColumns(width: space.size.width + 2 * SongColumns.inset), hover)
                 actions.opacity(hover || selected ? 1 : 0).moves(Motion.hover, with: hover)
             }
             .frame(maxHeight: .infinity)
@@ -986,11 +986,12 @@ private struct TitleCell: View {
     let detail: String
     let picture: URL?
     let state: Player.State
+    let hover: Bool
     let play: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            CoverButton(picture: picture, width: 40, height: 40, radius: 7, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
+            CoverButton(picture: picture, width: 40, height: 40, radius: 7, state: state, enabled: row.present, near: hover, label: "播放 " + row.title, action: play)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(TrackFont.body)
                 if !detail.isEmpty { Text(detail).font(TrackFont.detail).foregroundStyle(.secondary) }
