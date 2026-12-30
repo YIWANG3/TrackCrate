@@ -21,9 +21,9 @@ func rgb(_ hex: Int) -> NSColor {
 let ink = rgb(0x19191b)
 let grey = rgb(0x68696d)
 let line = rgb(0xe6e6e6)
-/// As the app draws them: medium lines in one color.
+/// As the app draws them, in one color.
 func glyph(_ name: String) -> NSImage {
-  let style = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+  let style = NSImage.SymbolConfiguration(pointSize: 19, weight: .regular)
     .applying(.preferringMonochrome())
   return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(style)!
 }

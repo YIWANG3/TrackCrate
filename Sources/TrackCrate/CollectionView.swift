@@ -699,7 +699,7 @@ struct CollectionView: View {
 
     private func roundMenu<Content: View>(_ symbol: CrateIcon, _ label: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
-            Glyph(symbol, size: 18).frame(width: 30, height: 30)
+            Glyph(symbol).frame(width: 30, height: 30)
                 .foregroundStyle(.secondary).contentShape(.circle)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

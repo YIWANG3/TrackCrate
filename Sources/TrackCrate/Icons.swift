@@ -54,6 +54,16 @@ enum CrateIcon: String, CaseIterable {
 
     /// Drawn as a circle, which nothing round is put around.
     var isRound: Bool { rawValue.contains("circle") }
+
+    /// At one point size, the widest symbol is twice as wide as the narrowest. This brings them to about the same size.
+    var fit: CGFloat {
+        switch self {
+        case .play, .pause, .stop, .more: 1
+        case .previous, .next, .queueOrder, .addToPlaylist: 0.8
+        case .shuffle, .order, .queue, .image, .folder, .tag, .copy, .connection: 0.85
+        default: 0.92
+        }
+    }
 }
 
 struct Glyph: View {
@@ -68,7 +78,7 @@ struct Glyph: View {
     var body: some View {
         Image(systemName: icon.rawValue)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: size, weight: .medium))
+            .font(.system(size: size * icon.fit))
             // Symbols differ in width. A wide one reaches out of its square, so that what stands beside them lines up.
             .fixedSize().frame(width: size, height: size)
             .contentTransition(.opacity)
