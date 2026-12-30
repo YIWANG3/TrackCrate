@@ -27,7 +27,7 @@
 | 19 | 找歌 | `minus.circle` | 移除参考曲或图片 |
 | 20 | 找歌 | `chevron.down` | 下拉菜单、展开更多条件 |
 | 21 | 找歌 | `chevron.up` | 收起到刘海 |
-| 22 | 找歌 | `arrow.up.forward.square` | 打开来源或平台搜索 |
+| 22 | 找歌 | `arrow.up.forward` | 打开来源或平台搜索 |
 | 23 | 找歌 | `xmark.circle` | 清除筛选 |
 | 24 | 曲库 | `plus.circle` | 新建歌单或曲库 |
 | 25 | 曲库 | `text.badge.plus` | 加入歌单 |

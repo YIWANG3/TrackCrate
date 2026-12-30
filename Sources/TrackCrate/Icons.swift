@@ -20,7 +20,7 @@ enum CrateIcon: String, CaseIterable {
     case remove = "minus.circle"
     case expand = "chevron.down"
     case collapse = "chevron.up"
-    case external = "arrow.up.forward.square"
+    case external = "arrow.up.forward"
     case add = "plus.circle"
     case clear = "xmark.circle"
     case choose = "chevron.up.chevron.down"
