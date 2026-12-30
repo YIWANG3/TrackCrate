@@ -21,11 +21,10 @@ func rgb(_ hex: Int) -> NSColor {
 let ink = rgb(0x19191b)
 let grey = rgb(0x68696d)
 let line = rgb(0xe6e6e6)
-/// As the app draws them: medium lines, a fainter second layer.
-func glyph(_ name: String, _ color: NSColor) -> NSImage {
-  let even = ["checkmark.circle.fill", "exclamationmark.triangle", "repeat.1"].contains(name)
+/// As the app draws them: medium lines in one color.
+func glyph(_ name: String) -> NSImage {
   let style = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
-    .applying(even ? .preferringMonochrome() : .init(hierarchicalColor: color))
+    .applying(.preferringMonochrome())
   return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(style)!
 }
 let symbols = Set(records[4..<51].map { $0[2] })
@@ -119,10 +118,9 @@ func board(_ scale: Int, file: String) throws {
         let c = [0xff5f57, 0xfebc2e, 0x28c840][num - 52]
         box(xmid - 9, ymid - 9, 18, 18, rgb(c), 9)
       default:
-        let symbol = glyph(name, dark ? .white : ink)
+        let symbol = glyph(name)
         image(
-          symbol, xmid, ymid, max(symbol.size.width, symbol.size.height),
-          symbol.isTemplate ? (dark ? .white : ink) : nil)
+          symbol, xmid, ymid, max(symbol.size.width, symbol.size.height), dark ? .white : ink)
       }
     }
     text(row[3], x + 135, y + 16, 15, .medium, ink, false, 267)

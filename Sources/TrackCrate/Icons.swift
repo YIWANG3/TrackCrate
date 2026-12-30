@@ -54,9 +54,6 @@ enum CrateIcon: String, CaseIterable {
 
     /// Drawn as a circle, which nothing round is put around.
     var isRound: Bool { rawValue.contains("circle") }
-
-    /// The system draws the ring of a symbol, or what else is around its mark, fainter. These have to be seen as a whole.
-    var isEven: Bool { [.selected, .warning, .repeatOne].contains(self) }
 }
 
 struct Glyph: View {
@@ -70,7 +67,7 @@ struct Glyph: View {
 
     var body: some View {
         Image(systemName: icon.rawValue)
-            .symbolRenderingMode(icon.isEven ? .monochrome : .hierarchical)
+            .symbolRenderingMode(.monochrome)
             .font(.system(size: size, weight: .medium))
             // Symbols differ in width. A wide one reaches out of its square, so that what stands beside them lines up.
             .fixedSize().frame(width: size, height: size)
