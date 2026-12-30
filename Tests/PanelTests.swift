@@ -21,7 +21,10 @@ private struct StartedApp: App {
             UserDefaults.standard.set("280 -13377 1087 14273 0 0 2560 1410 ", forKey: key)
             manager.openCollection()
             let first = await size("TrackCrate · ")
-            precondition(first == NSSize(width: 960, height: 640), "Library \(first)")
+            // On another screen than the one it was saved on, AppKit fits the window to the screen by itself.
+            let screen = NSScreen.main!, saver = NSRect(x: 0, y: 0, width: 2560, height: 1410)
+            precondition(screen.visibleFrame == saver ? first == NSSize(width: 960, height: 640)
+                         : first.width <= screen.frame.width && first.height <= screen.frame.height, "Library \(first) on \(screen.frame.size)")
             let window = NSApp.windows.first { $0.title.hasPrefix("TrackCrate · ") }!
             window.setContentSize(NSSize(width: 800, height: 500))
             let resized = await size("TrackCrate · ")
