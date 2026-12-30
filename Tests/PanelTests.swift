@@ -569,7 +569,8 @@ struct PanelTests {
 
         // At random: every song once in a round, no end, and never the same one twice in a row.
         let many = (0..<6).map { Tune(source: a.source, title: "\($0)", song: UUID()) }
-        player.play(many, shuffled: true)
+        player.mode = .shuffle
+        player.play(many)
         precondition(player.mode == .shuffle && player.hasNext && !player.hasPrevious)
         var heard = [player.tune!.song!]
         for _ in 0..<40 {
@@ -586,11 +587,15 @@ struct PanelTests {
         player.mode = .order
         let left = many.filter { $0 != gone }, place = left.firstIndex(of: now)!
         precondition(player.tune == now && player.hasNext == (place < 4) && player.hasPrevious == (place > 0))
-        player.play(many, shuffled: false)
+        // The button above a list plays it the way that is chosen, and leaves that as it is.
+        player.play(many)
         precondition(player.tune == many[0] && player.mode == .order)
+        player.mode = .one
+        player.play(many)
+        precondition(player.tune == many[0] && player.mode == .one)
         player.mode = .shuffle
-        player.play(many, shuffled: false)
-        precondition(player.mode == .order && player.tune == many[0], "The other button plays from the top")
+        let firsts = Set((0..<40).map { _ in player.play(many); return player.tune!.song! })
+        precondition(player.mode == .shuffle && player.hasNext && firsts.count > 1, "At random it starts anywhere")
 
         // A version on YouTube: its address is asked for once, and the length comes from the search.
         let clip = Tune(source: video("VIDEO"), title: "V", seconds: 12)

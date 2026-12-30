@@ -206,13 +206,22 @@ struct PlayerBar: View {
     }
 }
 
+/// What a menu offers for the order of playing, by the player and above a list. Both show and set the same.
+struct PlayModes: View {
+    @ObservedObject var player: Player
+
+    var body: some View {
+        Picker(L("播放顺序"), selection: $player.mode) {
+            ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
+        }
+        .pickerStyle(.inline).labelsHidden()
+    }
+}
+
 extension PlayerBar {
     private var modes: some View {
         Menu {
-            Picker(L("播放顺序"), selection: $player.mode) {
-                ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
-            }
-            .pickerStyle(.inline).labelsHidden()
+            PlayModes(player: player)
         } label: {
             Glyph(player.mode.symbol, size: 17)
                 .foregroundStyle(player.mode == .order ? .secondary : .primary)

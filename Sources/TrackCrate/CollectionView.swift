@@ -528,14 +528,28 @@ struct CollectionView: View {
     private func listActions(_ list: [LibraryEntry], short: Bool) -> some View {
         let playable = list.filter(\.present).map(\.item), missing = list.filter { !$0.present && model.isDirect($0.item) }.map(\.item)
         if library.scope != .missing {
-            Button { player.play(playable.compactMap(model.tune), shuffled: false) } label: { Label { Text(L("播放")) } icon: { Glyph(.play) } }
+            Button { player.play(playable.compactMap(model.tune)) } label: { Label { Text(L("播放")) } icon: { Glyph(.play) } }
                 .buttonStyle(PanelButtonStyle(prominent: true)).fixedSize().disabled(playable.isEmpty)
-            action(L("随机播放"), .shuffle, short: short) { player.play(playable.compactMap(model.tune), shuffled: true) }.disabled(playable.isEmpty)
+            modeMenu(short: short)
         }
         if !missing.isEmpty && library.scope != .all {
             action(downloadTitle(missing.count), .downloadPlain, short: true) { model.fetch(missing) }
                 .disabled(!canQueue)
         }
+    }
+
+    /// How "播放" goes through the list. The button by the player shows and sets the same.
+    private func modeMenu(short: Bool) -> some View {
+        Menu { PlayModes(player: player) } label: {
+            HStack(spacing: 6) {
+                Glyph(player.mode.symbol)
+                if !short { Text(player.mode.title).font(TrackFont.emphasis) }
+                Glyph(.expand, size: 12).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, short ? 9 : 12).frame(height: 30).contentShape(.capsule)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().controlGlass()
+        .pointerStyle(.link).help(L("播放顺序")).accessibilityLabel(L("播放顺序")).accessibilityValue(player.mode.title)
     }
 
     private func downloadTitle(_ count: Int) -> String {

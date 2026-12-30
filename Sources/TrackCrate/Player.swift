@@ -123,10 +123,9 @@ struct Tune: Hashable {
         announce()
     }
 
-    /// Play a list from the top, or from any of its songs with the others following at random.
-    func play(_ list: [Tune], shuffled: Bool) {
-        guard let first = shuffled ? list.randomElement() : list.first else { return }
-        if shuffled { mode = .shuffle } else if mode == .shuffle { mode = .order }
+    /// Play a list the way that is chosen: from the top, or from any of its songs with the others following at random.
+    func play(_ list: [Tune]) {
+        guard let first = mode == .shuffle ? list.randomElement() : list.first else { return }
         play(first, in: list)
     }
 
