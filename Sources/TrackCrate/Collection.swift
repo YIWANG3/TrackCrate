@@ -52,7 +52,7 @@ struct Discovery: Codable, Hashable, Sendable {
         if let id = youtubeID {
             canonical = URL(string: youtube + id)!
         } else if let id = biliID {
-            let page = value("p").flatMap(Int.init).flatMap { $0 > 1 ? "?p=\($0)" : nil } ?? ""
+            let page = value("p").flatMap(Int.init).flatMap { $0 > 0 ? "?p=\($0)" : nil } ?? ""
             canonical = URL(string: "https://www.bilibili.com/video/\(id)/" + page)!
         } else if let clip {
             canonical = clip.link
@@ -105,12 +105,12 @@ struct Discovery: Codable, Hashable, Sendable {
     var platform: String {
         switch link?.host?.lowercased() {
         case "www.youtube.com": return "YouTube"
-        case "www.bilibili.com", "b23.tv": return "哔哩哔哩"
+        case "www.bilibili.com", "b23.tv": return L("哔哩哔哩")
         case "open.spotify.com": return "Spotify"
         case "music.apple.com": return "Apple Music"
-        case "www.douyin.com", "v.douyin.com": return "抖音"
+        case "www.douyin.com", "v.douyin.com": return L("抖音")
         case "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com": return "TikTok"
-        default: return link?.host ?? (seconds == nil ? "找歌线索" : "粘贴的歌单")
+        default: return link?.host ?? (seconds == nil ? L("找歌线索") : L("粘贴的歌单"))
         }
     }
 }
@@ -301,7 +301,7 @@ final class TrackCollection: ObservableObject {
         do {
             if !isNew { show(try file.read()) }
             problem = nil
-        } catch { problem = "无法读取曲库。" + error.localizedDescription }
+        } catch { problem = L("无法读取曲库。") + error.localizedDescription }
     }
 
     private func show(_ contents: CatalogFile.Contents) {
@@ -373,18 +373,18 @@ final class TrackCollection: ObservableObject {
 
     /// "42 首 · 6 首未下载". Only the open catalog is read, the others show their last count.
     func summary(_ catalog: CatalogFile) -> String {
-        guard catalog == file else { return sizes[catalog.url.path].map { "\($0) 首" } ?? catalog.url.deletingLastPathComponent().tildePath }
+        guard catalog == file else { return sizes[catalog.url.path].map { L("\($0) 首") } ?? catalog.url.deletingLastPathComponent().tildePath }
         let missing = missingCount
-        return "\(items.count) 首" + (missing > 0 ? " · \(missing) 首未下载" : "")
+        return L("\(items.count) 首") + (missing > 0 ? L(" · \(missing) 首未下载") : "")
     }
 
     func create(at url: URL, dropping: Bool = false) throws {
         let url = url.pathExtension.lowercased() == CatalogFile.pathExtension ? url : url.appendingPathExtension(CatalogFile.pathExtension)
         let place = url.deletingLastPathComponent(), name = url.deletingPathExtension().lastPathComponent
         // Never take over a folder that happens to have the same name.
-        let folder = ([name, name + " 音乐"] + (2...99).map { "\(name) 音乐 \($0)" })
+        let folder = ([name, name + L(" 音乐")] + (2...99).map { L("\(name) 音乐 \($0)") })
             .map { place.appendingPathComponent($0, isDirectory: true) }.first { !fm.fileExists(atPath: $0.path) }
-        guard let folder else { throw Failure("请换一个曲库名称") }
+        guard let folder else { throw Failure(L("请换一个曲库名称")) }
         try leave(dropping)
         try open(CatalogFile.create(at: url, folder: folder).url, dropping: dropping)
     }
@@ -472,7 +472,7 @@ final class TrackCollection: ObservableObject {
                 // It may be about a catalog that isn't open any more.
                 guard !Task.isCancelled, file == self.file else { return }
                 scanProblem = (error as? CocoaError)?.code == .fileReadNoPermission
-                    ? "没有读取权限，请在系统设置里允许访问，或换一个音乐文件夹" : error.localizedDescription
+                    ? L("没有读取权限，请在系统设置里允许访问，或换一个音乐文件夹") : error.localizedDescription
             }
             syncing = false
         }
@@ -622,14 +622,14 @@ final class TrackCollection: ObservableObject {
 
     private func change(_ id: UUID, _ body: (inout Playlist) -> Void) throws {
         var updated = playlists
-        guard let index = updated.firstIndex(where: { $0.id == id }) else { throw Failure("这个歌单已删除") }
+        guard let index = updated.firstIndex(where: { $0.id == id }) else { throw Failure(L("这个歌单已删除")) }
         body(&updated[index])
         try save(updated)
     }
 
     @discardableResult
     func makePlaylist(_ name: String = "", songs: [UUID] = []) throws -> UUID {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), base = name.isEmpty ? "新歌单" : String(name.prefix(80))
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), base = name.isEmpty ? L("新歌单") : String(name.prefix(80))
         let taken = Set(playlists.map(\.name))
         let list = Playlist(name: ([base] + (2...999).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base, songs: fresh(songs))
         try save(playlists + [list])
@@ -683,9 +683,9 @@ final class TrackCollection: ObservableObject {
 
     @discardableResult
     func add(_ favorites: [Favorite], replacing oldID: UUID? = nil) throws -> UUID {
-        guard let first = favorites.first else { throw Failure("请先选择曲目") }
+        guard let first = favorites.first else { throw Failure(L("请先选择曲目")) }
         if let oldID {
-            guard favorites.count == 1, items.contains(where: { $0.id == oldID }) else { throw Failure("这首歌已从曲库移除") }
+            guard favorites.count == 1, items.contains(where: { $0.id == oldID }) else { throw Failure(L("这首歌已从曲库移除")) }
         }
         var updated = items
         var firstID = first.id
@@ -713,7 +713,7 @@ final class TrackCollection: ObservableObject {
 
     /// Take over what differs from `original`. The rest may have changed while the user was editing.
     func edit(_ item: Favorite, from original: Favorite? = nil) throws {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { throw Failure("这首歌已移除") }
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { throw Failure(L("这首歌已移除")) }
         var updated = items
         let base = original ?? items[index]
         func take<T: Equatable>(_ field: WritableKeyPath<Favorite, T>) {

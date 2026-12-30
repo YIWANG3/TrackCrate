@@ -34,9 +34,10 @@ struct Tune: Hashable {
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published private(set) var error: String?
+    private(set) var problem: String?
     let clock = Clock()
     /// Where a video can be streamed from, the likeliest to work first.
-    var resolve: (Video) async throws -> [URLRequest] = { _ in throw Failure("无法试听") }
+    var resolve: (Video) async throws -> [URLRequest] = { _ in throw Failure(L("无法试听")) }
     /// Puts a file in a container the system plays with exact times. nil when it can't.
     var convert: (URL) async -> URL? = { _ in nil }
 
@@ -155,6 +156,7 @@ struct Tune: Hashable {
         tune = nil
         queue = []
         playing = false
+        problem = nil
         error = nil
         announce()
     }
@@ -178,6 +180,7 @@ struct Tune: Hashable {
     private func fail(_ reason: String) {
         let title = tune?.title ?? ""
         stop()
+        problem = reason
         error = title.isEmpty ? reason : "\(title) · \(reason)"
     }
 
@@ -185,6 +188,7 @@ struct Tune: Hashable {
         close()
         self.tune = tune
         self.queue = queue
+        problem = nil
         error = nil
         playing = true
         loading = true
@@ -207,11 +211,11 @@ struct Tune: Hashable {
         case .video(let video):
             if let known = addresses[video], known.found.timeIntervalSinceNow > -3 * 3600, let request = known.list.first { return request }
             let list = try await resolve(video)
-            guard let request = list.first else { throw Failure("这个版本暂时不能试听") }
+            guard let request = list.first else { throw Failure(L("这个版本暂时不能试听")) }
             addresses[video] = (list, Date())
             return request
         case .file(let file):
-            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure("本地文件已移除") }
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw Failure(L("本地文件已移除")) }
             // The system only guesses the length of these, so the progress would be wrong.
             guard ["opus", "ogg", "webm", "mka"].contains(file.pathExtension.lowercased()), let other = await convert(file) else { return URLRequest(url: file) }
             if Task.isCancelled { try? FileManager.default.removeItem(at: other) } else { temporary = other }
@@ -276,7 +280,7 @@ struct Tune: Hashable {
             // The link may have run out. The next try asks for a new one.
             addresses[video] = nil
         }
-        fail(tune.isPreview ? "这个版本暂时不能试听" : "无法播放这个文件")
+        fail(tune.isPreview ? L("这个版本暂时不能试听") : L("无法播放这个文件"))
     }
 
     // MARK: Media keys and Control Center

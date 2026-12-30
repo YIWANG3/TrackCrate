@@ -12,23 +12,23 @@ extension UTType {
 enum CatalogPanels {
     static func create(in library: TrackCollection) {
         let panel = NSSavePanel()
-        panel.title = "新建曲库"
-        panel.prompt = "新建"
-        panel.message = "歌曲会下载到曲库旁边的同名文件夹。"
-        panel.nameFieldLabel = "名称："
-        panel.nameFieldStringValue = "新曲库"
+        panel.title = L("新建曲库")
+        panel.prompt = L("新建")
+        panel.message = L("歌曲会下载到曲库旁边的同名文件夹。")
+        panel.nameFieldLabel = L("名称：")
+        panel.nameFieldStringValue = L("新曲库")
         panel.allowedContentTypes = [.trackCatalog]
         panel.directoryURL = library.file.url.deletingLastPathComponent()
         NSApp.activate(ignoringOtherApps: true)
         guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
-        attempt("无法新建曲库") {
+        attempt(L("无法新建曲库")) {
             if try leaving(library, { try library.create(at: url, dropping: $0) }) { Task { await library.sync() } }
         }
     }
 
     static func open(in library: TrackCollection) {
         let panel = NSOpenPanel()
-        panel.title = "打开曲库"
+        panel.title = L("打开曲库")
         panel.allowedContentTypes = [.trackCatalog]
         panel.directoryURL = library.file.url.deletingLastPathComponent()
         NSApp.activate(ignoringOtherApps: true)
@@ -42,10 +42,10 @@ enum CatalogPanels {
         } catch {
             let catalog = CatalogFile(url: url.canonical), listed = library.catalogs.contains(catalog)
             let alert = NSAlert()
-            alert.messageText = "无法打开曲库"
+            alert.messageText = L("无法打开曲库")
             alert.informativeText = error.localizedDescription
-            alert.addButton(withTitle: "好")
-            if listed { alert.addButton(withTitle: "从列表移除") }
+            alert.addButton(withTitle: L("好"))
+            if listed { alert.addButton(withTitle: L("从列表移除")) }
             NSApp.activate(ignoringOtherApps: true)
             if inFront(alert.runModal) == .alertSecondButtonReturn { library.forget(catalog) }
         }
@@ -55,10 +55,10 @@ enum CatalogPanels {
     private static func leaving(_ library: TrackCollection, _ body: (_ dropping: Bool) throws -> Void) throws -> Bool {
         do { try body(false) } catch let problem as TrackCollection.Unsaved {
             let alert = NSAlert()
-            alert.messageText = "「\(library.file.name)」里有备注或歌单名没能保存"
+            alert.messageText = L("「\(library.file.name)」里有备注或歌单名没能保存")
             alert.informativeText = problem.reason
-            alert.addButton(withTitle: "留在这里")
-            alert.addButton(withTitle: "放弃并切换")
+            alert.addButton(withTitle: L("留在这里"))
+            alert.addButton(withTitle: L("放弃并切换"))
             NSApp.activate(ignoringOtherApps: true)
             guard inFront(alert.runModal) == .alertSecondButtonReturn else { return false }
             try body(true)
@@ -68,13 +68,13 @@ enum CatalogPanels {
 
     static func chooseFolder(for library: TrackCollection) {
         let panel = NSOpenPanel()
-        panel.message = "新下载的歌曲会存进这个文件夹，里面已有的歌曲会加进曲库。"
+        panel.message = L("新下载的歌曲会存进这个文件夹，里面已有的歌曲会加进曲库。")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = library.folder
         guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
-        attempt("无法更改音乐文件夹") {
+        attempt(L("无法更改音乐文件夹")) {
             try library.setFolder(url)
             Task { await library.sync() }
         }
@@ -109,8 +109,8 @@ struct CatalogMenu: View {
                     }
                 }
                 Divider()
-                Button("新建曲库…", systemImage: "plus") { CatalogPanels.create(in: library) }
-                Button("打开曲库…", systemImage: "folder") { CatalogPanels.open(in: library) }
+                Button { CatalogPanels.create(in: library) } label: { Label { Text(L("新建曲库…")) } icon: { Glyph(.add) } }
+                Button { CatalogPanels.open(in: library) } label: { Label { Text(L("打开曲库…")) } icon: { Glyph(.folder) } }
             }
             .disabled(busy)
         } label: {
@@ -119,8 +119,7 @@ struct CatalogMenu: View {
                     .font(TrackFont.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                Glyph(.expand, size: 12)
             }
             .padding(.horizontal, 6)
             .frame(height: 28)
@@ -135,12 +134,12 @@ struct CatalogMenu: View {
         .disabled(busy)
         .pointerStyle(busy ? .default : .link)
         .onHover { hover = $0 }
-        .help(busy ? "下载完成后可以切换曲库" : "切换、新建或打开曲库")
-        .accessibilityLabel("当前曲库 " + library.file.name)
+        .help(busy ? L("下载完成后可以切换曲库") : L("切换、新建或打开曲库"))
+        .accessibilityLabel(L("当前曲库 ") + library.file.name)
     }
 }
 
 extension Favorite {
     /// Why there is nothing to play. A file that was moved or is on another disk was downloaded once.
-    var missingLabel: String { files?.isEmpty == false ? "找不到文件" : "未下载" }
+    var missingLabel: String { files?.isEmpty == false ? L("找不到文件") : L("未下载") }
 }

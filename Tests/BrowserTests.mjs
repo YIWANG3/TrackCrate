@@ -6,11 +6,16 @@ import { pageTarget, feedTarget, currentCard } from "../Browser/capture.mjs"
 
 const root = new URL("../.build/TrackCrate-Chrome/", import.meta.url)
 const config = JSON.parse(readFileSync(new URL("manifest.json", root)))
+const language = id => JSON.parse(readFileSync(new URL("_locales/" + id + "/messages.json", root)))
+const zh = language("zh_CN"), en = language("en")
 const yt = "vid0001___0", bv = "BV1gb4y127eg", clip = "7540627736889691431"
 const tt = "7369787872284511493"
 
 test("packaged action has a stable ID, no global host grants and no popup", () => {
   assert.equal(config.manifest_version, 3)
+  assert.equal(config.default_locale, "en")
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  assert.ok(Object.values(en).every(x => x.message && !/\p{Script=Han}/u.test(x.message)))
   assert.deepEqual(config.permissions.sort(), ["activeTab", "nativeMessaging", "scripting"])
   assert.equal(config.host_permissions, undefined)
   assert.equal(config.action.default_popup, undefined)
@@ -75,6 +80,7 @@ test("a toolbar click sends one minimal native message and reports actual comple
   let disconnects = 0
   const port = { onMessage: event(), onDisconnect: event(), postMessage: msg => sent.push(msg), disconnect() { disconnects++ } }
   globalThis.chrome = {
+    i18n: { getMessage: key => zh[key]?.message || '' },
     action: { onClicked: event(), setBadgeBackgroundColor: async () => {}, setTitle: async () => {},
       setBadgeText: async ({ text }) => badges.push(text) },
     runtime: { connectNative(name) { assert.equal(name, "local.yiwang.trackcrate"); return port }, getManifest: () => config },

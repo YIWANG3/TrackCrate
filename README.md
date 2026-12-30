@@ -1,12 +1,14 @@
 # TrackCrate
 
-TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downloading it and remembering where you heard it. The interface is in Simplified Chinese. This describes the development build. The [published version](https://github.com/YIWANG3/TrackCrate/releases/latest) may differ.
+TrackCrate is a macOS 26+ menu bar app for finding a particular recording, downloading it and remembering where you heard it. The interface follows macOS in English or Simplified Chinese. Choose **Settings → General → Language** or **设置 → 通用 → 语言** to override it. Chrome follows its own UI language. This describes the development build. The [published version](https://github.com/YIWANG3/TrackCrate/releases/latest) may differ.
 
 ## Try the Mac build
 
-With Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
+On an Apple Silicon Mac with Xcode 26+, Python 3 and uv, run `make standalone` to build `.build/bundled/TrackCrate.app`. The first build fetches the pinned dependencies. This app includes a private Python runtime, yt-dlp, Deno, bilibili-cli, FFmpeg and ffprobe. It prefers these tools over system installations. Move the entire app together. Run `make verify-standalone` to check local transfers with silence, tool versions and code signing. The default signature is ad hoc. This target is separate from the universal build, which uses external tools.
 
-Install FFmpeg and `ffprobe` for archiving. YouTube and TikTok use `yt-dlp`. Bilibili uses [bilibili-cli](https://github.com/jackwener/bilibili-cli/tree/0bb2470d44fb26b794d4e160411f36ea7c07d832) independently. A [local agent](#subscription-access) is optional. Download only media you have permission to save.
+For a smaller development build with Xcode 26 or later installed, run `make run` in this checkout. For a manual launch, open `.build/TrackCrate.app`. The waveform icon reopens the panel. Choose a floating window or a top-of-screen panel in **设置 → 通用**. **界面深浅** there makes the windows lighter or darker.
+
+For the external-tool build, install FFmpeg and `ffprobe` for archiving. YouTube and TikTok use `yt-dlp`. Bilibili uses [bilibili-cli](https://github.com/jackwener/bilibili-cli/tree/0bb2470d44fb26b794d4e160411f36ea7c07d832) independently. A [local agent](#subscription-access) is optional. Download only media you have permission to save.
 
 For Bilibili in the development app, install [uv](https://docs.astral.sh/uv/) and run `make setup-bili`. That creates an isolated Python 3.13 environment in `.build/bili-env`. An app copied outside this checkout needs a separate CLI installation. Install it with the command below and click **设置 → AI 与工具 → 重新检测**.
 
@@ -36,9 +38,10 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 | 输入 | 按钮 | 接下来 |
 | --- | --- | --- |
-| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音和 TikTok 的版本。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点 **＋** 只记进曲库，不下载。 |
+| 歌名，例如 `十年 陈奕迅` | 搜索 | 从 YouTube 和 B 站列出最多 12 个版本，支持网页搜索的 Agent 还能补充抖音和 TikTok 的版本。点封面或播放图标在浮窗里试听，点行尾的圆圈下箭头下载该版本，点书签图标只记进曲库，不下载。 |
 | 一段描述，例如 `想找适合雪山航拍的歌，要有女声` | 请 Codex 找歌 | Agent 列出几首歌和推荐理由。试听后勾选要下载的。发送前会让你确认。 |
 | 歌单、B 站链接或 BV 号 | 搜索 | 每首歌选好一个推荐版本。取消勾选不需要的曲目，点 **换版本** 调整，再点右下角的下载图标。B 站视频里只有一首歌，或读不出歌名时，视频本身也列出来，可以直接下载。 |
+| B 站多分 P 视频 | 试听或下载 | 按分 P 顺序展开，逐首试听，勾选部分或全部下载。默认勾选尚未下载的曲目，带 ?p=N 的链接只预选第 N 首。超过单批上限时自动分批，取消后保留已完成的曲目。 |
 | YouTube 歌单链接 | 读取歌单 | 列出歌单里的歌，最多 200 首，不用搜索。勾选后下载，会存进一个同名歌单。 |
 | YouTube、抖音、TikTok 链接，包括 App 里分享出来的短链接和文字 | 下载图标 | 链接已经指明是哪一条，直接下载，不看 **来源** 里勾了哪些平台。 |
 
@@ -125,14 +128,17 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 
 - Catalogs and music stay on this Mac, in the places described above. Removing a song from a catalog leaves its file intact.
 - Searching sends the song name to YouTube through `yt-dlp` and to Bilibili through `bilibili-cli`, as an anonymous visitor. Bilibili runs with an isolated temporary home directory. The two-minute cache keeps search results and public video details in memory. It excludes stream addresses and subtitle text. For Douyin and TikTok the selected agent searches the web for the song name. Untick a site under **来源** to leave it out. Listening to a version streams it from its site, and pictures come from there too. Pictures of songs from Bilibili, Douyin and TikTok are saved as `cover.jpg` beside the song.
-- Douyin only says where a video is inside its own player. The player it offers to other sites is opened out of sight, muted, without your cookies, and can't open other apps. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
+- For Douyin, preview and download use the same muted, temporary public player. When no supported media URL appears, TrackCrate checks public metadata with yt-dlp if installed. Login-required content can still be unavailable. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request shown for review.
 - For a single song, the selected web-capable agent automatically receives the search phrase and the selected Douyin or TikTok domains. This uses your subscription quota. Deselect both sites under **更多条件 → 来源** to turn off web search.
 - For other agent tasks, the panel shows the text and asks for confirmation. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 
+- `make icons` rebuilds the [light and dark icon sheet](docs/icons.zh-CN.md). The 41 action templates come from [Phosphor Fill 2.1.1](https://github.com/phosphor-icons/core) under the [MIT license](Resources/Icons/LICENSE.txt).
+- `make test-interface` checks the icon resources, live language changes, plural forms and title preservation.
+
 - `make test` runs offline catalog, agent discovery, subscription, ACP, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.
-- `make test-bili` runs offline checks with the actual Python package after `make setup-bili`. It tests quality selection, search fields, metadata reuse, multipart rejection and local transfer.
+- `make test-bili` runs offline checks with the actual Python package after `make setup-bili`. It tests quality selection, search fields, metadata reuse, selection by part and CID, rejection of ambiguous uploads and local transfer.
 - `make test-catalog-live` runs an opt-in [20-query ranking benchmark](docs/catalog-benchmark.zh-CN.md) against US catalog metadata. This makes no agent requests.
 - `make test-ui` checks local MCP discovery, configuration, a separate stdio process, permissions, the shared queue, window controls, Return and Command-Return, window sizing, search results, batches, reopening, the catalog window and notch transitions. With FFmpeg installed it runs searches and downloads against fake command line tools and plays silent files with a muted player.
 - `make extension` assembles the unpacked extension in `.build/TrackCrate-Chrome`. The Mac build also bundles it. `make test-browser` uses Node.js 22.7+ and Swift to check the extension, native messaging, and audio-only archiving with fake sites and local FFmpeg. On runners that prohibit binding a Unix socket, `TRACKCRATE_TEST_SOCKETPAIR=1 make test-browser` checks the same messages over a socket pair without testing the named listener.

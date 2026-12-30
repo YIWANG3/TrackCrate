@@ -20,8 +20,8 @@ final class LegacyReview {
             guard !offered else { return false }
             offered = true
             let alert = NSAlert()
-            alert.messageText = "交给 \(provider) 处理？"
-            alert.informativeText = "下列资料会发送给所选订阅服务。本次任务最多调用一次。"
+            alert.messageText = L("交给 \(provider) 处理？")
+            alert.informativeText = L("下列资料会发送给所选订阅服务。本次任务最多调用一次。")
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 165))
             let text = NSTextView(frame: scroll.bounds)
             text.string = Self.readable(payload)
@@ -31,8 +31,8 @@ final class LegacyReview {
             scroll.documentView = text
             scroll.hasVerticalScroller = true
             alert.accessoryView = scroll
-            alert.addButton(withTitle: "本次允许")
-            alert.addButton(withTitle: "不发送")
+            alert.addButton(withTitle: L("本次允许"))
+            alert.addButton(withTitle: L("不发送"))
             return inFront(alert.runModal) == .alertFirstButtonReturn
         }
     }
@@ -52,7 +52,7 @@ extension LegacyReview {
     @objc private func copyPrompt(_ sender: NSButton) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(question.string, forType: .string)
-        sender.title = "已复制"
+        sender.title = L("已复制")
     }
 
     @objc private func pasteReply() {
@@ -63,7 +63,7 @@ extension LegacyReview {
     func present(_ provider: String, _ prompt: String) -> String? {
         let alert = NSAlert()
         alert.messageText = provider
-        alert.informativeText = "复制提问到你选择的客户端，确认计费方式后自行发送。将完整 JSON 回复粘贴到下方。"
+        alert.informativeText = L("复制提问到你选择的客户端，确认计费方式后自行发送。将完整 JSON 回复粘贴到下方。")
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 286))
         func add(_ text: NSTextView, y: CGFloat) {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: y, width: 440, height: 116))
@@ -84,18 +84,18 @@ extension LegacyReview {
         question.isEditable = false
         question.string = prompt
         add(answer, y: 0)
-        let copy = NSButton(title: "复制提问", target: self, action: #selector(copyPrompt))
+        let copy = NSButton(title: L("复制提问"), target: self, action: #selector(copyPrompt))
         copy.frame = NSRect(x: 332, y: 127, width: 108, height: 30)
         content.addSubview(copy)
-        let paste = NSButton(title: "粘贴回复", target: self, action: #selector(pasteReply))
+        let paste = NSButton(title: L("粘贴回复"), target: self, action: #selector(pasteReply))
         paste.frame = NSRect(x: 0, y: 127, width: 102, height: 30)
         content.addSubview(paste)
         let caption = NSTextField(labelWithString: "")
         caption.frame = NSRect(x: 105, y: 129, width: 222, height: 23)
         content.addSubview(caption)
         alert.accessoryView = content
-        alert.addButton(withTitle: "使用回复")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L("使用回复"))
+        alert.addButton(withTitle: L("取消"))
         alert.layout()
         alert.window.initialFirstResponder = answer
         while inFront(alert.runModal) == .alertFirstButtonReturn {
@@ -104,7 +104,7 @@ extension LegacyReview {
                (try? JSONSerialization.jsonObject(with: Data(text[first...last].utf8))) is Object {
                 return text
             }
-            caption.stringValue = "请粘贴完整的 JSON 对象"
+            caption.stringValue = L("请粘贴完整的 JSON 对象")
             caption.textColor = .systemOrange
         }
         return nil

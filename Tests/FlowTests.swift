@@ -1,4 +1,5 @@
 import AppKit
+import JavaScriptCore
 import Combine
 
 /// Search, choose and download with fake command line tools. They log every call, so the counts are real.
@@ -758,6 +759,9 @@ func checkSites(settings: AppSettings) throws {
     *" --print "*) [ -f '\(blocked.path)' ] && { echo 'ERROR: blocked' >&2; exit 1; }
        printf '%s\\n' '{"id":"\(one)","title":"Song1 on\\nTikTok","channel":"T","duration":34}'; echo 'ERROR: blocked' >&2; exit 1;;
     *ytsearch*) case "$last" in *NoTube*) echo '{"entries":[]}';; *) echo '{"entries":[{"id":"vid0001___0","title":"Song1 A","channel":"C","duration":200},{"id":"vid0001___1","title":"Song1 B","channel":"C","duration":201},{"id":"vid0001___2","title":"Song1 C","channel":"C","duration":202}]}';; esac;;
+    *douyin.com/video/\(clip)" ")
+       case " $* " in *cookie*) exit 81;; esac
+       echo '{"id":"\(clip)","formats":[{"acodec":"aac","url":"https://f.zjcdn.com/audio.m4a"}]}';;
     *bilibili.com*) exit 90;;
     *tiktok.com*) cp '\(sound.path)' source.m4a; echo '{"id":"\(one)","title":"Song1 on TikTok #x","track":"original sound - T","artist":"T","album":"T"}';;
     *) exit 1;;
@@ -771,6 +775,15 @@ func checkSites(settings: AppSettings) throws {
     case "$*" in *FirstSource*) sleep 0.6;; esac
     [ -f '\(refuses.path)' ] && { echo '{"ok":false,"error":{"code":"rate_limited","retry_after_seconds":45}}'; exit 1; }
     echo '{"ok":true,"data":[{"bvid":"BV1gb4y127eg","title":"<em>Song1</em> &amp; more","author":"U","duration":"3:26","pic":"//i1.hdslb.com/a.jpg"},{"bvid":"BV1iR4y127wd","title":"Long","author":"U","duration":"100:8"},{"bvid":"bad","title":"x"}]}'
+    exit
+    fi
+    if [ "$5" = BV1iR4y127wd ]; then
+    case "$4" in
+    info) echo '{"ok":true,"data":{"bvid":"BV1iR4y127wd","title":"Four parts","pages":[{"page":1,"cid":11,"part":"Part 1"},{"page":2,"cid":12,"part":"Part 2"},{"page":3,"cid":13,"part":"Part 3"},{"page":4,"cid":14,"part":"Part 4"}]}}';;
+    audio) cp '\(sound.path)' source.m4a; printf '{"ok":true,"data":{"bvid":"%s","id":"%s-p%s","title":"Part %s"}}' "$5" "$5" "$7" "$7";;
+    streams) printf '{"ok":true,"data":{"bvid":"%s","id":"%s-p%s","urls":["https://h/%s.m4s"]}}' "$5" "$5" "$7" "$7";;
+    *) exit 83;;
+    esac
     exit
     fi
     [ "$5" = BV1gb4y127eg ] || exit 83
@@ -803,7 +816,7 @@ func checkSites(settings: AppSettings) throws {
     func called(_ text: String) -> Int { ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").components(separatedBy: "\n").count { $0.contains(text) } }
 
     let library = TrackCollection(at: temp.appendingPathComponent("sites.tccatalog"), folder: folder)
-    var questions = 0, opened = 0
+    var questions = 0, opened = 0, usePublicMetadata = false
     var list = TrackList(source: "视频标题", rows: [])
     var now = 0.0
     let session = SiteSession(now: { now })
@@ -815,6 +828,7 @@ func checkSites(settings: AppSettings) throws {
     }, readVideo: { _ in throw Failure("offline") }, readList: { _, _ in list }, douyinFile: { id in
         opened += 1
         guard id == clip else { throw Failure("offline") }
+        if usePublicMetadata { throw DouyinPage.ResolveError.noSource }
         return URL(string: "https://f.zjcdn.com/v?mime_type=video_mp4")!
     }, followLink: { url in
         switch url.absoluteString {
@@ -1044,12 +1058,31 @@ func checkSites(settings: AppSettings) throws {
     wait("all versions") { model.webSearch?.state == .found(2) }
     precondition(questions == 0)
     print("PASS: automatic web search before and after switching agents, unverified links excluded")
+    var preview: URLRequest?
+    Task {
+        do { preview = try await model.player.resolve(found[0].video).first }
+        catch { preconditionFailure(error.localizedDescription) }
+    }
+    wait("public Douyin embed") { preview != nil }
+    precondition(preview?.url?.host == "f.zjcdn.com")
+    preview = nil
+    usePublicMetadata = true
+    Task {
+        do { preview = try await model.player.resolve(found[0].video).first }
+        catch { preconditionFailure(error.localizedDescription) }
+    }
+    wait("public metadata when the player has no source") { preview != nil }
+    precondition(preview?.url?.lastPathComponent == "audio.m4a" && preview?.value(forHTTPHeaderField: "Referer") == "https://www.douyin.com/")
+    let publicLookups = called("--no-plugin-dirs --no-playlist --skip-download")
     for song in [bili] + found {
         model.download(song)
         wait("download " + song.site.name) { !model.working }
         precondition(model.failures.isEmpty && library.contains(song.link) && library.download(of: song.link) != nil, "\(model.failures)")
         precondition(!model.tune(song).isPreview && library.items.first?.recording == song.link)
     }
+    precondition(called("--no-plugin-dirs --no-playlist --skip-download") == publicLookups + 1)
+    usePublicMetadata = false
+    print("PASS: Douyin embedded preview and public metadata fallback for both preview and archive")
     precondition(called("bili_media.py audio BV1gb4y127eg") == 1 && called("www.bilibili.com/video/") == 0)
     let douyin = library.items.first { $0.recording == found[0].link }!, tiktok = library.items.first { $0.recording == found[1].link }!
     precondition(tiktok.title == "Song1 on TikTok #x" && tiktok.artist.isEmpty && douyin.title == "Song1 live #十年", "\(tiktok) \(douyin)")
@@ -1135,8 +1168,8 @@ func checkSites(settings: AppSettings) throws {
     Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: reader, view: ["title": "Some video", "duration": 200, "owner": ["name": "U"]]) }
     wait("a video without names") { read != nil }
     precondition(read?.rows == [] && read?.video?.title == "Some video" && read?.video?.link == bili.link && read?.problem?.isEmpty == false)
-    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: reader, view: ["title": "《Song1》- Iris", "duration": 200, "pages": [Object(), Object()]]) }
-    wait("a video of one song") { read?.rows == ["Song1 — Iris"] }
+    Task { read = try? await Bili.fetch("BV1gb4y127eg", engine: reader, view: ["title": "《Song1》- Iris", "duration": 200, "pages": [["page": 2, "cid": 22], ["page": 1, "cid": 11]]]) }
+    wait("a multipart playlist") { read?.parts.map(\.title) == ["P1", "P2"] }
     precondition(read?.video == nil, "Several parts are not one recording")
     model.tools.dirs = [bin.path] + real.dirs
     submit("https://vm.tiktok.com/unknown/")
@@ -1145,6 +1178,38 @@ func checkSites(settings: AppSettings) throws {
     model.keepInput()
     wait("noted link") { !model.working && model.note.hasSuffix(clip) }
     precondition(library.items.contains { $0.sources.first?.link?.absoluteString == "https://www.douyin.com/video/\(clip)" || $0.recording?.absoluteString.hasSuffix(clip) == true })
+    model.note = "Four parts"
+    let group = Song(id: "BV1iR4y127wd", title: "Four parts", channel: "U", site: .bilibili)
+    model.results = [SongResult(query: "collection", songs: [group])]
+    model.listen(group)
+    wait("expand on preview") { !model.working }
+    precondition(model.partTitle == group.title && model.results.count == 4 && model.selected.count == 4, model.status)
+    list = TrackList(source: "Parts", rows: [], videoTitle: group.title, parts: model.results.compactMap(\.picked))
+    let stream = try engine.streams(list.parts[3].video)
+    precondition(stream.first?.url?.path == "/4.m4s")
+    model.toggle(1)
+    precondition(model.selected == [0, 2, 3])
+    model.backFromParts()
+    precondition(model.results.first?.songs == [group] && !model.isBatch)
+    model.download(group)
+    wait("expand on download") { !model.working }
+    precondition(model.isBatch && called("audio BV1iR4y127wd") == 0)
+    model.backFromParts()
+    submit("https://www.bilibili.com/video/BV1iR4y127wd/?p=3")
+    precondition(model.selected == [2])
+    let oldLimit = settings.maxBatchSize
+    defer { settings.maxBatchSize = oldLimit }
+    settings.maxBatchSize = 2
+    model.selected = Set(model.selectable)
+    precondition(model.canSubmit && model.selected.count == 4)
+    model.submit()
+    wait("download all across two batches") { !model.working && model.pendingDownloads.isEmpty }
+    let files = list.parts.compactMap { library.download(of: $0.link) }
+    precondition(Set(files).count == 4 && called("audio BV1iR4y127wd") == 4, "\(model.failures) \(model.status) \(files)")
+    let partIDs = files.compactMap { library.item(for: $0)?.id }
+    precondition(Set(partIDs).count == 4 && library.playlists.contains { $0.songs == partIDs })
+    precondition(model.selected.isEmpty && model.selectable.isEmpty)
+    print("PASS: multipart preview, back, preferred part, selection, ordered playlist and independent archives")
     print("PASS: versions and links from Bilibili, Douyin and TikTok are downloaded, short links are followed")
 }
 
@@ -1154,7 +1219,10 @@ func checkLinks() {
     let id = "7369787872284511493"
     for text in ["https://www.douyin.com/video/\(id)", "https://www.iesdouyin.com/share/video/\(id)/?a=1", "https://www.douyin.com/jingxuan?modal_id=\(id)"] { precondition(video(text) == "douyin " + id, text) }
     for text in ["https://www.tiktok.com/@a.b/video/\(id)?q=1", "https://m.tiktok.com/v/\(id).html", "https://www.tiktok.com/embed/v2/\(id)"] { precondition(video(text) == "tiktok " + id, text) }
-    precondition(video("https://m.bilibili.com/video/BV1gb4y127eg?p=1") == "bilibili BV1gb4y127eg" && video("https://www.bilibili.com/video/BV1gb4y127eg?p=2") == nil)
+    precondition(video("https://m.bilibili.com/video/BV1gb4y127eg?p=1") == "bilibili BV1gb4y127eg" && video("https://www.bilibili.com/video/BV1gb4y127eg?p=2") == "bilibili BV1gb4y127eg")
+    for p in ["0", "-1", "x", "1&p=2"] { precondition(video("https://www.bilibili.com/video/BV1gb4y127eg?p=\(p)") == nil) }
+    let first = Video(.bilibili, "BV1gb4y127eg", part: 1)!
+    precondition(first.key == "BV1gb4y127eg-p1" && Video(first.link) == first && Discovery.from(first.link.absoluteString)?.link == first.link)
     for text in ["https://nottiktok.com/@a/video/\(id)", "https://www.douyin.com/user/\(id)", "ftp://www.douyin.com/video/\(id)", "https://www.tiktok.com/@a", "https://evil.com/?u=https://www.douyin.com/video/\(id)"] { precondition(video(text) == nil, text) }
     precondition(Engine.links("https://youtu.be/ABC12345678\nhttps://www.tiktok.com/@a/video/\(id)")?.map(\.site) == [.youtube, .tiktok])
     precondition(Engine.links("https://www.bilibili.com/video/BV1gb4y127eg/") == nil && Engine.links("Song https://youtu.be/ABC12345678") == nil)
@@ -1162,6 +1230,35 @@ func checkLinks() {
     precondition(ShortLink.bare("3:42 这首是什么 https://v.douyin.com/abc/").hasPrefix("3:42"))
     let kept = Favorite.bookmark(Discovery.from("https://www.iesdouyin.com/share/video/\(id)/?a=1")!)
     precondition(kept.title == "抖音 · " + id && kept.isUntitled && kept.sources[0].link?.absoluteString == "https://www.douyin.com/video/" + id)
+    // Run the exact isolated-world script against a local mock document. No network or playback.
+    let js = JSContext()!
+    js.evaluateScript("""
+    var calls = [], played = 0, interval;
+    var player = {currentSrc:'blob:sample', src:'', muted:false, paused:true,
+                  querySelectorAll(){return []}, play(){played++; return Promise.resolve()}};
+    var document = {querySelectorAll(selector){return selector.includes('audio') ? [player] : []}};
+    var window = {webkit:{messageHandlers:{media:{postMessage(s){calls.push(s)}}}}};
+    var performance = {getEntriesByType(){return [
+        {initiatorType:'script', name:'https://f.zjcdn.com/unrelated.mp4'},
+        {initiatorType:'audio', name:'https://f.zjcdn.com/track.m4a'}]}};
+    function addEventListener(){}
+    function setInterval(fn){interval=fn}
+    """)
+    js.evaluateScript(DouyinPage.observe)
+    precondition(js.exception == nil)
+    precondition(js.evaluateScript("interval();interval();played===1 && player.muted && calls[0].join() === 'https://f.zjcdn.com/track.m4a'").toBool())
+    precondition(js.evaluateScript("player.currentSrc='https://f.zjcdn.com/direct.mp4';interval();calls[2][0]===player.currentSrc").toBool())
+    precondition(js.evaluateScript("player.mediaKeys={};interval();calls.length===3").toBool())
+    let audio = "https://v3.douyinvod.com/audio/?mime_type=audio%2Fmp4"
+    let movie = "https://v.douyincdn.com/movie.mp4?token=fixture"
+    let fake = "https://v.zjcdn.com.evil.com/movie.mp4"
+    for url in [audio, movie, "https://v.zjcdn.com/a/video/tos/demo"] { precondition(DouyinPage.isFile(URL(string: url)!)) }
+    for url in [fake, "https://user@v.zjcdn.com/a.mp4", "https://v.zjcdn.com/a?x=mime_type=video", "https://v.zjcdn.com/a.mp4?mime_type=image"] {
+        precondition(!DouyinPage.isFile(URL(string: url)!))
+    }
+    let formats: [Object] = [["url": audio], ["url": movie, "acodec": "none"], ["url": fake], ["url": movie, "has_drm": true]]
+    precondition(Engine.douyinSource(["id": "123", "formats": formats], id: "123")?.absoluteString == audio)
+    precondition(Engine.douyinSource(["id": "456", "formats": formats], id: "123") == nil)
     precondition(DouyinPage.allows(URL(string: "https://open.douyin.com/x")) && !DouyinPage.allows(URL(string: "bitbrowser://cc/")) && !DouyinPage.allows(nil))
     precondition(DouyinPage.isFile(URL(string: "https://v5.zjcdn.com/a/?mime_type=video_mp4")!) && !DouyinPage.isFile(URL(string: "https://zjcdn.com.evil.com/?mime_type=video_mp4")!)
                  && !DouyinPage.isFile(URL(string: "https://lf-douyin-pc-web.douyinstatic.com/obj/uuu_265.mp4")!))

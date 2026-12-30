@@ -31,16 +31,22 @@ struct BrowserRegistration {
             guard let previous = try JSONSerialization.jsonObject(with: data) as? Object,
                   let path = previous["path"] as? String,
                   (previous as NSDictionary).isEqual(to: config.merging(["path": path]) { _, old in old })
-            else { throw Failure("Chrome 中已有不同的本机配置，未覆盖。") }
+            else { throw Failure(L("Chrome 中已有不同的本机配置，未覆盖。")) }
         }
         // Chrome can write metadata in an unpacked extension. Keep it outside the signed bundle.
         let files = try fm.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
         guard files.contains(where: { $0.lastPathComponent == "manifest.json" }) else {
-            throw Failure("此版本缺少浏览器扩展，请重新构建 TrackCrate。")
+            throw Failure(L("此版本缺少浏览器扩展，请重新构建 TrackCrate。"))
         }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        for file in files {
-            try Data(contentsOf: file).write(to: folder.appendingPathComponent(file.lastPathComponent), options: .atomic)
+        var names = files.map(\.lastPathComponent).filter { $0 != "_locales" }
+        for locale in ["zh_CN", "en"] {
+            let path = "_locales/\(locale)"
+            try fm.createDirectory(at: folder.appendingPathComponent(path), withIntermediateDirectories: true)
+            names.append(path + "/messages.json")
+        }
+        for name in names {
+            try Data(contentsOf: resources.appendingPathComponent(name)).write(to: folder.appendingPathComponent(name), options: .atomic)
         }
         try fm.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]).write(to: manifest, options: .atomic)
@@ -76,7 +82,7 @@ struct BrowserRegistration {
         do {
             try registration.uninstall()
             shutdown()
-        } catch { issue = "无法移除 Chrome 的本机配置，请检查文件权限。" }
+        } catch { issue = L("无法移除 Chrome 的本机配置，请检查文件权限。") }
     }
 
     func shutdown() {
@@ -97,7 +103,7 @@ struct BrowserRegistration {
                 return self.receive(frame)
             }
         } catch {
-            issue = "无法连接，请检查是否运行了另一份 TrackCrate。"
+            issue = L("无法连接，请检查是否运行了另一份 TrackCrate。")
             return
         }
         do {
@@ -105,7 +111,7 @@ struct BrowserRegistration {
             enabled = true
         } catch {
             shutdown()
-            issue = (error as? Failure)?.message ?? "无法安装 Chrome 扩展，请检查文件权限。"
+            issue = (error as? Failure)?.message ?? L("无法安装 Chrome 扩展，请检查文件权限。")
         }
     }
 
@@ -129,7 +135,7 @@ struct BrowserRegistration {
             return status(job)
         } catch {
             // enqueueExternal only reports tool names and queue limits. Never forward tool output.
-            return ["state": "error", "message": (error as? Failure)?.message ?? "请在 TrackCrate 中检查下载设置"]
+            return ["state": "error", "message": (error as? Failure)?.message ?? L("请在 TrackCrate 中检查下载设置")]
         }
     }
 

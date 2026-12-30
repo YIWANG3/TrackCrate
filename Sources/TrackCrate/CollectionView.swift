@@ -71,24 +71,24 @@ struct CollectionView: View {
         .panelGlass(depth: settings.depth)
         .buttonStyle(PanelButtonStyle())
         .tint(Color.ink)
-        .alert("操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("好") { failure = nil }
+        .alert(L("操作失败"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button(L("好")) { failure = nil }
         } message: { Text(failure ?? "") }
-        .alert(removing.count > 1 ? "从曲库移除 \(removing.count) 首歌？" : "从曲库移除这首歌？",
+        .alert(removing.count > 1 ? L("从曲库移除 \(removing.count) 首歌？") : L("从曲库移除这首歌？"),
                isPresented: Binding(get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
-            Button("取消", role: .cancel) { }
-            Button("移除", role: .destructive) {
+            Button(L("取消"), role: .cancel) { }
+            Button(L("移除"), role: .destructive) {
                 let ids = removing
                 attempt { try library.remove(ids) }
             }
         } message: {
-            Text("歌名、链接、来源和备注会一起移除，歌单里也不再有。已下载的文件会留在音乐文件夹里，不再加回曲库。")
+            Text(L("歌名、链接、来源和备注会一起移除，歌单里也不再有。已下载的文件会留在音乐文件夹里，不再加回曲库。"))
         }
-        .alert("删除歌单「\(deletingList?.name ?? "")」？", isPresented: Binding(get: { deletingList != nil }, set: { if !$0 { deletingList = nil } }),
+        .alert(L("删除歌单「\(deletingList?.name ?? "")」？"), isPresented: Binding(get: { deletingList != nil }, set: { if !$0 { deletingList = nil } }),
                presenting: deletingList) { list in
-            Button("取消", role: .cancel) { }
-            Button("删除", role: .destructive) { attempt { try library.removePlaylist(list.id) } }
-        } message: { _ in Text("里面的歌会留在曲库里。") }
+            Button(L("取消"), role: .cancel) { }
+            Button(L("删除"), role: .destructive) { attempt { try library.removePlaylist(list.id) } }
+        } message: { _ in Text(L("里面的歌会留在曲库里。")) }
         .sheet(item: $editing) { EditFavorite(draft: $0, original: $0, library: library) }
         .onChange(of: library.file) {
             sort = .original
@@ -110,7 +110,7 @@ struct CollectionView: View {
         HStack {
             Text(text).font(TrackFont.detail).foregroundStyle(.warning)
             Spacer()
-            Button("重试") {
+            Button(L("重试")) {
                 library.load()
                 Task { await library.sync() }
             }.controlSize(.small)
@@ -128,7 +128,7 @@ struct CollectionView: View {
                     .padding(.trailing, 6)
                     .allowsHitTesting(false)
             }
-            let title = openList?.name ?? (library.scope == .missing ? "未下载" : "全部歌曲")
+            let title = openList?.name ?? (library.scope == .missing ? L("未下载") : L("全部歌曲"))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(TrackFont.heading).lineLimit(1).help(title)
                 Text(summary(list)).font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary)
@@ -138,7 +138,9 @@ struct CollectionView: View {
             if library.syncing { ProgressView().controlSize(.small) }
             DownloadQueueMenu(lib: model)
             filter
-            GhostIconButton(symbol: showsInfo ? "info.circle.fill" : "info.circle", help: showsInfo ? "收起歌曲信息 (⌘I)" : "显示歌曲信息 (⌘I)") { showsInfo.toggle() }
+            GhostIconButton(symbol: .info, help: showsInfo ? L("收起歌曲信息 (⌘I)") : L("显示歌曲信息 (⌘I)")) { showsInfo.toggle() }
+                .background(Color.ink.opacity(showsInfo ? 0.09 : 0), in: .rect(cornerRadius: 7))
+                .accessibilityAddTraits(showsInfo ? .isSelected : [])
                 .keyboardShortcut("i")
         }
         .padding(.leading, 22).padding(.trailing, 14)
@@ -148,8 +150,8 @@ struct CollectionView: View {
 
     private var filter: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(TrackFont.detail).foregroundStyle(.secondary)
-            PromptField(prompt: "筛选歌曲", text: $library.filter)
+            Glyph(.search, size: 15).foregroundStyle(.secondary)
+            PromptField(prompt: L("筛选歌曲"), text: $library.filter)
                 .font(TrackFont.body).focused($filterFocused)
                 .onExitCommand { library.filter = "" }
         }
@@ -173,14 +175,14 @@ struct CollectionView: View {
                 CatalogMenu(library: library, busy: model.working)
             }
             .padding(.leading, 7).padding(.bottom, 8)
-            SidebarRow(title: "歌曲", symbol: nil, selected: library.scope == .all) { library.scope = .all }
-            SidebarRow(title: "未下载", symbol: "arrow.down.circle", count: library.missingCount,
+            SidebarRow(title: L("歌曲"), symbol: nil, selected: library.scope == .all) { library.scope = .all }
+            SidebarRow(title: L("未下载"), symbol: .download, count: library.missingCount,
                        selected: library.scope == .missing) { library.scope = .missing }
             HStack {
-                Text("歌单").font(TrackFont.detail).foregroundStyle(.secondary)
+                Text(L("歌单")).font(TrackFont.detail).foregroundStyle(.secondary)
                 Spacer()
                 if !library.playlists.isEmpty {
-                    GhostIconButton(symbol: "plus", help: "新建歌单", size: 12) { newPlaylist([]) }
+                    GhostIconButton(symbol: .add, help: L("新建歌单"), size: 12) { newPlaylist([]) }
                 }
             }
             .frame(height: 28)
@@ -189,9 +191,9 @@ struct CollectionView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         if library.playlists.isEmpty {
-                            GhostButton("新建歌单", symbol: "plus") { newPlaylist([]) }
+                            GhostButton(L("新建歌单"), symbol: .add) { newPlaylist([]) }
                                 .padding(.leading, 5)
-                                .help("也可以把歌曲拖到这里创建歌单")
+                                .help(L("也可以把歌曲拖到这里创建歌单"))
                         }
                         ForEach(library.playlists) { list in
                             if renaming == list.id {
@@ -206,8 +208,8 @@ struct CollectionView: View {
                                     attempt { try library.put(ids, in: list.id) }
                                 }
                                 .contextMenu {
-                                    Button("重命名…") { renaming = list.id }
-                                    Button("删除歌单…", role: .destructive) { deletingList = list }
+                                    Button(L("重命名…")) { renaming = list.id }
+                                    Button(L("删除歌单…"), role: .destructive) { deletingList = list }
                                 }
                             }
                         }
@@ -226,9 +228,9 @@ struct CollectionView: View {
             }
             activity
             HStack(spacing: 2) {
-                GhostButton("找歌", symbol: "magnifyingglass", action: onInbox)
+                GhostButton(L("找歌"), symbol: .search, action: onInbox)
                 Spacer(minLength: 0)
-                GhostIconButton(symbol: "folder", help: "在访达中打开音乐文件夹", action: model.reveal)
+                GhostIconButton(symbol: .folder, help: L("在访达中打开音乐文件夹"), action: model.reveal)
             }
             .padding(.leading, 4)
         }
@@ -253,14 +255,14 @@ struct CollectionView: View {
                 ProgressView().controlSize(.mini)
                 Text(model.status).font(TrackFont.detail).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 0)
-                GhostIconButton(symbol: "stop.circle", help: "停止任务", size: 12) { model.stop() }.disabled(model.stopping)
+                GhostIconButton(symbol: .stopCircle, help: L("停止任务"), size: 12) { model.stop() }.disabled(model.stopping)
             }
             .padding(.leading, 8)
         } else if !model.working, let problem = !model.fetchProblem.isEmpty ? model.fetchProblem : model.results.isEmpty ? model.entries.first(where: \.failed)?.text : nil {
             HStack(alignment: .top, spacing: 0) {
                 Text(problem).font(TrackFont.detail).foregroundStyle(.warning).lineLimit(3).help(problem)
                 Spacer(minLength: 0)
-                GhostButton("知道了") {
+                GhostButton(L("知道了")) {
                     model.fetchProblem = ""
                     if model.results.isEmpty { model.clear() }
                 }.fixedSize().padding(.top, -6)
@@ -277,9 +279,9 @@ struct CollectionView: View {
                 HStack(spacing: 6) {
                     if !list.isEmpty { listActions(list, short: width < 460) }
                     if let playlist = openList {
-                        roundMenu("ellipsis", "歌单操作") {
-                            Button("重命名…") { renaming = playlist.id }
-                            Button("删除歌单…", role: .destructive) { deletingList = playlist }
+                        roundMenu(.more, L("歌单操作")) {
+                            Button(L("重命名…")) { renaming = playlist.id }
+                            Button(L("删除歌单…"), role: .destructive) { deletingList = playlist }
                         }
                     }
                     Spacer(minLength: 0)
@@ -291,12 +293,12 @@ struct CollectionView: View {
                 VStack(spacing: 8) {
                     Group {
                         if library.filter.isEmpty { SongNote().frame(width: 26, height: 26) }
-                        else { Image(systemName: "magnifyingglass").font(.system(size: 26)) }
+                        else { Glyph(.search, size: 32) }
                     }
                     .foregroundStyle(.secondary).padding(.bottom, 4)
                     Text(emptyText).font(TrackFont.emphasis)
                     if library.filter.isEmpty && library.items.isEmpty {
-                        GhostButton("找歌", symbol: "magnifyingglass", action: onInbox)
+                        GhostButton(L("找歌"), symbol: .search, action: onInbox)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -318,16 +320,16 @@ struct CollectionView: View {
 
     private func sortMenu(short: Bool) -> some View {
         Menu {
-            Picker("排序方式", selection: $sort) {
-                ForEach(SongSort.allCases, id: \.self) { field in Text(field.rawValue).tag(field) }
+            Picker(L("排序方式"), selection: $sort) {
+                ForEach(SongSort.allCases, id: \.self) { field in Text(InterfaceLanguage.shared.text(field.rawValue)).tag(field) }
             }
             .pickerStyle(.inline)
             Divider()
-            Toggle("倒序", isOn: $reversed).disabled(sort == .original)
+            Toggle(L("倒序"), isOn: $reversed).disabled(sort == .original)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: sort == .original ? "arrow.up.arrow.down" : reversed ? "arrow.down" : "arrow.up")
-                if !short { Text(sort.rawValue) }
+                Glyph(sort == .original ? .order : reversed ? .descending : .ascending)
+                if !short { Text(InterfaceLanguage.shared.text(sort.rawValue)) }
             }
             .font(TrackFont.detail)
             .foregroundStyle(.secondary)
@@ -336,8 +338,8 @@ struct CollectionView: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-        .fixedSize().pointerStyle(.link).help("排序方式")
-        .accessibilityLabel("排序方式").accessibilityValue(sort.rawValue + (reversed ? "，倒序" : ""))
+        .fixedSize().pointerStyle(.link).help(L("排序方式"))
+        .accessibilityLabel(L("排序方式")).accessibilityValue(InterfaceLanguage.shared.text(sort.rawValue) + (reversed ? L("，倒序") : ""))
         .onChange(of: sort) { reversed = false }
     }
 
@@ -346,13 +348,13 @@ struct CollectionView: View {
     private func table(_ list: [LibraryEntry]) -> some View {
         let items = list.map(\.item)
         return Table(of: LibraryEntry.self, selection: $library.selection) {
-            TableColumn("歌曲") { row in
+            TableColumn(L("歌曲")) { row in
                 SongLine(selected: library.selection.contains(row.id)) {
                     TitleCell(row: row, picture: library.picture(row.item), state: state(row.item)) { model.play(row.item, in: items) }
                     Spacer(minLength: 0)
                     lengthCell(row).fixedSize()
                 } actions: {
-                    roundMenu("ellipsis", "歌曲操作") { songMenu([row.id], in: items) }
+                    roundMenu(.more, L("歌曲操作")) { songMenu([row.id], in: items) }
                 }
                 .rowInk()
                 .downloadProgress(model.activeItem == row.id ? model.progress : nil)
@@ -390,7 +392,7 @@ struct CollectionView: View {
             } else if row.present {
                 Text(LocalTrack.formatDuration(row.seconds) ?? "").monospacedDigit().foregroundStyle(.secondary)
             } else {
-                GhostIconButton(symbol: "arrow.down.circle", help: row.item.missingLabel + "，点一下下载", size: 14) { download(row.item) }.disabled(!canFetch(row.item))
+                GhostIconButton(symbol: .download, help: row.item.missingLabel + L("，点一下下载"), size: 14) { download(row.item) }.disabled(!canFetch(row.item))
             }
         }
         .font(TrackFont.detail)
@@ -404,37 +406,37 @@ struct CollectionView: View {
     }
 
     private var emptyText: String {
-        if !library.filter.isEmpty { return "没有找到歌曲" }
-        if library.items.isEmpty { return "曲库为空" }
-        if library.scope == .missing { return "已全部下载" }
-        return "拖入歌曲以加入歌单"
+        if !library.filter.isEmpty { return L("没有找到歌曲") }
+        if library.items.isEmpty { return L("曲库为空") }
+        if library.scope == .missing { return L("已全部下载") }
+        return L("拖入歌曲以加入歌单")
     }
 
     private func summary(_ list: [LibraryEntry]) -> String {
-        ["\(list.count) 首", LocalTrack.formatDuration(list.reduce(0) { $0 + $1.seconds }) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        [L("\(list.count) 首"), LocalTrack.formatDuration(list.reduce(0) { $0 + $1.seconds }) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     @ViewBuilder
     private func listActions(_ list: [LibraryEntry], short: Bool) -> some View {
         let playable = list.filter(\.present).map(\.item), missing = list.filter { !$0.present && model.isDirect($0.item) }.map(\.item)
         if library.scope != .missing {
-            Button("播放", systemImage: "play.fill") { play(playable) }
+            Button { play(playable) } label: { Label { Text(L("播放")) } icon: { Glyph(.play) } }
                 .buttonStyle(PanelButtonStyle(prominent: true)).fixedSize().disabled(playable.isEmpty)
-            action("随机播放", "shuffle", short: short) { play(playable.shuffled()) }.disabled(playable.isEmpty)
+            action(L("随机播放"), .shuffle, short: short) { play(playable.shuffled()) }.disabled(playable.isEmpty)
         }
         if !missing.isEmpty && library.scope != .all {
-            action(downloadTitle(missing.count), "arrow.down.circle", short: true) { model.fetch(missing) }
+            action(downloadTitle(missing.count), .download, short: true) { model.fetch(missing) }
                 .disabled(!canQueue)
         }
     }
 
     private func downloadTitle(_ count: Int) -> String {
-        count > settings.maxBatchSize ? "下载前 \(settings.maxBatchSize) 首" : "下载 \(count) 首"
+        count > settings.maxBatchSize ? L("下载前 \(settings.maxBatchSize) 首") : L("下载 \(count) 首")
     }
 
     @ViewBuilder
-    private func action(_ title: String, _ symbol: String, short: Bool, _ body: @escaping () -> Void) -> some View {
-        let button = Button(title, systemImage: symbol, action: body).fixedSize().help(title)
+    private func action(_ title: String, _ symbol: CrateIcon, short: Bool, _ body: @escaping () -> Void) -> some View {
+        let button = Button(action: body) { Label { Text(title) } icon: { Glyph(symbol) } }.fixedSize().help(title)
         if short { button.labelStyle(.iconOnly) } else { button }
     }
 
@@ -452,7 +454,7 @@ struct CollectionView: View {
     /// Only a search needs the panel.
     private func download(_ item: Favorite) {
         if !model.isDirect(item) { onInbox() }
-        model.fetch(item)
+        model.fetch(item, expanded: onInbox)
     }
 
     @ViewBuilder
@@ -460,9 +462,9 @@ struct CollectionView: View {
         let chosen = list.filter { ids.contains($0.id) }
         if chosen.count == 1, let item = chosen.first {
             if library.audio(item) != nil {
-                Button(state(item).isOn ? "暂停" : "播放") { model.play(item, in: list) }
+                Button(state(item).isOn ? L("暂停") : L("播放")) { model.play(item, in: list) }
             }
-            if library.needsDownload(item) { Button("下载") { download(item) }.disabled(!canFetch(item)) }
+            if library.needsDownload(item) { Button(L("下载")) { download(item) }.disabled(!canFetch(item)) }
             Divider()
             playlistMenu(chosen.map(\.id))
             Divider()
@@ -472,14 +474,14 @@ struct CollectionView: View {
             if !missing.isEmpty { Button(downloadTitle(missing.count)) { model.fetch(missing) }.disabled(!canQueue) }
             playlistMenu(chosen.map(\.id))
             Divider()
-            Button("从曲库移除 \(chosen.count) 首…", role: .destructive) { removing = Set(chosen.map(\.id)) }
+            Button(L("从曲库移除 \(chosen.count) 首…"), role: .destructive) { removing = Set(chosen.map(\.id)) }
         }
     }
 
     @ViewBuilder
     private func playlistMenu(_ ids: [UUID]) -> some View {
-        Menu("加入歌单") { playlistChoices(ids) }
-        if let list = openList { Button("从「\(list.name)」移出") { attempt { try library.take(Set(ids), from: list.id) } } }
+        Menu(L("加入歌单")) { playlistChoices(ids) }
+        if let list = openList { Button(L("从「\(list.name)」移出")) { attempt { try library.take(Set(ids), from: list.id) } } }
     }
 
     @ViewBuilder
@@ -488,33 +490,33 @@ struct CollectionView: View {
             Button(list.name) { attempt { try library.put(ids, in: list.id) } }.disabled(Set(list.songs).isSuperset(of: ids))
         }
         if !library.playlists.isEmpty { Divider() }
-        Button("新建歌单…") { newPlaylist(ids) }
+        Button(L("新建歌单…")) { newPlaylist(ids) }
     }
 
     @ViewBuilder
     private func songActions(_ item: Favorite) -> some View {
-        Button(item.recording == nil && library.audio(item) == nil ? "找一个版本…" : "更换版本…") { change(item) }.disabled(!canDownload)
-        if SavedReference(item) != nil { Button("找类似的歌…") { onSimilar(item) }.disabled(model.working) }
+        Button(item.recording == nil && library.audio(item) == nil ? L("找一个版本…") : L("更换版本…")) { change(item) }.disabled(!canDownload)
+        if SavedReference(item) != nil { Button(L("找类似的歌…")) { onSimilar(item) }.disabled(model.working) }
         Divider()
         if !showsInfo {
-            Button("显示歌曲信息") {
+            Button(L("显示歌曲信息")) {
                 library.selection = [item.id]
                 showsInfo = true
             }
         }
-        Button("编辑信息…") { editing = item }
-        if let url = item.primaryURL { Button("复制链接") { copyAddress(url) } }
-        if let file = library.audio(item) { Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
-        Button("关联本地文件…") { attempt { try relink(item, nil, in: library) } }
+        Button(L("编辑信息…")) { editing = item }
+        if let url = item.primaryURL { Button(L("复制链接")) { copyAddress(url) } }
+        if let file = library.audio(item) { Button(L("在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+        Button(L("关联本地文件…")) { attempt { try relink(item, nil, in: library) } }
         if item.recording != nil && !item.sources.isEmpty {
-            Button("去掉版本链接") {
+            Button(L("去掉版本链接")) {
                 var updated = item
                 updated.recording = nil
                 attempt { try library.edit(updated, from: item) }
             }
         }
         Divider()
-        Button("从曲库移除…", role: .destructive) { removing = [item.id] }
+        Button(L("从曲库移除…"), role: .destructive) { removing = [item.id] }
     }
 
     private func change(_ item: Favorite) {
@@ -530,7 +532,7 @@ struct CollectionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     CoverButton(picture: library.picture(item), width: 236, height: 133, radius: 14, state: state(item),
-                                enabled: library.audio(item) != nil, label: "播放") { model.play(item, in: rows.map(\.item)) }
+                                enabled: library.audio(item) != nil, label: L("播放")) { model.play(item, in: rows.map(\.item)) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(TrackFont.emphasis).lineLimit(4).textSelection(.enabled)
                         let byline = [item.artist, item.album].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -538,8 +540,8 @@ struct CollectionView: View {
                     }
                     HStack(spacing: 6) {
                         mainButton(item)
-                        roundMenu("text.badge.plus", "加入歌单") { playlistChoices([item.id]) }
-                        roundMenu("ellipsis", "更多操作") { songActions(item) }
+                        roundMenu(.addToPlaylist, L("加入歌单")) { playlistChoices([item.id]) }
+                        roundMenu(.more, L("更多操作")) { songActions(item) }
                     }
                     facts(item)
                     NoteField(item: item, library: library) { failure = $0 }
@@ -551,9 +553,9 @@ struct CollectionView: View {
         } else {
             VStack(spacing: 12) {
                 let chosen = library.chosen
-                Text(chosen.isEmpty ? "选一首歌查看信息" : "已选 \(chosen.count) 首").foregroundStyle(.secondary)
+                Text(chosen.isEmpty ? L("选一首歌查看信息") : L("已选 \(chosen.count) 首")).foregroundStyle(.secondary)
                 if chosen.count > 1 {
-                    Menu("加入歌单") { playlistChoices(rows.map(\.id).filter(Set(chosen).contains)) }
+                    Menu(L("加入歌单")) { playlistChoices(rows.map(\.id).filter(Set(chosen).contains)) }
                         .menuStyle(.button).fixedSize()
                 }
             }
@@ -567,17 +569,17 @@ struct CollectionView: View {
         return Button {
             if missing { download(item) } else { model.play(item, in: rows.map(\.item)) }
         } label: {
-            Label(fetching ? "正在下载…" : missing ? "下载" : state.isOn ? "暂停" : "播放",
-                  systemImage: missing ? "arrow.down.circle" : state.isOn ? "pause.fill" : "play.fill")
+            Label { Text(fetching ? L("正在下载…") : missing ? L("下载") : state.isOn ? L("暂停") : L("播放")) }
+                icon: { Glyph(missing ? .download : state.isOn ? .pause : .play) }
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(PanelButtonStyle(prominent: true))
         .disabled(missing && !canDownload)
     }
 
-    private func roundMenu<Content: View>(_ symbol: String, _ label: String, @ViewBuilder content: () -> Content) -> some View {
+    private func roundMenu<Content: View>(_ symbol: CrateIcon, _ label: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
-            Image(systemName: symbol).font(TrackFont.emphasis).frame(width: 28, height: 28)
+            Glyph(symbol, size: 18).frame(width: 28, height: 28)
                 .foregroundStyle(.secondary).contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -586,28 +588,28 @@ struct CollectionView: View {
 
     private func facts(_ item: Favorite) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            FactRow(label: "版本", value: item.recording.map { Discovery.from($0.absoluteString)?.platform ?? $0.host ?? "网页" } ?? "没有链接",
+            FactRow(label: L("版本"), value: item.recording.map { Discovery.from($0.absoluteString)?.platform ?? $0.host ?? L("网页") } ?? L("没有链接"),
                     help: item.recording?.absoluteString ?? "") {
                 if let url = item.recording { LinkActions(address: url) }
-                Button(item.recording == nil ? "查找" : "更换") { change(item) }.controlSize(.small).disabled(!canDownload)
+                Button(item.recording == nil ? L("查找") : L("更换")) { change(item) }.controlSize(.small).disabled(!canDownload)
             }
             ForEach(Array(item.sources.enumerated()), id: \.offset) { _, source in
-                FactRow(label: "来源", value: [source.platform, source.seconds.map(Discovery.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                FactRow(label: L("来源"), value: [source.platform, source.seconds.map(Discovery.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
                         detail: source.caption, help: source.destination?.absoluteString ?? "") {
                     if let url = source.destination { LinkActions(address: url) }
                 }
             }
             ForEach(item.files ?? [], id: \.self) { file in
                 let present = fm.fileExists(atPath: file.path)
-                FactRow(label: "文件", value: present ? describe(file) : "找不到文件", warning: !present, help: file.path) {
+                FactRow(label: L("文件"), value: present ? describe(file) : L("找不到文件"), warning: !present, help: file.path) {
                     if present {
-                        GhostIconButton(symbol: "folder", help: "在访达中显示", size: 12) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        GhostIconButton(symbol: .folder, help: L("在访达中显示"), size: 12) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     } else {
-                        Button("定位…") { attempt { try relink(item, file, in: library) } }.controlSize(.small)
+                        Button(L("定位…")) { attempt { try relink(item, file, in: library) } }.controlSize(.small)
                     }
                     // A file inside the folder would come straight back with the next scan.
                     if !present || !file.path.hasPrefix(library.folder.path + "/") {
-                        GhostIconButton(symbol: "minus.circle", help: "解除文件关联，保留原文件", size: 12) {
+                        GhostIconButton(symbol: .unlink, help: L("解除文件关联，保留原文件"), size: 12) {
                             var updated = item
                             updated.files = (item.files ?? []).filter { $0 != file }
                             attempt { try library.edit(updated, from: item) }
@@ -616,7 +618,7 @@ struct CollectionView: View {
                     }
                 }
             }
-            FactRow(label: "加入", value: item.created.formatted(date: .abbreviated, time: .shortened)) { }
+            FactRow(label: L("加入"), value: item.created.formatted(date: .abbreviated, time: .shortened)) { }
         }
     }
 
@@ -649,7 +651,7 @@ private func copyAddress(_ url: URL) {
 private struct SidebarRow: View {
     let title: String
     /// nil for the note that stands for songs.
-    let symbol: String?
+    let symbol: CrateIcon?
     var count = 0
     let selected: Bool
     let action: () -> Void
@@ -661,7 +663,7 @@ private struct SidebarRow: View {
         let row = Button(action: action) {
             HStack(spacing: 8) {
                 Group {
-                    if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) } else { SongNote().frame(width: 13, height: 13) }
+                    if let symbol { Glyph(symbol, size: 16) } else { SongNote().frame(width: 13, height: 13) }
                 }
                 .foregroundStyle(selected ? .primary : .secondary).frame(width: 16)
                 Text(title).font(TrackFont.body).lineLimit(1)
@@ -703,7 +705,7 @@ private struct RenameField: View {
     }
 
     var body: some View {
-        TextField("歌单名称", text: $name)
+        TextField(L("歌单名称"), text: $name)
             .textFieldStyle(.plain).font(TrackFont.body).focused($focused)
             .padding(.horizontal, 10).frame(height: 34)
             .background(Color.ink.opacity(0.14), in: .rect(cornerRadius: 8))
@@ -803,7 +805,7 @@ private struct TitleCell: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CoverButton(picture: picture, width: 40, height: 40, radius: 7, state: state, enabled: row.present, label: "播放 " + row.title, action: play)
+            CoverButton(picture: picture, width: 40, height: 40, radius: 7, state: state, enabled: row.present, label: L("播放 ") + row.title, action: play)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(TrackFont.body)
                 if !row.detail.isEmpty { Text(row.detail).font(TrackFont.detail).foregroundStyle(.secondary) }
@@ -879,7 +881,7 @@ private struct LinkActions: View {
     @State private var copied = false
 
     var body: some View {
-        GhostIconButton(symbol: copied ? "checkmark" : "doc.on.doc", help: copied ? "已复制" : "复制链接", size: 11) {
+        GhostIconButton(symbol: copied ? .check : .copy, help: copied ? L("已复制") : L("复制链接"), size: 11) {
             copyAddress(address)
             copied = true
         }
@@ -888,7 +890,7 @@ private struct LinkActions: View {
             try? await Task.sleep(for: .seconds(1.4))
             if !Task.isCancelled { copied = false }
         }
-        GhostIconButton(symbol: "arrow.up.right", help: "打开链接", size: 11) { NSWorkspace.shared.open(address) }
+        GhostIconButton(symbol: .external, help: L("打开链接"), size: 11) { NSWorkspace.shared.open(address) }
     }
 }
 
@@ -909,8 +911,8 @@ private struct NoteField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("备注").font(TrackFont.detail).foregroundStyle(.inkMuted)
-            PromptField(prompt: "用在哪、什么感觉，之后能搜到", text: $text, axis: .vertical)
+            Text(L("备注")).font(TrackFont.detail).foregroundStyle(.inkMuted)
+            PromptField(prompt: L("用在哪、什么感觉，之后能搜到"), text: $text, axis: .vertical)
                 .font(TrackFont.body).lineLimit(3...12).focused($focused)
                 .padding(10)
                 .background(Color.ink.opacity(0.05), in: .rect(cornerRadius: 10))
@@ -939,35 +941,35 @@ private struct EditFavorite: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("编辑信息").font(.headline)
+            Text(L("编辑信息")).font(.headline)
             Form {
-                TextField("标题", text: $draft.title)
-                TextField("艺人", text: $draft.artist)
-                TextField("版本链接", text: $link, prompt: Text("可粘贴对应版本的网页链接"))
+                TextField(L("标题"), text: $draft.title)
+                TextField(L("艺人"), text: $draft.artist)
+                TextField(L("版本链接"), text: $link, prompt: Text(L("可粘贴对应版本的网页链接")))
                 if !draft.sources.isEmpty {
-                    TextField("首个来源时间", text: $sourceTime, prompt: Text("03:42"))
+                    TextField(L("首个来源时间"), text: $sourceTime, prompt: Text("03:42"))
                 }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.danger) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") {
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("保存")) {
                     do {
                         draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         if let source = draft.sources.first {
                             guard sourceTime.isEmpty || sourceTime.wholeMatch(of: /(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d/) != nil else {
-                                error = "请输入分:秒或时:分:秒"; return
+                                error = L("请输入分:秒或时:分:秒"); return
                             }
                             draft.sources[0] = Discovery(link: source.link, seconds: Discovery.timestamp(sourceTime), caption: source.caption)
                         }
                         if link.isEmpty { draft.recording = nil }
                         else if let url = Discovery.from(link)?.destination {
                             if library.items.contains(where: { $0.id != draft.id && $0.hasRecording(url) }) {
-                                error = "这个版本已在曲库里。两条不能用同一个链接。"; return
+                                error = L("这个版本已在曲库里。两条不能用同一个链接。"); return
                             }
                             draft.recording = url
-                        } else { error = "版本链接需要有效的网页地址"; return }
+                        } else { error = L("版本链接需要有效的网页地址"); return }
                         try library.edit(draft, from: original)
                         dismiss()
                     } catch { self.error = error.localizedDescription }

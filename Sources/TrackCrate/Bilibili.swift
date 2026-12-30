@@ -10,6 +10,7 @@ struct TrackList {
     var problem: String?
     /// Why the agent can't check versions any more: reading the list took the job's request, or it failed.
     var spent: String?
+    var parts: [Song] = []
 }
 
 enum Bili {
@@ -63,7 +64,7 @@ enum Bili {
     }
 
     static func fetch(_ bv:String, engine:Engine) async throws -> TrackList {
-        engine.report("正在查找简介、置顶评论和热门歌单…")
+        engine.report(L("正在查找简介、置顶评论和热门歌单…"))
         let view: Object
         do { view = try await read(.info, bv, engine: engine) } catch {
             try engine.cancellation.check()
@@ -77,20 +78,41 @@ enum Bili {
     private static func saved(_ bv: String) -> TrackList? {
         guard let file = Bundle.main.url(forResource: bv, withExtension: "txt", subdirectory: "Playlists"),
               let pasted = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        return TrackList(source: "本地保存的评论", rows: timedRows(pasted))
+        return TrackList(source: L("本地保存的评论"), rows: timedRows(pasted))
     }
 
     static func fetch(_ bv: String, engine: Engine, view: Object?) async throws -> TrackList {
+        let songs = try parts(view, bv)
+        if !songs.isEmpty {
+            return TrackList(source: L("B 站分 P"), rows: [], videoTitle: view?["title"] as? String, parts: songs)
+        }
         var list: TrackList
         do { list = try await extract(bv, view: view, engine: engine) } catch {
             try engine.cancellation.check()
             // Without a song's name there is still the video that was asked for.
             guard song(view, bv) != nil else { throw error }
-            list = TrackList(source: "视频标题", rows: [], problem: error.localizedDescription)
+            list = TrackList(source: L("视频标题"), rows: [], problem: error.localizedDescription)
         }
         if let title = view?["title"] as? String { list.videoTitle = title }
         if let video = song(view, bv) { list.video = video }
         return list
+    }
+
+    /// A multipart upload already supplies ordered, individually playable recordings.
+    static func parts(_ view: Object?, _ bv: String) throws -> [Song] {
+        guard let pages = view?["pages"] as? [Object], pages.count > 1 else { return [] }
+        let artist = (view?["owner"] as? Object)?["name"] as? String ?? ""
+        var numbers = Set<Int>()
+        let songs = try pages.map { page -> Song in
+            guard let n = page["page"] as? Int, numbers.insert(n).inserted,
+                  let video = Video(.bilibili, bv, part: n), let cid = page["cid"] as? Int, cid > 0 else {
+                throw Failure(L("分 P 信息不完整，请重新读取"))
+            }
+            let title = Engine.oneLine(page["part"] as? String ?? "")
+            return Song(video: video, title: title.isEmpty ? "P\(n)" : title, channel: artist,
+                        duration: (page["duration"] as? NSNumber)?.doubleValue)
+        }
+        return songs.sorted { ($0.video.part ?? 0) < ($1.video.part ?? 0) }
     }
 
     static func song(_ view: Object?, _ bv: String) -> Song? {
@@ -105,9 +127,9 @@ enum Bili {
         let title = view?["title"] as? String ?? ""
         let titles = titleRows(title)
         var texts = [desc]
-        var best = TrackList(source:"B 站简介",rows:timedRows(desc))
+        var best = TrackList(source:L("B 站简介"),rows:timedRows(desc))
         if best.rows.count >= 3 {return best}
-        if !titles.isEmpty && best.rows.isEmpty {return TrackList(source:"视频标题",rows:titles)}
+        if !titles.isEmpty && best.rows.isEmpty {return TrackList(source:L("视频标题"),rows:titles)}
         var pages = 0
         if view?["aid"] as? NSNumber != nil {
             for page in 1...3 {
@@ -118,7 +140,7 @@ enum Bili {
                 pages += 1
                 for message in messages(data) {
                     let rows = timedRows(message)
-                    if rows.count > best.rows.count {best = TrackList(source:"B 站评论",rows:rows)}
+                    if rows.count > best.rows.count {best = TrackList(source:L("B 站评论"),rows:rows)}
                     if message.components(separatedBy:.newlines).count >= 4 {texts.append(message)}
                 }
                 if best.rows.count >= 5 {break}
@@ -129,7 +151,7 @@ enum Bili {
         let evidence = texts.filter{$0.count>12}.sorted{$0.count>$1.count}.prefix(6).map{String($0.prefix(1600))}
         try engine.cancellation.check()
         if !evidence.isEmpty || !title.isEmpty {
-            engine.report("正在从简介和评论中识别曲目…")
+            engine.report(L("正在从简介和评论中识别曲目…"))
             let reply: Object
             do {
                 reply = try await Task.detached {
@@ -138,31 +160,31 @@ enum Bili {
                 best.spent = Engine.requestSpent
             } catch {
                 try engine.cancellation.check()
-                guard !best.rows.isEmpty else {throw Failure(error.localizedDescription+"。也可以直接粘贴歌单。")}
+                guard !best.rows.isEmpty else {throw Failure(error.localizedDescription+L("。也可以直接粘贴歌单。"))}
                 best.spent = error.localizedDescription
                 return best
             }
             if let rows = reply["rows"] as? [String], !rows.isEmpty {
-                return TrackList(source:"简介与评论 · 模型提取",rows:rows,spent:best.spent)
+                return TrackList(source:L("简介与评论 · 模型提取"),rows:rows,spent:best.spent)
             }
         }
         if !best.rows.isEmpty {return best}
-        let reason = pages == 0 ? "B 站公开评论暂时无法读取" : "标题、简介和评论中没有明确的曲名"
-        throw Failure(reason+"。可直接粘贴歌单评论，支持中文冒号和多个时间点。")
+        let reason = pages == 0 ? L("B 站公开评论暂时无法读取") : L("标题、简介和评论中没有明确的曲名")
+        throw Failure(reason+L("。可直接粘贴歌单评论，支持中文冒号和多个时间点。"))
     }
 
     static func fromMetadata(_ info:Object,engine:Engine) async throws -> TrackList {
         let title = info["title"] as? String ?? ""
         let desc = info["description"] as? String ?? ""
         let timed = timedRows(desc)
-        if timed.count >= 3 {return TrackList(source:"视频简介",rows:timed,videoTitle:title)}
+        if timed.count >= 3 {return TrackList(source:L("视频简介"),rows:timed,videoTitle:title)}
         let titles = titleRows(title)
-        if !titles.isEmpty {return TrackList(source:"视频标题",rows:titles,videoTitle:title)}
+        if !titles.isEmpty {return TrackList(source:L("视频标题"),rows:titles,videoTitle:title)}
         let reply = try await Task.detached {
             try engine.ask(#"提取标题和简介中明确的歌曲，包括单曲，排除游戏名。返回 {"rows":["歌名 — 艺人"]}，不确定返回空数组。"#,["title":title,"description":String(desc.prefix(2500))])
         }.value
-        guard let rows = reply["rows"] as? [String],!rows.isEmpty else {throw Failure("未找到曲名，请尝试画面识别或保存视频音轨。")}
-        return TrackList(source:"视频信息",rows:rows,videoTitle:title,spent:Engine.requestSpent)
+        guard let rows = reply["rows"] as? [String],!rows.isEmpty else {throw Failure(L("未找到曲名，请尝试画面识别或保存视频音轨。"))}
+        return TrackList(source:L("视频信息"),rows:rows,videoTitle:title,spent:Engine.requestSpent)
     }
 
     static func query(_ line:String) -> String {

@@ -69,38 +69,40 @@ struct TrackCrateApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("TrackCrate", systemImage: "waveform") {
-            Button("打开 TrackCrate") {
+        MenuBarExtra {
+            Button(L("打开 TrackCrate")) {
                 windowManager.showMainWindow()
             }
-            Button("我的曲库") {
+            Button(L("我的曲库")) {
                 windowManager.openCollection()
             }
-            Button("打开音乐文件夹") {
+            Button(L("打开音乐文件夹")) {
                 downloader.reveal()
             }
             if let tune = player.tune {
                 Divider()
                 // Music goes on when the windows are closed.
-                Button((player.playing ? "暂停 " : "继续播放 ") + String(tune.title.prefix(40))) { player.toggle() }
-                Button("停止播放") { player.stop() }
+                Button((player.playing ? L("暂停 ") : L("继续播放 ")) + String(tune.title.prefix(40))) { player.toggle() }
+                Button(L("停止播放")) { player.stop() }
             }
             Divider()
-            Button(settings.windowMode == .notch ? "切换为页面悬浮" : "切换为顶部刘海吸顶") {
+            Button(settings.windowMode == .notch ? L("切换为页面悬浮") : L("切换为顶部刘海吸顶")) {
                 settings.windowMode = settings.windowMode == .notch ? .floating : .notch
             }
-            Button("设置…") {
+            Button(L("设置…")) {
                 windowManager.openSettings()
             }
             .keyboardShortcut(",", modifiers: .command)
             Divider()
-            Button("退出") {
+            Button(L("退出")) {
                 NSApp.terminate(nil)
             }
+        } label: {
+            Glyph(.waveform, size: 19).accessibilityElement().accessibilityLabel("TrackCrate")
         }
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("设置…") {
+                Button(L("设置…")) {
                     windowManager.openSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)

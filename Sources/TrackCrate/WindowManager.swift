@@ -395,7 +395,7 @@ final class WindowManager: ObservableObject {
     /// Another catalog, unless a download is still going into the open one.
     func openCatalog(_ url: URL) {
         if downloader.working {
-            downloader.collectionError = "下载完成后再打开其他曲库。"
+            downloader.collectionError = L("下载完成后再打开其他曲库。")
         } else { CatalogPanels.open(url, in: downloader.collection) }
     }
 
@@ -457,7 +457,7 @@ final class WindowManager: ObservableObject {
             return
         }
         let panel = LiquidPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 556))
-        panel.title = "TrackCrate 设置"
+        panel.title = L("TrackCrate 设置")
         panel.minSize = NSSize(width: 500, height: 420)
         panel.maxSize = NSSize(width: 720, height: 640)
         panel.level = .floating

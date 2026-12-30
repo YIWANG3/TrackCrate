@@ -87,9 +87,12 @@ async def search(phrase):
     return [dict(payloads.normalize_search_video(row), pic=row.get("pic")) for row in rows[:20]]
 
 
-async def handle(action, bv, page, cached=None):
+async def handle(action, bv, page, cached=None, part=None):
     if not re.fullmatch(r"BV[0-9a-zA-Z]{10}", bv) or not 1 <= page <= 3:
         raise ValueError("invalid video")
+    # "page" paginates comments only. A selected video part is independent of it.
+    if part is not None and (action not in {"audio", "streams"} or type(part) is not int or part < 1):
+        raise ValueError("invalid part")
     if action == "subtitles":
         _, cues = await client.get_video_subtitle(bv)
         return {"bvid": bv, "items": cues}
@@ -103,26 +106,40 @@ async def handle(action, bv, page, cached=None):
         raise ValueError("wrong video")
     result = {key: info.get(key) for key in ("bvid", "title", "aid", "cid", "desc", "duration", "pic")}
     result["owner"] = {"name": (info.get("owner") or {}).get("name")}
-    result["pages"] = [{key: part.get(key) for key in ("page", "part", "duration")}
+    result["pages"] = [{key: part.get(key) for key in ("page", "part", "duration", "cid")}
                        for part in info.get("pages") or []]
     if action == "info":
         return result
-    if len(info.get("pages") or []) > 1:
+    pages = result["pages"]
+    cid, index, key, title, duration = info.get("cid"), 0, bv, info.get("title"), info.get("duration")
+    if part is not None:
+        # Never use the upload's top-level CID for a selected part, including P1.
+        matches = [(i, p) for i, p in enumerate(pages) if type(p["page"]) is int and p["page"] == part]
+        if len(matches) != 1:
+            raise ValueError("invalid part")
+        index, selected = matches[0]
+        cid = selected["cid"]
+        if type(cid) is not int or cid <= 0:
+            raise ValueError("missing part cid")
+        key = f"{bv}-p{part}"
+        title = " ".join((selected["part"] or "").split()) or f"P{part}"
+        duration = selected["duration"]
+    elif len(pages) > 1:
         raise ValueError("multipart")
     if not hasattr(client, "_download_audio_mirror") or not hasattr(client, "_stream_urls"):
         raise ImportError("bilibili-cli needs ranged download support")
     source = client.video.Video(bvid=bv)
-    data = await source.get_download_url(page_index=0, cid=info.get("cid"))
+    data = await source.get_download_url(page_index=index, cid=cid)
     url = stream(data, action == "frames")
     urls = list(dict.fromkeys(secure_url(candidate) for candidate in client._stream_urls(data, url)))
     if action == "streams":
-        return {"bvid": bv, "urls": urls, "info": result}
+        return {"id": key, "bvid": bv, "urls": urls, "info": result}
     name = "clip.mp4" if action == "frames" else "source.m4a"
     size = await download(urls, name)
     if not size or os.stat(name).st_size != size:
         raise ValueError("empty output")
-    return {"id": bv, "bvid": bv, "info": result, "title": info.get("title"), "thumbnail": info.get("pic"),
-            "uploader": (info.get("owner") or {}).get("name"), "duration": info.get("duration")}
+    return {"id": key, "bvid": bv, "info": result, "title": title, "thumbnail": info.get("pic"),
+            "uploader": (info.get("owner") or {}).get("name"), "duration": duration}
 
 
 def error_code(exc):
@@ -159,7 +176,8 @@ if __name__ == "__main__":
         else:
             cached = sys.stdin.read()
             response = asyncio.run(handle(sys.argv[1], sys.argv[2], int(sys.argv[3]),
-                                          json.loads(cached) if cached else None))
+                                          json.loads(cached) if cached else None,
+                                          int(sys.argv[4]) if len(sys.argv) > 4 else None))
         print(json.dumps({"ok": True, "data": response}, ensure_ascii=False))
     except Exception as exc:
         # Do not pass signed addresses or response bodies to the UI.

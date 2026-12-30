@@ -8,14 +8,14 @@ struct SiteFailure: LocalizedError {
     var retryAfter: Double?
     var errorDescription: String? {
         switch reason {
-        case .limited: "请求过于频繁，请稍后再试"
-        case .verification: "平台要求验证，已暂停请求"
-        case .login: "需要登录，访客无法访问"
-        case .unavailable: "视频已删除、不可用或不在公开访问范围内"
-        case .timeout: "请求超时，请稍后再试"
-        case .network: "暂时无法连接，请检查网络"
-        case .setup: "需要安装或更新 bilibili-cli，请查看设置里的工具说明"
-        case .invalid: "平台返回的数据不完整"
+        case .limited: L("请求过于频繁，请稍后再试")
+        case .verification: L("平台要求验证，已暂停请求")
+        case .login: L("需要登录，访客无法访问")
+        case .unavailable: L("视频已删除、不可用或不在公开访问范围内")
+        case .timeout: L("请求超时，请稍后再试")
+        case .network: L("暂时无法连接，请检查网络")
+        case .setup: L("需要安装或更新 bilibili-cli，请查看设置里的工具说明")
+        case .invalid: L("平台返回的数据不完整")
         }
     }
 

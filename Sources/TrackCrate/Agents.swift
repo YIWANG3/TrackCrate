@@ -62,9 +62,9 @@ struct AgentClient: Identifiable {
     static let manual = "manual"
     static func isManual(_ id: String) -> Bool { id == manual || id.hasPrefix(manual + "/") }
     static func title(_ id: String) -> String {
-        if id == manual { return "手动交接" }
+        if id == manual { return L("手动交接") }
         if isManual(id) {
-            return (named(String(id.dropFirst(manual.count + 1)))?.name ?? "Agent") + "（手动）"
+            return (named(String(id.dropFirst(manual.count + 1)))?.name ?? "Agent") + L("（手动）")
         }
         return named(id)?.name ?? "Agent"
     }
@@ -78,10 +78,10 @@ struct AgentInstallation: Identifiable {
     var id: String { client.id }
     var automatic: Bool { executable && client.subscription != nil }
     var detail: String {
-        if brokenLink { return "命令链接失效 · 手动交接" }
-        if !executable { return "仅检测到应用 · 手动交接" }
-        guard let policy = client.subscription else { return "无法核实订阅通道 · 手动交接" }
-        return policy.supportsWeb ? "文字与网页搜索" : "仅文字"
+        if brokenLink { return L("命令链接失效 · 手动交接") }
+        if !executable { return L("仅检测到应用 · 手动交接") }
+        guard let policy = client.subscription else { return L("无法核实订阅通道 · 手动交接") }
+        return policy.supportsWeb ? L("文字与网页搜索") : L("仅文字")
     }
 }
 

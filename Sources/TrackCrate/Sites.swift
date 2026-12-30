@@ -7,8 +7,8 @@ enum Site: String, CaseIterable, Sendable {
     var name: String {
         switch self {
         case .youtube: "YouTube"
-        case .bilibili: "B 站"
-        case .douyin: "抖音"
+        case .bilibili: L("B 站")
+        case .douyin: L("抖音")
         case .tiktok: "TikTok"
         }
     }
@@ -42,8 +42,13 @@ enum Site: String, CaseIterable, Sendable {
 struct Video: Hashable, Sendable {
     let site: Site
     let id: String
+    /// A missing P means the upload itself. Even P1 of a collection has its own
+    /// identity, distinct from the upload and from any older unqualified file.
+    let part: Int?
+    var key: String { part.map { "\(id)-p\($0)" } ?? id }
 
-    init?(_ site: Site, _ id: String) {
+    init?(_ site: Site, _ id: String, part: Int? = nil) {
+        if let part, site != .bilibili || part < 1 { return nil }
         switch site {
         case .youtube: guard Engine.valid(id) else { return nil }
         case .bilibili: guard Bili.id(id) == id else { return nil }
@@ -51,23 +56,30 @@ struct Video: Hashable, Sendable {
         }
         self.site = site
         self.id = id
+        self.part = part
     }
 
     /// For an ID that was checked when it was found.
     init(known id: String, on site: Site) {
         self.site = site
         self.id = id
+        self.part = nil
     }
 
-    /// nil for one part of a longer video on Bilibili, which can't be told from the video's ID.
     init?(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         if let id = Engine.videoID(url) { self.init(.youtube, id); return }
         let host = url.host?.lowercased() ?? "", query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
         if ["www.bilibili.com", "m.bilibili.com", "bilibili.com"].contains(host) {
-            guard let id = Bili.id(host + url.path), (value("p").flatMap(Int.init) ?? 1) < 2 else { return nil }
-            self.init(.bilibili, id)
+            guard let id = Bili.id(host + url.path) else { return nil }
+            let pages = query.filter { $0.name == "p" }
+            if pages.isEmpty {
+                self.init(.bilibili, id)
+            } else {
+                guard pages.count == 1, let raw = pages.first?.value, let part = Int(raw), String(part) == raw else { return nil }
+                self.init(.bilibili, id, part: part)
+            }
             return
         }
         let site: Site
@@ -82,7 +94,7 @@ struct Video: Hashable, Sendable {
     var link: URL {
         switch site {
         case .youtube: URL(string: youtube + id)!
-        case .bilibili: URL(string: "https://www.bilibili.com/video/\(id)/")!
+        case .bilibili: URL(string: "https://www.bilibili.com/video/\(id)/" + (part.map { "?p=\($0)" } ?? ""))!
         case .douyin: URL(string: "https://www.douyin.com/video/\(id)")!
         // The site finds the video by its number and fills in whose it is.
         case .tiktok: URL(string: "https://www.tiktok.com/@/video/\(id)")!
@@ -165,7 +177,7 @@ enum ShortLink {
         let reply = try? await session.data(for: request, delegate: trail)
         try Task.checkCancellation()
         if let found = trail.found { return found }
-        throw Failure(reply == nil ? "打不开这个短链接，请检查网络" : "这个短链接没有指向\(site(of: url) == .douyin ? "" : " ")\(site(of: url).name)\(site(of: url) == .douyin ? "" : " ")视频")
+        throw Failure(reply == nil ? L("打不开这个短链接，请检查网络") : L("这个短链接没有指向\(site(of: url) == .douyin ? "" : " ")\(site(of: url).name)\(site(of: url) == .douyin ? "" : " ")视频"))
     }
 
     /// The video an address on the way leads to. A part of a longer one on Bilibili keeps its number.
@@ -229,15 +241,15 @@ extension Engine {
 
     /// The title of a public video, from the service Douyin runs for sites that embed its videos.
     func douyinTitle(_ id: String) throws -> String {
-        guard Video(.douyin, id) != nil else { throw Failure("视频 ID 无效") }
+        guard Video(.douyin, id) != nil else { throw Failure(L("视频 ID 无效")) }
         let reply = try session.perform(.douyin) {
             try parse(run("curl", ["-q", "-fsS", "--max-time", "10", "-A", browser, "https://open.douyin.com/api/douyin/v1/video/get_iframe_by_video?video_id=" + id], timeout: 13))
         }
         guard reply["err_no"] as? Int == 0, let data = reply["data"] as? Object, let title = data["video_title"] as? String else {
-            throw Failure("这条抖音视频不公开，或已经删除")
+            throw Failure(L("这条抖音视频不公开，或已经删除"))
         }
         let line = Self.oneLine(title)
-        return line.isEmpty ? "抖音视频 " + id : line
+        return line.isEmpty ? L("抖音视频 ") + id : line
     }
 
     // MARK: Search through the agent
@@ -256,10 +268,10 @@ extension Engine {
 
             var label: String {
                 switch self {
-                case .restricted: "搜索受限"
-                case .invalid: "链接无效"
-                case .unverified(let count): "\(count) 条未能验证"
-                case .tooLong: "超出时长"
+                case .restricted: L("搜索受限")
+                case .invalid: L("链接无效")
+                case .unverified(let count): L("\(count) 条未能验证")
+                case .tooLong: L("超出时长")
                 }
             }
         }
@@ -291,7 +303,7 @@ extension Engine {
         let reply = try ask(Self.webInstruction, ["query": query, "sites": sites.map(\.domain)], web: true)
         guard let rows = reply["videos"] as? [Object],
               reply["blocked"] == nil || reply["blocked"] is [String] else {
-            throw Failure("网页搜索返回格式有误")
+            throw Failure(L("网页搜索返回格式有误"))
         }
         let blocked = Set((reply["blocked"] as? [String] ?? []).map { $0.lowercased() })
         var matches = WebMatches()
@@ -310,9 +322,9 @@ extension Engine {
             links[video.site, default: []].append(WebLink(video, from: url))
         }
         if !rows.isEmpty && links.isEmpty && matches.issues.isEmpty && blocked.isEmpty {
-            throw Failure("网页搜索没有返回有效的视频链接")
+            throw Failure(L("网页搜索没有返回有效的视频链接"))
         }
-        if !links.isEmpty { report("核对链接…") }
+        if !links.isEmpty { report(L("核对链接…")) }
         for site in sites {
             try cancellation.check()
             guard let candidates = links[site] else {
@@ -356,7 +368,7 @@ extension Engine {
         return text.split(separator: "\n").compactMap { line in
             guard let row = try? parse(String(line)), let id = row["id"] as? String, remaining.remove(id) != nil else { return nil }
             let title = Self.oneLine(row["title"] as? String ?? "")
-            return Song(id: id, title: title.isEmpty ? "TikTok 视频 " + id : title, channel: row["channel"] as? String ?? row["uploader"] as? String ?? "",
+            return Song(id: id, title: title.isEmpty ? L("TikTok 视频 ") + id : title, channel: row["channel"] as? String ?? row["uploader"] as? String ?? "",
                         duration: (row["duration"] as? NSNumber)?.doubleValue, site: .tiktok, picture: (row["thumbnail"] as? String).flatMap(URL.init(string:)))
         }
     }

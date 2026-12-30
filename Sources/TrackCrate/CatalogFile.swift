@@ -33,11 +33,11 @@ final class Database {
         try run("PRAGMA foreign_keys=ON")
     }
 
-    static let readOnly = Failure("这个曲库是只读的，改动没有保存")
+    static let readOnly = Failure(L("这个曲库是只读的，改动没有保存"))
 
     private var problem: Failure {
         if sqlite3_errcode(handle) == SQLITE_READONLY { return Self.readOnly }
-        return Failure("曲库 · " + (handle.map { String(cString: sqlite3_errmsg($0)) } ?? "无法打开"))
+        return Failure(L("曲库 · ") + (handle.map { String(cString: sqlite3_errmsg($0)) } ?? L("无法打开")))
     }
 
     func run(_ sql: String, _ values: [Any?] = []) throws { _ = try rows(sql, values) }
@@ -61,7 +61,7 @@ final class Database {
             case let number as Int: sqlite3_bind_int64(statement, slot, Int64(number))
             case let number as Double: sqlite3_bind_double(statement, slot, number)
             case let text as String: sqlite3_bind_text(statement, slot, text, -1, copy)
-            default: throw Failure("曲库不支持这种数据")
+            default: throw Failure(L("曲库不支持这种数据"))
             }
         }
         var result = [Object]()
@@ -150,7 +150,7 @@ struct CatalogFile: Equatable, Sendable {
         }
         // Only an empty folder gives way. A package without a database may still be on its way from iCloud.
         rmdir(file.url.path)
-        guard !fm.fileExists(atPath: file.url.path) else { throw Failure("这里已有同名曲库，请换个名称或直接打开它") }
+        guard !fm.fileExists(atPath: file.url.path) else { throw Failure(L("这里已有同名曲库，请换个名称或直接打开它")) }
         try fm.moveItem(at: draft.url, to: file.url)
         return file
     }
@@ -162,7 +162,7 @@ struct CatalogFile: Equatable, Sendable {
     /// The version is checked before anything could change, so a newer catalog stays as it is.
     private func use<T>(writing: Bool = false, _ body: (Database) throws -> T) throws -> T {
         try Self.turn.withLock {
-            guard exists else { throw Failure("找不到曲库「\(name)」，它可能在未连接的磁盘上，或已被移动") }
+            guard exists else { throw Failure(L("找不到曲库「\(name)」，它可能在未连接的磁盘上，或已被移动")) }
             if copy == nil {
                 guard writable else {
                     if writing { throw Database.readOnly }
@@ -174,8 +174,8 @@ struct CatalogFile: Equatable, Sendable {
                 }
             }
             let db = try Database(database)
-            guard let number = try info("format_version", db).flatMap(Int.init), number > 0 else { throw Failure("这不是 TrackCrate 曲库") }
-            guard number <= Self.formatVersion else { throw Failure("这个曲库由更新版本的 TrackCrate 创建，请先更新应用") }
+            guard let number = try info("format_version", db).flatMap(Int.init), number > 0 else { throw Failure(L("这不是 TrackCrate 曲库")) }
+            guard number <= Self.formatVersion else { throw Failure(L("这个曲库由更新版本的 TrackCrate 创建，请先更新应用")) }
             if writing { try db.prepareToWrite() }
             return try body(db)
         }
@@ -213,7 +213,7 @@ struct CatalogFile: Equatable, Sendable {
     }
 
     private func folder(_ db: Database) throws -> URL {
-        guard let path = try info("music_folder", db), !path.isEmpty else { throw Failure("曲库没有记录音乐文件夹") }
+        guard let path = try info("music_folder", db), !path.isEmpty else { throw Failure(L("曲库没有记录音乐文件夹")) }
         let folder = path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true)
             : url.deletingLastPathComponent().appendingPathComponent(path, isDirectory: true)
         return folder.canonical

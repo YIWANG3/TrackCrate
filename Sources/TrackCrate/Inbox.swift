@@ -95,8 +95,7 @@ private struct NotchCollapsedContent: View {
             if geo.hasNotch {
                 if lib.working {
                     HStack(spacing: 0) {
-                        Image(systemName: "waveform")
-                            .font(TrackFont.body)
+                        Glyph(.waveform)
                             .frame(width: 26)
 
                         Spacer(minLength: geo.notchWidth)
@@ -124,7 +123,7 @@ private struct NotchCollapsedContent: View {
                 HStack(spacing: 8) {
                     BrandIcon(size: 22)
                     if lib.working {
-                        Text(lib.total > 1 ? "\(lib.current)/\(lib.total)" : "处理中…")
+                        Text(lib.total > 1 ? "\(lib.current)/\(lib.total)" : L("处理中…"))
                             .font(TrackFont.detail).monospacedDigit()
                             .foregroundStyle(.white)
                     } else {
@@ -142,14 +141,14 @@ private struct NotchCollapsedContent: View {
 
 struct GhostButton: View {
     let title: String
-    var symbol: String? = nil
+    var symbol: CrateIcon? = nil
     var expanded: Bool?
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
-    init(_ title: String, symbol: String? = nil, expanded: Bool? = nil, action: @escaping () -> Void) {
+    init(_ title: String, symbol: CrateIcon? = nil, expanded: Bool? = nil, action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
         self.expanded = expanded
@@ -160,14 +159,12 @@ struct GhostButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .medium))
+                    Glyph(symbol, size: 16)
                 }
                 Text(title)
                     .font(TrackFont.body)
                 if let expanded {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                    Glyph(.expand, size: 12)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
                         .accessibilityHidden(true)
@@ -186,7 +183,7 @@ struct GhostButton: View {
 }
 
 struct GhostIconButton: View {
-    let symbol: String
+    let symbol: CrateIcon
     let help: String
     var size: CGFloat = 14
     let action: () -> Void
@@ -195,8 +192,7 @@ struct GhostIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
+            Glyph(symbol, size: size + 3)
                 .frame(width: 28, height: 28)
                 .foregroundStyle(hover ? .primary : .secondary)
                 .background(Color.ink.opacity(hover && isEnabled ? 0.06 : 0), in: .rect(cornerRadius: 7))
@@ -341,13 +337,13 @@ struct Inbox: View {
                 HStack {
                     Button(action: lib.removeImage) {
                         HStack(spacing: 6) {
-                            Image(systemName: "photo.badge.plus")
+                            Glyph(.image, size: 16)
                             Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
-                            Image(systemName: "minus")
+                            Glyph(.remove, size: 13)
                         }
                     }
                     .buttonStyle(ChipStyle(selected: true))
-                    .accessibilityLabel("移除图片")
+                    .accessibilityLabel(L("移除图片"))
                     .accessibilityValue(lib.options.evidence)
                     .help(lib.options.evidence)
                     .disabled(lib.working || lib.reading)
@@ -396,8 +392,8 @@ struct Inbox: View {
                     .panelGlass(depth: settings.depth)
             }
         }
-        .alert("操作没有完成", isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
-            Button("好") { lib.collectionError = "" }
+        .alert(L("操作没有完成"), isPresented: Binding(get: { !lib.collectionError.isEmpty }, set: { if !$0 { lib.collectionError = "" } })) {
+            Button(L("好")) { lib.collectionError = "" }
         } message: { Text(lib.collectionError) }
         .onAppear { focused = !lib.working }
         .onExitCommand(perform: !lib.working && (!lib.entries.isEmpty || !lib.results.isEmpty) ? dismissResults : nil)
@@ -409,7 +405,7 @@ struct Inbox: View {
             if note.isEmpty { editingLink = false }
         }
         .onChange(of: settings.maxBatchSize) { _, cap in
-            if lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
+            if lib.partTitle == nil && lib.selected.count > cap { lib.selected = Set(lib.selected.sorted().prefix(cap)) }
         }
     }
 
@@ -443,8 +439,8 @@ struct Inbox: View {
     }
 
     private func dismissResults() {
-        lib.clear()
-        focused = true
+        if lib.partTitle != nil { lib.backFromParts() } else { lib.clear() }
+        focused = !listing
     }
 
     private var header: some View {
@@ -452,7 +448,7 @@ struct Inbox: View {
             Spacer(minLength: 6)
             DownloadQueueMenu(lib: lib)
             if isNotchMode {
-                GhostIconButton(symbol: "chevron.up", help: "收起到顶部", action: onDismiss)
+                GhostIconButton(symbol: .collapse, help: L("收起到顶部"), action: onDismiss)
             }
             Button { wm.openCollection() } label: {
                 BrandIcon(size: 26)
@@ -461,8 +457,8 @@ struct Inbox: View {
             }
             .buttonStyle(.plain)
             .pointerStyle(.link)
-            .help("我的曲库")
-            .accessibilityLabel("我的曲库")
+            .help(L("我的曲库"))
+            .accessibilityLabel(L("我的曲库"))
         }
         .padding(.leading, isNotchMode ? 18 : 96).padding(.trailing, 14)
         .padding(.top, isNotchMode ? notchHeight + 3 : 9)
@@ -472,8 +468,12 @@ struct Inbox: View {
 
     private var editor: some View {
         HStack(alignment: .top, spacing: 10) {
-            if listing {
-                GhostButton("编辑原文", symbol: "pencil") {
+            if let title = lib.partTitle {
+                GhostButton(L("返回"), action: dismissResults).disabled(lib.working)
+                Text(title).font(TrackFont.body).lineLimit(1).help(title).padding(.top, 5)
+                Spacer(minLength: 0)
+            } else if listing {
+                GhostButton(L("编辑原文"), symbol: .edit) {
                     lib.clear()
                     editingLink = true
                 }
@@ -481,13 +481,11 @@ struct Inbox: View {
             } else if let bv, !lib.note.contains("\n"), !editingLink {
                 Button { editingLink = true } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "play.circle")
-                            .font(.system(size: 24, weight: .semibold))
-                            .symbolRenderingMode(.hierarchical)
+                        Glyph(.playCircle, size: 28)
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text("哔哩哔哩视频")
+                                Text(L("哔哩哔哩视频"))
                                     .font(TrackFont.emphasis)
                                 Text(bv)
                                     .font(TrackFont.detail)
@@ -506,7 +504,7 @@ struct Inbox: View {
                 }
                 .buttonStyle(.plain)
                 .pointerStyle(lib.working ? .default : .link)
-                .help("编辑链接")
+                .help(L("编辑链接"))
             } else {
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $lib.note)
@@ -518,11 +516,11 @@ struct Inbox: View {
                         .font(TrackFont.input)
                         .lineSpacing(4)
                         .disabled(lib.working)
-                        .accessibilityLabel("音乐描述、链接或歌单")
-                        .accessibilityHint("回车提交，⌘回车换行")
+                        .accessibilityLabel(L("音乐描述、链接或歌单"))
+                        .accessibilityHint(L("回车提交，⌘回车换行"))
                         .background { CompositionReader(composing: $composing) }
                     if lib.note.isEmpty && !composing {
-                        Text(lib.options.references.isEmpty ? "输入歌名或描述，粘贴链接或歌单" : "补充想要的风格或感觉")
+                        Text(lib.options.references.isEmpty ? L("输入歌名或描述，粘贴链接或歌单") : L("补充想要的风格或感觉"))
                             .font(TrackFont.input)
                             .foregroundStyle(.secondary)
                             .padding(.leading, 5)
@@ -542,10 +540,9 @@ struct Inbox: View {
                 ProgressView().controlSize(.small)
             }
             if !lib.tools.missing.isEmpty && lib.status.isEmpty {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 12, weight: .semibold))
+                Glyph(.warning)
                     .foregroundStyle(.warning)
-                Text("搜索和下载需要 " + lib.tools.missing.joined(separator: "、"))
+                Text(L("搜索和下载需要 ") + lib.tools.missing.joined(separator: "、"))
                     .foregroundStyle(.warning)
             } else if !lib.status.isEmpty {
                 Text(lib.status)
@@ -565,22 +562,23 @@ struct Inbox: View {
                     .foregroundStyle(.inkMuted)
             }
             if listing && !lib.working {
-                let cap = settings.maxBatchSize
-                let choices = lib.isBatch ? lib.results.indices.filter { lib.results[$0].pick != nil } : Array(lib.playlist.indices)
-                if !lib.choosesOne {
-                    Text("\(lib.selected.count) / \(min(cap, choices.count))").monospacedDigit().foregroundStyle(.secondary)
-                    GhostButton(lib.selected.isEmpty ? (choices.count > cap ? "选择前 \(cap) 首" : "全选") : "取消全选") {
-                        lib.selected = lib.selected.isEmpty ? Set(choices.prefix(cap)) : []
+                let cap = lib.selectionLimit, choices = lib.selectable
+                if !lib.choosesOne && !choices.isEmpty {
+                    let all = Set(choices.prefix(cap))
+                    let complete = lib.selected == all
+                    Text("\(lib.selected.count) / \(all.count)").monospacedDigit().foregroundStyle(.secondary)
+                    GhostButton(complete ? L("取消全选") : (choices.count > cap ? L("选择前 \(cap) 首") : L("全选"))) {
+                        lib.selected = complete ? [] : all
                     }
                 }
             }
             if !lib.working && !listing && lib.results.count == 1 && !lib.results[0].songs.isEmpty && !lib.results[0].recommended && !lib.backend.isEmpty {
-                GhostButton("请 \(lib.agentName) 推荐", symbol: "sparkles") { lib.recommend() }
+                GhostButton(L("请 \(lib.agentName) 推荐"), symbol: .agent) { lib.recommend() }
                     .fixedSize()
-                    .help("把这些候选交给 Agent 比较，发送前会先让你确认")
+                    .help(L("把这些候选交给 Agent 比较，发送前会先让你确认"))
             }
             if !lib.working && !listing && !lib.results.isEmpty {
-                GhostButton("收起结果", action: dismissResults)
+                GhostButton(L("收起结果"), action: dismissResults)
                     .fixedSize()
             }
         }
@@ -595,7 +593,7 @@ struct Inbox: View {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(lib.results.enumerated()), id: \.element.id) { index, result in
                         BatchRow(result: result, selected: lib.selected.contains(index),
-                                 full: lib.selected.count >= settings.maxBatchSize, state: state(result.picked),
+                                 full: lib.selected.count >= lib.selectionLimit, state: state(result.picked),
                                  sound: result.picked.map(lib.sound) ?? .idle, listen: lib.listen) {
                             lib.toggle(index)
                         } choose: {
@@ -667,9 +665,9 @@ struct Inbox: View {
         HStack(spacing: 8) {
             if search.state == .searching {
                 ProgressView().controlSize(.small)
-                Text("正在搜索" + search.sites.map(\.name).joined(separator: "、"))
+                Text(L("正在搜索") + search.sites.map(\.name).joined(separator: "、"))
                 Spacer(minLength: 0)
-                GhostButton("停止") { lib.giveUpWebSearch() }
+                GhostButton(L("停止")) { lib.giveUpWebSearch() }
             } else {
                 if case .failed(let reason) = search.state, search.counts.isEmpty {
                     Text(reason).foregroundStyle(.warning).lineLimit(1).help(reason)
@@ -680,12 +678,12 @@ struct Inbox: View {
                             Link(destination: page) {
                                 HStack(spacing: 3) {
                                     Text(search.label(site))
-                                    Image(systemName: "arrow.up.right").font(.system(size: 10))
+                                    Glyph(.external, size: 14)
                                 }
                             }
                             .buttonStyle(.plain)
                             .pointerStyle(.link)
-                            .help("在\(site.name)搜索「\(search.phrase)」")
+                            .help(L("在\(site.name)搜索「\(search.phrase)」"))
                         } else {
                             Text(search.label(site))
                         }
@@ -693,7 +691,7 @@ struct Inbox: View {
                 }
                 Spacer(minLength: 0)
                 if search.canRetry {
-                    GhostButton("重试") { lib.searchWeb() }.disabled(lib.working)
+                    GhostButton(L("重试")) { lib.searchWeb() }.disabled(lib.working)
                 }
             }
         }
@@ -708,73 +706,75 @@ struct Inbox: View {
     @ViewBuilder
     private var keepAction: some View {
         if listing || !lib.isPlaylistLink && (lib.isPlaylist || Discovery.from(lib.note) != nil) {
-            GhostButton("只记下", symbol: "plus") { lib.keepInput() }
+            GhostButton(L("只记下"), symbol: .bookmark) { lib.keepInput() }
                 .fixedSize()
                 .keyboardShortcut("d", modifiers: .command)
-                .help("记进曲库，标为未下载 (⌘D)")
+                .help(L("记进曲库，标为未下载 (⌘D)"))
                 .disabled(listing && lib.selected.isEmpty)
         }
     }
 
     @ViewBuilder
     private var videoActions: some View {
-        if bv != nil {
+        if bv != nil && lib.partTitle == nil {
             Menu {
-                Button("画面识别") { lib.readPlaylist(frames: true) }
-                Button("下载原音轨") { lib.downloadVideo() }
+                Button(L("画面识别")) { lib.readPlaylist(frames: true) }
+                Button(L("下载原音轨")) { lib.downloadVideo() }
             } label: {
-                Image(systemName: "ellipsis")
+                Glyph(.more, size: 17)
             }
             .menuStyle(.borderlessButton).tint(Color.inkSecondary)
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 28)
-            .accessibilityLabel("视频操作")
-            .help("画面识别与原音轨")
+            .accessibilityLabel(L("视频操作"))
+            .help(L("画面识别与原音轨"))
             .disabled(lib.testing || !lib.tools.missing(for: .bilibili).isEmpty)
         }
     }
 
     private var footerActions: some View {
         HStack(spacing: 6) {
-            Menu {
-                AgentMenuItems(lib: lib)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles").font(TrackFont.body)
-                    Text(lib.agentTitle)
-                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: listing ? 96 : 155)
-                        .font(TrackFont.body)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            if lib.partTitle == nil {
+                Menu {
+                    AgentMenuItems(lib: lib)
+                } label: {
+                    HStack(spacing: 5) {
+                        Glyph(.agent, size: 17)
+                        Text(lib.agentTitle)
+                            .lineLimit(1).truncationMode(.tail).frame(maxWidth: listing ? 96 : 155)
+                            .font(TrackFont.body)
+                        Glyph(.expand, size: 12)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: 28)
-                .contentShape(Rectangle())
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .fixedSize()
+                .pointerStyle(lib.testing || lib.working ? .default : .link)
+                .disabled(lib.testing || lib.working)
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .fixedSize()
-            .pointerStyle(lib.testing || lib.working ? .default : .link)
-            .disabled(lib.testing || lib.working)
 
             if listing && !lib.choosesOne {
                 DestinationMenu(lib: lib, library: lib.collection).disabled(lib.working)
             }
             if !listing {
                 let count = lib.options.count(video: lib.hasVideo)
-                GhostButton(count > 0 && !wm.optionsExpanded ? "更多条件 · \(count)" : "更多条件", expanded: wm.optionsExpanded) {
+                GhostButton(count > 0 && !wm.optionsExpanded ? L("更多条件 · \(count)") : L("更多条件"), expanded: wm.optionsExpanded) {
                     wm.optionsExpanded.toggle()
                 }
                 .fixedSize()
                 .keyboardShortcut("j", modifiers: .command)
-                .help((wm.optionsExpanded ? "收起条件" : "选来源、版本或添加图片") + " (⌘J)")
-                .accessibilityValue(wm.optionsExpanded ? "已展开" : "已收起")
+                .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或添加图片")) + " (⌘J)")
+                .accessibilityValue(wm.optionsExpanded ? L("已展开") : L("已收起"))
             }
 
             Spacer()
 
             if lib.working {
-                GhostButton(lib.stopping ? "正在停止…" : "停止任务", symbol: "stop.circle") {
+                GhostButton(lib.stopping ? L("正在停止…") : L("停止任务"), symbol: .stopCircle) {
                     lib.stop()
                 }
                 .disabled(lib.stopping)
@@ -782,7 +782,7 @@ struct Inbox: View {
                 keepAction
                 videoActions
                 if lib.submitsDownload {
-                    GhostIconButton(symbol: "arrow.down.circle", help: lib.action + (listing ? "" : " (↩)"), size: 17) { lib.submit() }
+                    GhostIconButton(symbol: .download, help: lib.action + (listing ? "" : " (↩)"), size: 17) { lib.submit() }
                         .disabled(!lib.canSubmit)
                         .accessibilityLabel(lib.action)
                 } else {
@@ -806,13 +806,13 @@ private struct TargetChip: View {
         HStack(spacing: 0) {
             Button(action: drop) {
                 HStack(spacing: 5) {
-                    Text(target.replacing ? "给「\(target.title)」换版本" : "给「\(target.title)」找音源").lineLimit(1).truncationMode(.middle)
-                    Text("取消").foregroundStyle(.secondary)
+                    Text(target.replacing ? L("给「\(target.title)」换版本") : L("给「\(target.title)」找音源")).lineLimit(1).truncationMode(.middle)
+                    Text(L("取消")).foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(ChipStyle(selected: true))
-            .help("选中的版本会存进这首歌。点一下取消，之后搜到的会存成新歌")
-            .accessibilityLabel("不再给「\(target.title)」找")
+            .help(L("选中的版本会存进这首歌。点一下取消，之后搜到的会存成新歌"))
+            .accessibilityLabel(L("不再给「\(target.title)」找"))
             Spacer(minLength: 0)
         }
     }
@@ -829,8 +829,7 @@ private struct PlaylistRow: View {
         Button(action: toggle) {
             HStack(spacing: 11) {
                 if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14, weight: .semibold))
+                    Glyph(.selected, size: 18)
                         .foregroundStyle(.primary)
                         .frame(width: 18)
                 } else {
@@ -860,7 +859,7 @@ private struct PlaylistRow: View {
         .buttonStyle(.plain)
         .pointerStyle(isEnabled ? .link : .default)
         .onHover { hover = $0 && isEnabled }
-        .help(isEnabled ? line : "已达到单批上限，请先取消其他曲目")
+        .help(isEnabled ? line : L("已达到单批上限，请先取消其他曲目"))
     }
 }
 
@@ -918,7 +917,7 @@ struct DownloadMeter: View {
     @ObservedObject var progress: DownloadProgress
 
     var body: some View {
-        let value = progress.fraction.map { $0 >= 1 ? "处理中" : "\(Int(max(0, $0) * 100))%" }
+        let value = progress.fraction.map { $0 >= 1 ? L("处理中") : "\(Int(max(0, $0) * 100))%" }
         Group {
             if let value {
                 Text(value).font(TrackFont.detail).monospacedDigit().fixedSize()
@@ -928,7 +927,7 @@ struct DownloadMeter: View {
         }
         .frame(minWidth: 28, minHeight: 28)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("下载进度").accessibilityValue(value ?? "下载中")
+        .accessibilityLabel(L("下载进度")).accessibilityValue(value ?? L("下载中"))
     }
 }
 
@@ -944,18 +943,26 @@ private struct BatchRow: View {
     let choose: (Song) -> Void
     @State private var hover = false
 
+    private var alreadySaved: Bool {
+        if case .downloaded = state { return true }
+        return false
+    }
+
     private var detail: (text: String, color: Color) {
         if case .failed(let reason) = state { return (reason, .warning) }
+        if let song = result.picked, let part = song.video.part {
+            let duration = song.duration.map { " · " + Discovery.clock(Int($0)) } ?? ""
+            return ("P\(part)" + duration, .secondary)
+        }
         if let song = result.picked { return (result.reason.isEmpty ? song.title + " · " + song.summary : result.reason, .secondary) }
-        return (result.failure ?? "没有合适的版本，可以在右边另选", .warning)
+        return (result.failure ?? L("没有合适的版本，可以在右边另选"), .warning)
     }
 
     var body: some View {
         HStack(spacing: 8) {
             Button(action: toggle) {
                 HStack(spacing: 11) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    Glyph(selected ? .selected : .unselected, size: 18)
                         .foregroundStyle(selected ? Color.ink : Color.inkSecondary.opacity(hover ? 0.8 : 0.45))
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
@@ -972,23 +979,23 @@ private struct BatchRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(result.pick == nil || full && !selected)
+            .disabled(result.pick == nil || full && !selected || (result.picked?.video.part != nil && alreadySaved))
             .help([result.reason, result.picked.map { $0.title + " · " + $0.summary } ?? detail.text].filter { !$0.isEmpty }.joined(separator: "\n"))
-            .accessibilityValue(selected ? "已选" : "未选")
+            .accessibilityValue(selected ? L("已选") : L("未选"))
 
             switch state {
             case .downloading(let progress): DownloadMeter(progress: progress)
-            case .downloaded: Text("已下载").font(TrackFont.detail).foregroundStyle(.secondary)
+            case .downloaded: Text(L("已下载")).font(TrackFont.detail).foregroundStyle(.secondary)
             default:
                 if result.recommended && !result.certain {
-                    Text("待确认").font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? "Agent 不确定这是不是你要的版本" : "搜到的视频标题里没有这首歌名，先试听一下")
+                    Text(L("待确认")).font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? L("Agent 不确定这是不是你要的版本") : L("搜到的视频标题里没有这首歌名，先试听一下"))
                 }
             }
             if let song = result.picked {
                 ListenButton(sound: sound, title: song.title) { listen(song) }
-                    .contextMenu { if let link = song.link { Button("在 \(song.site.name) 打开") { NSWorkspace.shared.open(link) } } }
+                    .contextMenu { if let link = song.link { Button(L("在 \(song.site.name) 打开")) { NSWorkspace.shared.open(link) } } }
             }
-            if !result.songs.isEmpty {
+            if !result.songs.isEmpty && result.picked?.video.part == nil {
                 Menu {
                     ForEach(result.songs) { song in
                         Toggle(isOn: Binding(get: { song.id == result.pick }, set: { _ in choose(song) })) {
@@ -997,12 +1004,12 @@ private struct BatchRow: View {
                         }
                     }
                 } label: {
-                    Text("换版本").font(TrackFont.detail)
+                    Text(L("换版本")).font(TrackFont.detail)
                 }
                 .menuStyle(.borderlessButton).tint(Color.inkSecondary)
                 .fixedSize()
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("换版本 " + result.query)
+                .accessibilityLabel(L("换版本 ") + result.query)
             }
         }
         .padding(.horizontal, 12)
@@ -1029,7 +1036,7 @@ private struct CandidateRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, label: "试听", action: listen)
+            CoverButton(picture: song.picture ?? song.video.picture, width: 44, height: 44, radius: 7, state: sound, label: L("试听"), action: listen)
                 .padding(.trailing, 8)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -1040,7 +1047,7 @@ private struct CandidateRow: View {
                     Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
                     HStack(spacing: 6) {
-                        if recommended { Text("推荐").foregroundStyle(.primary) }
+                        if recommended { Text(L("推荐")).foregroundStyle(.primary) }
                         Text(song.summary).foregroundStyle(.secondary)
                     }
                     .font(TrackFont.detail)
@@ -1051,25 +1058,25 @@ private struct CandidateRow: View {
             Spacer(minLength: 0)
 
             if let link = song.link {
-                GhostIconButton(symbol: "arrow.up.right", help: "在 \(song.site.name) 打开", size: 11) { NSWorkspace.shared.open(link) }
+                GhostIconButton(symbol: .external, help: L("在 \(song.site.name) 打开"), size: 11) { NSWorkspace.shared.open(link) }
                     .opacity(hover ? 1 : 0)
                     .allowsHitTesting(hover)
             }
             ListenButton(sound: sound, title: song.title, action: listen)
 
             if case .downloaded(let file) = state {
-                GhostIconButton(symbol: "folder", help: "在访达中显示", size: 13) {
+                GhostIconButton(symbol: .folder, help: L("在访达中显示"), size: 13) {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
             } else {
-                GhostIconButton(symbol: saved ? "checkmark" : "plus", help: saved ? "已记进曲库" : "只记下，不下载", size: 14, action: keep)
+                GhostIconButton(symbol: saved ? .selected : .bookmark, help: saved ? L("已记进曲库") : L("只记下，不下载"), size: 14, action: keep)
                     .disabled(saved || busy)
                 if case .downloading(let progress) = state {
                     DownloadMeter(progress: progress)
                 } else {
-                    GhostIconButton(symbol: "arrow.down.circle", help: missing.isEmpty ? "下载" : "下载需要 " + missing.joined(separator: "、"), size: 15, action: choose)
+                    GhostIconButton(symbol: .download, help: missing.isEmpty ? L("下载") : L("下载需要 ") + missing.joined(separator: "、"), size: 15, action: choose)
                         .disabled(busy || !missing.isEmpty)
-                        .accessibilityLabel("下载 " + song.title)
+                        .accessibilityLabel(L("下载 ") + song.title)
                 }
             }
         }
@@ -1094,7 +1101,7 @@ private struct ListenButton: View {
         Button(action: action) {
             Group {
                 if sound == .loading { ProgressView().controlSize(.mini) }
-                else { Image(systemName: on ? "pause.fill" : "play.fill").font(TrackFont.detail) }
+                else { Glyph(on ? .pause : .play, size: 15) }
             }
             .foregroundStyle(on ? Color.playing : hover ? .ink : .inkSecondary)
             .frame(width: 28, height: 28)
@@ -1103,8 +1110,8 @@ private struct ListenButton: View {
         .buttonStyle(.plain)
         .pointerStyle(.link)
         .onHover { hover = $0 }
-        .help(on ? "暂停" : "试听")
-        .accessibilityLabel((on ? "暂停 " : "试听 ") + title)
+        .help(on ? L("暂停") : L("试听"))
+        .accessibilityLabel((on ? L("暂停 ") : L("试听 ")) + title)
     }
 }
 
@@ -1123,15 +1130,15 @@ private struct DestinationMenu: View {
 
     var body: some View {
         Menu {
-            choice("不加入歌单", nil)
+            choice(L("不加入歌单"), nil)
             Divider()
             ForEach(library.playlists) { choice($0.name, .playlist($0.id)) }
             if !library.playlists.isEmpty { Divider() }
-            choice("新建「\(lib.suggestedName)」", .new(lib.suggestedName))
+            choice(L("新建「\(lib.suggestedName)」"), .new(lib.suggestedName))
         } label: {
             HStack(spacing: 5) {
                 SongNote().frame(width: 13, height: 13)
-                Text(name ?? "存进歌单").font(TrackFont.body).lineLimit(1).truncationMode(.middle)
+                Text(destinationLabel).font(TrackFont.body).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(name == nil ? Color.inkSecondary : Color.ink)
             .padding(.horizontal, 6)
@@ -1144,9 +1151,14 @@ private struct DestinationMenu: View {
         .menuIndicator(.hidden)
         .fixedSize(horizontal: false, vertical: true)
         .pointerStyle(.link)
-        .accessibilityLabel("存进歌单")
-        .accessibilityValue(name ?? "不加入歌单")
-        .help(name.map { "存进歌单「" + $0 + "」" } ?? "下载或记下的歌同时放进一个歌单")
+        .accessibilityLabel(L("存进歌单"))
+        .accessibilityValue(name ?? L("不加入歌单"))
+        .help(name.map { L("存进歌单「\($0)」") } ?? L("下载或记下的歌同时放进一个歌单"))
+    }
+
+    private var destinationLabel: String {
+        if lib.partTitle != nil, case .new = lib.destination { return L("新建歌单") }
+        return name ?? L("存进歌单")
     }
 
     private func choice(_ title: String, _ value: Downloader.Destination?) -> some View {
@@ -1160,8 +1172,7 @@ private struct ErrorBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 14, weight: .semibold))
+            Glyph(.warning)
                 .foregroundStyle(.warning)
             Text(text)
                 .font(TrackFont.body)
@@ -1170,7 +1181,7 @@ private struct ErrorBanner: View {
                 .textSelection(.enabled)
                 .help(text)
             Spacer(minLength: 6)
-            GhostButton("知道了", action: onDismiss).fixedSize()
+            GhostButton(L("知道了"), action: onDismiss).fixedSize()
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
@@ -1192,14 +1203,13 @@ private struct DownloadResultRow: View {
     var body: some View {
         HStack(spacing: 10) {
             if entry.failed {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(TrackFont.emphasis).foregroundStyle(.warning)
+                Glyph(.warning).foregroundStyle(.warning)
             }
             Text(title).font(TrackFont.body).textSelection(.enabled)
                 .lineLimit(entry.failed ? 2 : 1).help(entry.text)
             Spacer(minLength: 0)
             if let url = entry.file {
-                GhostIconButton(symbol: "folder", help: "在访达中显示") {
+                GhostIconButton(symbol: .folder, help: L("在访达中显示")) {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
@@ -1210,7 +1220,7 @@ private struct DownloadResultRow: View {
         .onHover { hover = $0 }
         .contextMenu {
             if let file = entry.file {
-                Button("复制文件名") {
+                Button(L("复制文件名")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(file.lastPathComponent, forType: .string)
                 }
@@ -1226,21 +1236,21 @@ struct DownloadQueueMenu: View {
         if !jobs.isEmpty {
             Menu {
                 ForEach(jobs) { job in
-                    let action = job.state == .running ? "停止" : "取消排队"
+                    let action = job.state == .running ? L("停止") : L("取消排队")
                     Button("\(action) · \(job.title)") { try? lib.cancelDownload(job.id) }
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "list.bullet")
-                    Text("队列 \(jobs.count)").monospacedDigit()
+                    Glyph(.queue)
+                    Text(L("队列 \(jobs.count)")).monospacedDigit()
                 }
                 .font(TrackFont.body).foregroundStyle(.secondary)
                 .padding(.horizontal, 6).frame(height: 28)
                 .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .help("下载队列")
-            .accessibilityLabel("下载队列，\(jobs.count) 个任务")
+            .help(L("下载队列"))
+            .accessibilityLabel(L("下载队列，\(jobs.count) 个任务"))
         }
     }
 }

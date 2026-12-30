@@ -23,7 +23,7 @@ enum VideoSource: Equatable, Hashable {
             if page == 1, let file = Bundle.main.url(forResource: id, withExtension: "txt", subdirectory: "Playlists"),
                let saved = try? String(contentsOf: file, encoding: .utf8) {
                 let rows = VideoClues.timed(saved)
-                if !rows.isEmpty { return VideoClues(label: "随附歌单", rows: rows) }
+                if !rows.isEmpty { return VideoClues(label: L("随附歌单"), rows: rows) }
             }
             let view = try await Bili.read(.info, id, engine: engine)
             try Task.checkCancellation()
@@ -71,7 +71,7 @@ enum VideoSource: Equatable, Hashable {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: parts.url!, timeoutInterval: 8))
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let info = try JSONSerialization.jsonObject(with: data) as? Object else {
-                throw Failure("无法读取 YouTube 公开标题，可以粘贴歌单或从截图识别。")
+                throw Failure(L("无法读取 YouTube 公开标题，可以粘贴歌单或从截图识别。"))
             }
             return try VideoClues.youtubeMetadata(info)
         }
@@ -117,15 +117,15 @@ struct VideoClues: Equatable {
         let parts = view["pages"] as? [Object] ?? []
         if page > 1 || parts.count > 1 {
             guard let part = parts.first(where: { $0["page"] as? Int == page }) else {
-                throw Failure("找不到第 \(page) P，请检查视频链接。")
+                throw Failure(L("找不到第 \(page) P，请检查视频链接。"))
             }
             let name = SongClues.sanitized(part["part"] as? String ?? "", limit: 140)
             if !name.isEmpty { title = name }
-            return VideoClues(label: "B 站第 \(page) P 标题", title: title,
+            return VideoClues(label: L("B 站第 \(page) P 标题"), title: title,
                               song: singleSong(title), duration: part["duration"] as? Int)
         }
         let rows = timed(view["desc"] as? String ?? "")
-        return VideoClues(label: rows.isEmpty ? "B 站标题" : "B 站简介", title: title,
+        return VideoClues(label: rows.isEmpty ? L("B 站标题") : L("B 站简介"), title: title,
                           song: singleSong(title), rows: rows, duration: view["duration"] as? Int)
     }
 
@@ -138,7 +138,7 @@ struct VideoClues: Equatable {
         for text in comments.prefix(60) {
             let candidate = Self.timed(text)
             guard candidate.count >= 3, candidate.count > rows.count else { continue }
-            label = "B 站公开评论"
+            label = L("B 站公开评论")
             rows = candidate
         }
     }
@@ -157,13 +157,13 @@ struct VideoClues: Equatable {
             return text.isEmpty ? nil : Discovery.clock(start.intValue) + " " + text
         }
         guard !title.isEmpty || !song.isEmpty || !desc.isEmpty || !chapters.isEmpty else {
-            throw Failure("视频没有可用的公开文字。")
+            throw Failure(L("视频没有可用的公开文字。"))
         }
         let duration = (info["duration"] as? NSNumber)?.intValue
         if !desc.isEmpty && desc.count >= chapters.count {
-            return Self(label: "YouTube 简介", title: title, song: song, rows: desc, duration: duration)
+            return Self(label: L("YouTube 简介"), title: title, song: song, rows: desc, duration: duration)
         }
-        return Self(label: chapters.isEmpty ? "YouTube 标题" : "YouTube 章节",
+        return Self(label: chapters.isEmpty ? L("YouTube 标题") : L("YouTube 章节"),
                     title: title, song: song, rows: chapters, duration: duration)
     }
 }

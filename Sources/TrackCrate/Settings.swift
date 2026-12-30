@@ -10,17 +10,17 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .system: return "自动"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return L("自动")
+        case .light: return L("浅色")
+        case .dark: return L("深色")
         }
     }
 
-    var symbol: String {
+    var symbol: CrateIcon {
         switch self {
-        case .system: return "circle.lefthalf.filled"
-        case .light: return "sun.max"
-        case .dark: return "moon"
+        case .system: return .automatic
+        case .light: return .light
+        case .dark: return .dark
         }
     }
 
@@ -41,15 +41,15 @@ enum WindowMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .floating: return "页面悬浮"
-        case .notch: return "刘海吸顶"
+        case .floating: return L("页面悬浮")
+        case .notch: return L("刘海吸顶")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .floating: return "置顶悬浮，自由拖动"
-        case .notch: return "贴合刘海，悬停弹出"
+        case .floating: return L("置顶悬浮，自由拖动")
+        case .notch: return L("贴合刘海，悬停弹出")
         }
     }
 }
@@ -123,19 +123,19 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .general: return "通用"
-        case .ai: return "AI 与工具"
+        case .general: return L("通用")
+        case .ai: return L("AI 与工具")
         case .mcp: return "MCP"
-        case .download: return "下载与识别"
+        case .download: return L("下载与识别")
         }
     }
 
-    var symbol: String {
+    var symbol: CrateIcon {
         switch self {
-        case .general: return "gearshape"
-        case .ai: return "cpu"
-        case .mcp: return "cable.connector"
-        case .download: return "waveform"
+        case .general: return .settings
+        case .ai: return .processor
+        case .mcp: return .connection
+        case .download: return .waveform
         }
     }
 }
@@ -180,8 +180,7 @@ struct SettingsView: View {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { tab = item }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: item.symbol)
-                                .font(TrackFont.body)
+                            Glyph(item.symbol, size: 17)
                                 .foregroundStyle(active ? .primary : .secondary)
                                 .frame(width: 14, height: 14)
                             Text(item.label)
@@ -216,7 +215,7 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("窗口形态")
+            SettingsSectionLabel(L("窗口形态"))
             HStack(spacing: 10) {
                 ForEach(WindowMode.allCases) { mode in
                     WindowModeCard(
@@ -232,18 +231,30 @@ struct SettingsView: View {
 
             BrowserSettings(service: lib.browser)
 
-            SettingsSectionLabel("偏好设置")
+            SettingsSectionLabel(L("偏好设置"))
             SettingsCard {
-                SettingRow(title: "「\(library.file.name)」的音乐文件夹", subtitle: library.folder.tildePath, monospacedSubtitle: true) {
+                SettingRow(title: L("「\(library.file.name)」的音乐文件夹"), subtitle: library.folder.tildePath, monospacedSubtitle: true) {
                     HStack(spacing: 6) {
-                        GhostButton("更改…") { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
-                        GhostIconButton(symbol: "folder", help: "在访达中打开", size: 14) { lib.reveal() }
+                        GhostButton(L("更改…")) { CatalogPanels.chooseFolder(for: library) }.disabled(lib.working)
+                        GhostIconButton(symbol: .folder, help: L("在访达中打开"), size: 14) { lib.reveal() }
                     }
                 }
 
                 SettingsRowDivider()
 
-                SettingRow(title: "外观") {
+                SettingRow(title: L("语言")) {
+                    @Bindable var language = InterfaceLanguage.shared
+                    Picker(L("语言"), selection: $language.choice) {
+                        ForEach(AppLanguage.allCases, id: \.self) { choice in
+                            Text(choice.label).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                }
+
+                SettingsRowDivider()
+
+                SettingRow(title: L("外观")) {
                     HStack(spacing: 2) {
                         ForEach(AppAppearance.allCases) { mode in
                             let selected = settings.appearance == mode
@@ -251,8 +262,7 @@ struct SettingsView: View {
                                 settings.appearance = mode
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: mode.symbol)
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Glyph(mode.symbol, size: 14)
                                     Text(mode.label)
                                         .font(TrackFont.detail)
                                 }
@@ -279,15 +289,15 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "界面深浅", subtitle: settings.windowMode == .notch ? "刘海浮窗保持黑色" : "") {
+                SettingRow(title: L("界面深浅"), subtitle: settings.windowMode == .notch ? L("刘海浮窗保持黑色") : "") {
                     HStack(spacing: 8) {
-                        Text("浅")
+                        Text(L("浅"))
                         Slider(value: Binding(get: { settings.depth }, set: { settings.depth = abs($0) < 0.08 ? 0 : $0 }), in: -1...1)
                             .controlSize(.small)
                             .tint(Color.inkSecondary)
                             .frame(width: 150)
-                            .accessibilityLabel("界面深浅")
-                        Text("深")
+                            .accessibilityLabel(L("界面深浅"))
+                        Text(L("深"))
                     }
                     .font(TrackFont.detail)
                     .foregroundStyle(.secondary)
@@ -295,13 +305,13 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "单次批量上限") {
+                SettingRow(title: L("单次批量上限")) {
                     Menu {
                         ForEach([10, 20, 30, 50, 100], id: \.self) { count in
-                            Button("\(count) 首") { settings.maxBatchSize = count }
+                            Button(L("\(count) 首")) { settings.maxBatchSize = count }
                         }
                     } label: {
-                        Text("\(settings.maxBatchSize) 首")
+                        Text(L("\(settings.maxBatchSize) 首"))
                             .monospacedDigit()
                             .font(TrackFont.emphasis)
                             .foregroundStyle(.primary)
@@ -316,8 +326,8 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "下载后清空输入") {
-                    Toggle("下载后清空输入", isOn: $settings.autoClearInput)
+                SettingRow(title: L("下载后清空输入")) {
+                    Toggle(L("下载后清空输入"), isOn: $settings.autoClearInput)
                         .toggleStyle(GlassSwitch())
                 }
             }
@@ -328,9 +338,9 @@ struct SettingsView: View {
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("Agent 与登录")
+            SettingsSectionLabel(L("Agent 与登录"))
             SettingsCard {
-                SettingRow(title: "本机 Agent", subtitle: lib.manualAgent ? "自行复制和粘贴，不会自动发送" : "检查登录不会发送搜歌请求") {
+                SettingRow(title: L("本机 Agent"), subtitle: lib.manualAgent ? L("自行复制和粘贴，不会自动发送") : L("检查登录不会发送搜歌请求")) {
                     HStack(spacing: 8) {
                         Menu {
                             AgentMenuItems(lib: lib)
@@ -346,7 +356,7 @@ struct SettingsView: View {
                         .fixedSize()
                         .disabled(lib.testing || lib.working)
 
-                        Button(lib.check.isEmpty ? "检查登录" : lib.check) { lib.test() }
+                        Button(lib.check.isEmpty ? L("检查登录") : lib.check) { lib.test() }
                             .buttonStyle(PanelButtonStyle(prominent: true))
                             .disabled(lib.testing || lib.working || lib.backend.isEmpty || lib.manualAgent)
                     }
@@ -354,13 +364,13 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "请求超时", subtitle: "单次 CLI 推理最长等待时间") {
+                SettingRow(title: L("请求超时"), subtitle: L("单次 CLI 推理最长等待时间")) {
                     Menu {
                         ForEach([60, 120, 150, 240, 300], id: \.self) { sec in
-                            Button("\(sec) 秒") { settings.cliTimeout = Double(sec) }
+                            Button(L("\(sec) 秒")) { settings.cliTimeout = Double(sec) }
                         }
                     } label: {
-                        Text("\(Int(settings.cliTimeout)) 秒")
+                        Text(L("\(Int(settings.cliTimeout)) 秒"))
                             .monospacedDigit()
                             .font(TrackFont.emphasis)
                             .foregroundStyle(.primary)
@@ -376,9 +386,9 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 if lib.canSearchWeb {
-                    Text("勾选抖音或 TikTok 后，搜单曲会自动向 \(lib.agentName) 发送搜索词和所选站点，使用订阅额度。")
+                    Text(L("勾选抖音或 TikTok 后，搜单曲会自动向 \(lib.agentName) 发送搜索词和所选站点，使用订阅额度。"))
                 }
-                Text("仅通过已登录的订阅调用，超额费用由服务商管理。")
+                Text(L("仅通过已登录的订阅调用，超额费用由服务商管理。"))
             }
             .font(TrackFont.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lib.check.isEmpty && !lib.checkError.isEmpty {
@@ -389,16 +399,16 @@ struct SettingsView: View {
             }
 
             HStack {
-                SettingsSectionLabel("已检测到的 Agent · \(lib.agents.count)")
+                SettingsSectionLabel(L("已检测到的 Agent · \(lib.agents.count)"))
                 Spacer()
-                GhostButton("重新检测", symbol: "arrow.clockwise") {
+                GhostButton(L("重新检测"), symbol: .refresh) {
                     lib.refresh()
                 }
                 .disabled(lib.testing || lib.working)
             }
 
             if lib.agents.isEmpty {
-                Text("未检测到本机客户端，仍可直接搜索或手动交接。")
+                Text(L("未检测到本机客户端，仍可直接搜索或手动交接。"))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 SettingsCard {
@@ -406,7 +416,7 @@ struct SettingsView: View {
                         if agent.id != lib.agents.first?.id { SettingsRowDivider() }
                         SettingRow(title: agent.client.name, subtitle: agent.location, monospacedSubtitle: true) {
                             Text(agent.automatic && (lib.backend != agent.id || lib.check.isEmpty)
-                                 ? "待检查 · " + agent.detail : agent.detail)
+                                 ? L("待检查 · ") + agent.detail : agent.detail)
                                 .font(TrackFont.detail)
                                 .foregroundStyle(agent.automatic ? Color.ink : Color.inkSecondary)
                                 .fixedSize()
@@ -416,7 +426,7 @@ struct SettingsView: View {
                 }
             }
 
-            SettingsSectionLabel("本地依赖检测")
+            SettingsSectionLabel(L("本地依赖检测"))
             SettingsCard {
                 ForEach(["yt-dlp", "bili", "ffmpeg", "ffprobe"], id: \.self) { tool in
                     if tool != "yt-dlp" { SettingsRowDivider() }
@@ -431,15 +441,15 @@ struct SettingsView: View {
 
     private var downloadTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsSectionLabel("B 站画面 OCR 识曲")
+            SettingsSectionLabel(L("B 站画面 OCR 识曲"))
             SettingsCard {
-                SettingRow(title: "抽帧间隔", subtitle: "间隔越短越不易漏歌名卡片，耗时略增") {
+                SettingRow(title: L("抽帧间隔"), subtitle: L("间隔越短越不易漏歌名卡片，耗时略增")) {
                     Menu {
                         ForEach([3, 6, 10, 15], id: \.self) { sec in
-                            Button("每 \(sec) 秒") { settings.ocrInterval = sec }
+                            Button(L("每 \(sec) 秒")) { settings.ocrInterval = sec }
                         }
                     } label: {
-                        Text("每 \(settings.ocrInterval) 秒")
+                        Text(L("每 \(settings.ocrInterval) 秒"))
                             .monospacedDigit()
                             .font(TrackFont.emphasis)
                             .foregroundStyle(.primary)
@@ -454,13 +464,13 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "识别最大时长", subtitle: "超长合集视频的抽帧截断上限") {
+                SettingRow(title: L("识别最大时长"), subtitle: L("超长合集视频的抽帧截断上限")) {
                     Menu {
                         ForEach([15, 30, 60, 120], id: \.self) { mins in
-                            Button("\(mins) 分钟") { settings.ocrMaxMinutes = mins }
+                            Button(L("\(mins) 分钟")) { settings.ocrMaxMinutes = mins }
                         }
                     } label: {
-                        Text("\(settings.ocrMaxMinutes) 分钟")
+                        Text(L("\(settings.ocrMaxMinutes) 分钟"))
                             .monospacedDigit()
                             .font(TrackFont.emphasis)
                             .foregroundStyle(.primary)
@@ -475,7 +485,7 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                SettingRow(title: "画面裁剪区域", subtitle: "歌名卡片出现在上方或全屏时可切换") {
+                SettingRow(title: L("画面裁剪区域"), subtitle: L("歌名卡片出现在上方或全屏时可切换")) {
                     Menu {
                         ForEach(OCRRegion.allCases) { region in
                             Button(region.label) { settings.ocrRegion = region }
@@ -560,12 +570,13 @@ private struct DependencyRow: View {
             Text(name).font(TrackFont.body).fixedSize()
             Spacer(minLength: 6)
             if let path {
-                Text(path).font(TrackFont.detail.monospaced()).foregroundStyle(.secondary)
+                let bundled = URL(fileURLWithPath: path).deletingLastPathComponent().path == Tools.bundledBin?.path
+                Text(bundled ? L("已内置") : path).font(TrackFont.detail.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(path)
                     .textSelection(.enabled)
-                CopyAction(text: path, label: "复制 \(name) 路径", iconOnly: true)
+                CopyAction(text: path, label: L("复制 \(name) 路径"), iconOnly: true)
             } else {
-                Text("未检测到").font(TrackFont.detail).foregroundStyle(.secondary)
+                Text(L("未检测到")).font(TrackFont.detail).foregroundStyle(.secondary)
                     .padding(.trailing, 37)
             }
         }
@@ -577,11 +588,11 @@ private struct DependencyRow: View {
 private struct InstallBiliHelp: View {
     var body: some View {
         HStack(spacing: 10) {
-            Text("在终端安装 bili-cli 后，点「重新检测」。")
+            Text(L("在终端安装 bili-cli 后，点「重新检测」。"))
                 .font(TrackFont.detail).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            CopyAction(text: DependencyClipboard.install, label: "复制安装命令")
+            CopyAction(text: DependencyClipboard.install, label: L("复制安装命令"))
         }
         .padding(.horizontal, 4)
     }
@@ -594,16 +605,16 @@ private struct CopyAction: View {
     @State private var result: Bool?
 
     var body: some View {
-        let title = result.map { $0 ? "已复制" : "复制失败" } ?? label
-        let symbol = result.map { $0 ? "checkmark" : "exclamationmark.triangle" } ?? "doc.on.doc"
+        let title = result.map { $0 ? L("已复制") : L("复制失败") } ?? label
+        let symbol: CrateIcon = result.map { $0 ? CrateIcon.check : .warning } ?? .copy
         Button { result = DependencyClipboard.copy(text) } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
+                Glyph(symbol)
                 if !iconOnly { Text(title) }
             }
             .font(TrackFont.detail)
             .foregroundStyle(iconOnly && result == nil ? .secondary : .primary)
-            .frame(width: iconOnly ? 28 : 108, height: 28)
+            .frame(width: iconOnly ? 28 : (InterfaceLanguage.shared.english ? 164 : 108), height: 28)
             .background(Color.ink.opacity(iconOnly ? 0 : 0.065), in: .rect(cornerRadius: 8))
             .contentShape(Rectangle())
         }
@@ -625,10 +636,10 @@ private struct BrowserSettings: View {
     }
 
     var body: some View {
-        SettingsSectionLabel("浏览器扩展")
+        SettingsSectionLabel(L("浏览器扩展"))
         SettingsCard {
-            SettingRow(title: "Google Chrome", subtitle: "点扩展图标，将当前视频的音轨存入曲库") {
-                Toggle("连接 Chrome 扩展", isOn: Binding(get: { service.enabled }, set: { on in
+            SettingRow(title: "Google Chrome", subtitle: L("点扩展图标，将当前视频的音轨存入曲库")) {
+                Toggle(L("连接 Chrome 扩展"), isOn: Binding(get: { service.enabled }, set: { on in
                     service.setEnabled(on)
                     if on && service.enabled { reveal() }
                 })).toggleStyle(GlassSwitch())
@@ -637,13 +648,13 @@ private struct BrowserSettings: View {
                 SettingsRowDivider()
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 4) {
-                        Text("在 Chrome 打开")
+                        Text(L("在 Chrome 打开"))
                         Text("chrome://extensions").font(TrackFont.detail.monospaced()).textSelection(.enabled)
-                        CopyAction(text: "chrome://extensions", label: "复制地址", iconOnly: true)
+                        CopyAction(text: "chrome://extensions", label: L("复制地址"), iconOnly: true)
                         Spacer(minLength: 0)
-                        GhostButton("显示扩展文件夹") { reveal() }
+                        GhostButton(L("显示扩展文件夹")) { reveal() }
                     }
-                    Text("开启「开发者模式」，将访达中的 TrackCrate for Chrome 文件夹拖入扩展页。固定图标后，点击即可下载，也可按 ⌥⇧M。")
+                    Text(L("开启「开发者模式」，将访达中的 TrackCrate for Chrome 文件夹拖入扩展页。固定图标后，点击即可下载，也可按 ⌥⇧M。"))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -734,8 +745,7 @@ private struct WindowModeCard: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15, weight: .semibold))
+                    Glyph(selected ? .selected : .unselected, size: 18)
                         .foregroundStyle(selected ? Color.ink : Color.inkSecondary.opacity(0.35))
                 }
             }
@@ -789,13 +799,13 @@ struct AgentMenuItems: View {
 
     private func choice(_ title: String, _ id: String) -> some View {
         Button { lib.backend = id } label: {
-            if id == lib.backend { Label(title, systemImage: "checkmark") }
+            if id == lib.backend { Label { Text(title) } icon: { Glyph(.check) } }
             else { Text(title) }
         }
     }
 
     var body: some View {
-        choice("不使用 Agent", "")
+        choice(L("不使用 Agent"), "")
         let automatic = lib.agents.filter(\.automatic)
         if !automatic.isEmpty {
             Divider()
@@ -804,13 +814,13 @@ struct AgentMenuItems: View {
             }
         }
         Divider()
-        Menu("手动交接") {
+        Menu(L("手动交接")) {
             ForEach(lib.agents) { agent in
                 choice(agent.client.name, AgentClient.manual + "/" + agent.id)
             }
-            choice("其他 Agent", AgentClient.manual)
+            choice(L("其他 Agent"), AgentClient.manual)
         }
-        Button("重新检测") { lib.refresh() }
+        Button(L("重新检测")) { lib.refresh() }
     }
 }
 // MARK: - Local MCP clients
@@ -826,9 +836,9 @@ private struct MCPSettings: View {
     // Keep the persisted raw values stable across label changes.
     private var accessRows: [(access: MCPService.Access, title: String, detail: String)] {
         [
-            (.read, "只读", "查歌、查看曲库和队列"),
-            (.ask, "写入前询问", "下载、取消或修改前确认"),
-            (.direct, "直接写入", "仅删除歌曲或歌单时确认")
+            (.read, L("只读"), L("查歌、查看曲库和队列")),
+            (.ask, L("写入前询问"), L("下载、取消或修改前确认")),
+            (.direct, L("直接写入"), L("仅删除歌曲或歌单时确认"))
         ]
     }
 
@@ -838,8 +848,7 @@ private struct MCPSettings: View {
                 if row.access != .read { SettingsRowDivider() }
                 Button { service.access = row.access } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: row.access == service.access ? "checkmark.circle.fill" : "circle")
-                            .font(TrackFont.body)
+                        Glyph(row.access == service.access ? .selected : .unselected, size: 18)
                             .foregroundStyle(row.access == service.access ? Color.ink : Color.inkMuted)
                             .frame(width: 16)
                             .accessibilityHidden(true)
@@ -858,7 +867,7 @@ private struct MCPSettings: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("访问权限")
+        .accessibilityLabel(L("访问权限"))
     }
 
     private func refresh(_ client: MCPClient? = nil) {
@@ -872,10 +881,10 @@ private struct MCPSettings: View {
                 do {
                     try await Task.detached { try client.apply(install: !client.installed, tools: tools) }.value
                     if !client.installed { service.setEnabled(true) }
-                    message = "\(client.name) " + (client.installed ? "已移除" : "已配置") + "，请重启客户端。"
+                    message = "\(client.name) " + (client.installed ? L("已移除") : L("已配置")) + L("，请重启客户端。")
                 } catch {
                     failed = true
-                    message = (error as? Failure)?.message ?? "操作失败，请检查配置文件和读写权限。"
+                    message = (error as? Failure)?.message ?? L("操作失败，请检查配置文件和读写权限。")
                 }
             }
             clients = await Task.detached { MCPClient.discover(tools: tools) }.value
@@ -885,33 +894,33 @@ private struct MCPSettings: View {
 
     private func copy(_ text: String) {
         failed = !DependencyClipboard.copy(text)
-        message = failed ? "复制失败" : "已复制"
+        message = failed ? L("复制失败") : L("已复制")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsCard {
-                SettingRow(title: "MCP 服务", subtitle: "开启后，本机客户端可读取曲库和备注") {
-                    Toggle("MCP 服务", isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
+                SettingRow(title: L("MCP 服务"), subtitle: L("开启后，本机客户端可读取曲库和备注")) {
+                    Toggle(L("MCP 服务"), isOn: Binding(get: { service.enabled }, set: { service.setEnabled($0) }))
                         .toggleStyle(GlassSwitch())
                         .disabled(busy)
                 }
             }
-            SettingsSectionLabel("访问权限")
+            SettingsSectionLabel(L("访问权限"))
             accessPicker
             if !service.issue.isEmpty { Text(service.issue).font(TrackFont.detail).foregroundStyle(.warning) }
             HStack {
-                SettingsSectionLabel("本机客户端 · \(clients.count)")
+                SettingsSectionLabel(L("本机客户端 · \(clients.count)"))
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                GhostButton("重新检测", symbol: "arrow.clockwise") { refresh() }.disabled(busy)
+                GhostButton(L("重新检测"), symbol: .refresh) { refresh() }.disabled(busy)
             }
             if !message.isEmpty {
                 Text(message).font(TrackFont.detail).foregroundStyle(failed ? Color.warning : Color.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !busy && clients.isEmpty {
-                Text("未检测到客户端").font(TrackFont.detail).foregroundStyle(.secondary)
+                Text(L("未检测到客户端")).font(TrackFont.detail).foregroundStyle(.secondary)
             } else if !clients.isEmpty {
                 SettingsCard {
                     ForEach(clients) { client in
@@ -920,9 +929,9 @@ private struct MCPSettings: View {
                                    monospacedSubtitle: client.problem == nil) {
                             if client.problem == nil {
                                 if client.installed {
-                                    Text("已配置").font(TrackFont.detail).foregroundStyle(.secondary).fixedSize()
+                                    Text(L("已配置")).font(TrackFont.detail).foregroundStyle(.secondary).fixedSize()
                                 }
-                                GhostButton(client.installed ? "移除" : service.enabled ? "一键配置" : "配置并开启") {
+                                GhostButton(client.installed ? L("移除") : service.enabled ? L("一键配置") : L("配置并开启")) {
                                     refresh(client)
                                 }.disabled(busy)
                             }
@@ -931,11 +940,11 @@ private struct MCPSettings: View {
                     }
                 }
             }
-            SettingsSectionLabel("手动配置")
+            SettingsSectionLabel(L("手动配置"))
             SettingsCard {
-                SettingRow(title: "stdio", subtitle: "启动参数 --mcp") {
-                    GhostButton("复制路径") { copy(MCPClient.executable) }
-                    GhostButton("复制 JSON") {
+                SettingRow(title: "stdio", subtitle: L("启动参数 --mcp")) {
+                    GhostButton(L("复制路径")) { copy(MCPClient.executable) }
+                    GhostButton(L("复制 JSON")) {
                         if let config = try? MCPClient.snippet() { copy(config) }
                     }
                 }

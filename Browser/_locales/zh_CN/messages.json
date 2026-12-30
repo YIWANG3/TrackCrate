@@ -1,0 +1,62 @@
+{
+  "unsupported": {
+    "message": "请打开 B 站、YouTube、抖音或 TikTok 视频"
+  },
+  "detail": {
+    "message": "请打开一条视频的详情页再试"
+  },
+  "invalid": {
+    "message": "没有识别到视频，请打开视频详情页"
+  },
+  "multipart": {
+    "message": "请把链接粘贴到 TrackCrate，选择要下载的分 P"
+  },
+  "offline": {
+    "message": "请在 TrackCrate 的「设置 → 通用」开启 Chrome 扩展"
+  },
+  "connecting": {
+    "message": "正在连接 TrackCrate"
+  },
+  "catalog": {
+    "message": "请先在 TrackCrate 检查当前曲库"
+  },
+  "queued": {
+    "message": "已加入下载队列"
+  },
+  "running": {
+    "message": "正在下载音轨"
+  },
+  "existing": {
+    "message": "音轨已在曲库中"
+  },
+  "completed": {
+    "message": "音轨已存入曲库"
+  },
+  "cancelled": {
+    "message": "已取消下载"
+  },
+  "noAudio": {
+    "message": "这个视频没有音轨"
+  },
+  "unknown": {
+    "message": "已提交，请在 TrackCrate 查看进度"
+  },
+  "failed": {
+    "message": "下载失败，请在 TrackCrate 查看原因"
+  },
+  "bilibili": {
+    "message": "B 站"
+  },
+  "douyin": {
+    "message": "抖音"
+  },
+  "extensionName": {
+    "message": "TrackCrate · 保存音轨"
+  },
+  "extensionDescription": {
+    "message": "在 B 站、YouTube、抖音和 TikTok 点击一次，将有权保存的视频音轨存进这台 Mac 的 TrackCrate 曲库。"
+  },
+  "actionTitle": {
+    "message": "用 TrackCrate 保存当前视频的音轨"
+  }
+}
