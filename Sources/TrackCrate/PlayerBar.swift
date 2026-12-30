@@ -2,10 +2,16 @@ import SwiftUI
 
 /// Use the same monochrome double note that Music uses for unillustrated songs.
 /// The system app's artwork can vary by OS release. Keep a system-symbol fallback.
+/// The beam is fainter than the heads, to go with the two strengths of the other icons.
 struct SongNote: View {
     static let template = Bundle(path: "/System/Applications/Music.app")?.image(forResource: "Empty_Music_Note")
 
     var body: some View {
+        note.mask(LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0.35), .init(color: .black, location: 0.6)],
+                                 startPoint: .top, endPoint: .bottom))
+    }
+
+    @ViewBuilder private var note: some View {
         if let image = Self.template {
             Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
         } else {

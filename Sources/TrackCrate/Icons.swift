@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Phosphor Fill templates inherit the foreground color of their controls.
+/// Solid shapes in two strengths of the control's color: what the icon is about is full, what is behind or around it
+/// is fainter. Made from Phosphor's shapes. A mark of one piece, like the one for playing, is full.
 enum CrateIcon: String, CaseIterable {
     case play
     case pause
@@ -54,7 +55,7 @@ enum CrateIcon: String, CaseIterable {
     @MainActor private static let images: [CrateIcon: NSImage] = {
         var result: [CrateIcon: NSImage] = [:]
         for icon in allCases {
-            guard let url = Bundle.main.url(forResource: icon.rawValue + "-fill", withExtension: "svg", subdirectory: "Icons"),
+            guard let url = Bundle.main.url(forResource: icon.rawValue + "-tone", withExtension: "svg", subdirectory: "Icons"),
                   let image = NSImage(contentsOf: url) else { continue }
             image.isTemplate = true
             result[icon] = image
