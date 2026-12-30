@@ -35,6 +35,26 @@ struct FinderTests {
         let env = try codex.environment(["HOME":"/tmp", "EXAMPLE_SECRET":"sensitive", "ANTHROPIC_API_KEY":"unused"], path: "/bin")
         precondition(env["HOME"] == "/tmp" && env["EXAMPLE_SECRET"] == nil && env["ANTHROPIC_API_KEY"] == nil)
         precondition(codex.requestArguments().contains("forced_login_method=\"chatgpt\"") && !claude.requestArguments().contains("--bare"))
+        let file = URL(fileURLWithPath: "/tmp/picture.jpg"), dots = Data([1, 2, 3])
+        precondition(codex.requestArguments(picture: file).starts(with: ["exec", "--image", file.path, "--ignore-user-config"]) && codex.requestArguments(picture: file).last == "-")
+        precondition(codex.requestArguments()[1] == "--ignore-user-config" && !claude.requestArguments().contains("stream-json"))
+        let looking = claude.requestArguments(picture: file)
+        precondition(looking.contains("--input-format") && looking.contains("--verbose") && looking[looking.firstIndex(of: "--tools")! + 1].isEmpty && !looking.contains(file.path))
+        let line = try claude.requestInput("find\nit", picture: dots), plain = try (claude.requestInput("find", picture: nil), codex.requestInput("find", picture: dots))
+        let message = (try JSONSerialization.jsonObject(with: Data(line.utf8)) as! Object)["message"] as! Object, content = message["content"] as! [Object]
+        precondition(plain == ("find", "find") && line.split(separator: "\n").count == 1 && line.hasSuffix("\n"))
+        precondition((content[0]["source"] as? Object)?["data"] as? String == "AQID" && content[1]["text"] as? String == "find\nit")
+        let answered = try claude.reply(in: #"{"type":"system"}"# + "\n" + #"{"type":"result","is_error":false,"result":"{\"songs\":[]}"}"# + "\n", picture: true)
+        let untouched = try claude.reply(in: "{}", picture: false)
+        precondition(answered == #"{"songs":[]}"# && untouched == "{}")
+        for bad in ["", #"{"type":"system"}"#, #"{"type":"result","is_error":true,"result":"usage limit reached"}"#] {
+            refuses { _ = try claude.reply(in: bad, picture: true) }
+        }
+        // Claude Code reads such a message only from a pipe.
+        let shell = Engine(tools: Tools(), backend: "", root: URL(fileURLWithPath: NSTemporaryDirectory()), report: { _ in }), long = String(repeating: "x", count: 900_000)
+        let count = try shell.run("sh", ["-c", "[ -p /dev/stdin ] && wc -c"], input: long, piped: true, timeout: 10, executable: "/bin/sh")
+        let early = try shell.run("sh", ["-c", "echo done"], input: long, piped: true, timeout: 10, executable: "/bin/sh")
+        precondition(count.trimmingCharacters(in: .whitespacesAndNewlines) == "900000" && early == "done\n")
         precondition(Subscription.requestError("quota exceeded").message.contains("额度"))
         // The app's own reasons are recognized in both languages of the interface.
         for (reason, message) in [("已取消", "已取消"), ("Cancelled", "已取消"), ("codex 超时，请检查登录和网络连接", "超时"), ("codex timed out. Check your sign-in and connection.", "超时")] {

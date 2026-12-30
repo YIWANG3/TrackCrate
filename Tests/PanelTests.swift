@@ -461,9 +461,9 @@ struct PanelTests {
         precondition(leave(), "Conditions are being filled in")
         manager.collapseNotch()
         precondition(!manager.optionsExpanded && !leave())
-        model.options.evidence = "Music by Iris"
+        model.options.picture = try CluePicture(at: URL(fileURLWithPath: "docs/TrackCrate-Icons.png"))
         precondition(leave())
-        model.options.evidence = ""
+        model.options.picture = nil
         model.entries = [Entry(text: "offline", file: nil, failed: true)]
         precondition(leave(), "An error has to be seen")
         model.entries = []

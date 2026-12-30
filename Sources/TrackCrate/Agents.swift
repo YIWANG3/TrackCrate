@@ -81,7 +81,7 @@ struct AgentInstallation: Identifiable {
         if brokenLink { return L("命令链接失效 · 手动交接") }
         if !executable { return L("仅检测到应用 · 手动交接") }
         guard let policy = client.subscription else { return L("无法核实订阅通道 · 手动交接") }
-        return policy.supportsWeb ? L("文字与网页搜索") : L("仅文字")
+        return policy.supportsWeb ? L("文字、图片与网页搜索") : policy == .agy ? L("文字与图片") : L("文字")
     }
 }
 

@@ -2,9 +2,9 @@ import AppKit
 
 /// For agents that can't be called from here: the user carries the question over and brings the answer back.
 enum Handoff {
-    static func ask(provider: String, prompt: String) -> String? {
+    static func ask(provider: String, prompt: String, picture: Data?) -> String? {
         guard !Thread.isMainThread else { return nil }
-        return DispatchQueue.main.sync { HandoffDialog().present(provider, prompt) }
+        return DispatchQueue.main.sync { HandoffDialog(picture).present(provider, prompt) }
     }
 }
 
@@ -12,6 +12,16 @@ enum Handoff {
 /// editable when it is incomplete so that a long batch needn't be copied again.
 @MainActor private final class HandoffDialog: NSObject {
     private let question = NSTextView(), answer = NSTextView()
+    private let picture: Data?
+
+    init(_ picture: Data?) { self.picture = picture }
+
+    @objc private func copyPicture(_ sender: NSButton) {
+        guard let picture, let image = NSImage(data: picture) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+        sender.title = L("已复制")
+    }
 
     @objc private func copyPrompt(_ sender: NSButton) {
         NSPasteboard.general.clearContents()
@@ -28,7 +38,7 @@ enum Handoff {
         let alert = NSAlert()
         alert.messageText = provider
         alert.informativeText = L("复制提问到你选择的客户端，确认计费方式后自行发送。将完整 JSON 回复粘贴到下方。")
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 286))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: picture == nil ? 286 : 322))
         func add(_ text: NSTextView, y: CGFloat) {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: y, width: 440, height: 116))
             scroll.hasVerticalScroller = true
@@ -51,6 +61,14 @@ enum Handoff {
         let copy = NSButton(title: L("复制提问"), target: self, action: #selector(copyPrompt))
         copy.frame = NSRect(x: 332, y: 127, width: 108, height: 30)
         content.addSubview(copy)
+        if picture != nil {
+            let label = NSTextField(labelWithString: L("这次的提问带一张图片，请一起贴过去"))
+            label.frame = NSRect(x: 0, y: 296, width: 320, height: 20)
+            content.addSubview(label)
+            let send = NSButton(title: L("复制图片"), target: self, action: #selector(copyPicture))
+            send.frame = NSRect(x: 332, y: 290, width: 108, height: 30)
+            content.addSubview(send)
+        }
         let paste = NSButton(title: L("粘贴回复"), target: self, action: #selector(pasteReply))
         paste.frame = NSRect(x: 0, y: 127, width: 102, height: 30)
         content.addSubview(paste)

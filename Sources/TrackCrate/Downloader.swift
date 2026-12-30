@@ -232,9 +232,9 @@ struct SongResult: Identifiable {
     var agentTitle: String { backend.isEmpty ? L("选择 Agent") : agentName }
 
     var hasVideo: Bool { VideoSource(Discovery.from(note)) != nil || ShortLink.first(in: note).map(ShortLink.site) == .bilibili }
-    /// The song isn't named, but there are hints: a moment in a video, or text about it.
+    /// The song isn't named, but there are hints: a moment in a video, a picture, or text about it.
     var hasClues: Bool {
-        if !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if options.picture != nil { return true }
         guard hasVideo else { return false }
         if !options.position.isEmpty || Discovery.from(note).flatMap({ Discovery.timestamp($0.caption) }) != nil { return true }
         // A comment pasted below a video belongs to that video. Leave lists of
@@ -270,7 +270,7 @@ struct SongResult: Identifiable {
     }
     /// There is something to look for, or to choose from.
     var isReady: Bool {
-        isBatch || !playlist.isEmpty || !input.isEmpty || !options.references.isEmpty || !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isBatch || !playlist.isEmpty || !input.isEmpty || !options.references.isEmpty || options.picture != nil
     }
     /// Shared by the primary button and Return in the search editor.
     var canSubmit: Bool {
@@ -456,30 +456,28 @@ struct SongResult: Identifiable {
     }
 
     func removeImage() {
-        options.evidence = ""
+        options.picture = nil
         clueProblem = ""
         clear()
     }
 
-    /// Keep the locally recognized text separate from the main editor. A screenshot
-    /// of URLs or a list must never start a direct download or become a batch.
-    func readClues(_ text: @escaping () async throws -> String) {
+    /// The picture stays apart from the main editor. A screenshot of links or a list
+    /// must never start a direct download or become a batch.
+    func addPicture(_ picture: @escaping () async throws -> CluePicture) {
         readingJob?.cancel()
         reading = true
         clueProblem = ""
         readingJob = Task {
-            var found = "", problem = L("这张截图里没有读到文字。")
-            do { found = try await text() } catch { problem = error.localizedDescription }
+            var found: CluePicture?, problem = ""
+            do { found = try await picture() } catch { problem = error.localizedDescription }
             guard !Task.isCancelled else { return }
-            found = found.trimmingCharacters(in: .whitespacesAndNewlines)
-            if found.isEmpty {
-                clueProblem = problem
-            } else {
+            clueProblem = problem
+            if let found {
                 clear()
                 // Words that have been searched for already were about another song. A link or a song of the catalog
                 // is what the picture is about.
                 if input == searched && target == nil && !hasVideo && note.range(of: "://") == nil { note = "" }
-                options.evidence = found
+                options.picture = found
             }
             reading = false
         }
@@ -644,8 +642,7 @@ struct SongResult: Identifiable {
             openShortLinks(downloading: true) { [weak self] in self?.submit() }
         } else if !options.references.isEmpty {
             let references = options.references.map(\.display).joined(separator: "\n")
-            var clues: Object = ["references": references]
-            if !options.evidence.isEmpty { clues["evidence"] = SongClues.sanitized(options.evidence, limit: 1500) }
+            let clues: Object = ["references": references]
             clear()
             target = nil
             find(input, clues: clues)
@@ -673,8 +670,8 @@ struct SongResult: Identifiable {
     }
 
     private func find(_ text: String, asking: Bool?, clues: Object = [:], guessing: Bool = false, origin: Discovery?, with engine: Engine) async throws {
-        let target = target
-        let reading = try await Self.inBackground { try engine.interpret(text, asking: asking, clues: clues) }
+        let target = target, picture = options.picture?.data
+        let reading = try await Self.inBackground { try engine.interpret(text, asking: asking, clues: clues, picture: picture) }
         // A song that others should be like is none of them, whatever the reply says.
         let known = options.references.map { RecordingRanker.baseTitle($0.title) }
         let requests = reading.songs.filter { song in !known.contains { $0 == RecordingRanker.baseTitle(song.title ?? "") } }.map { song in
@@ -697,12 +694,12 @@ struct SongResult: Identifiable {
     }
 
     /// Find the song that is heard at some point of a video, or that is written about in the clues.
-    /// What a playlist or the video's own text already says needs no agent.
+    /// What a playlist or the video's own text already says needs no agent, but a picture is always looked at.
     private func identify() {
         var clues = SongClues(input)
+        let picture = options.picture
         // Without a video the field for the time isn't there, whatever was typed in it before.
         if hasVideo && !options.position.isEmpty { clues.position = options.position }
-        clues.evidence = [clues.evidence, options.evidence].filter { !$0.isEmpty }.joined(separator: "\n")
         run(L("正在核对线索…")) { [clues] engine in
             var clues = clues
             if let problem = clues.problem { throw Failure(problem) }
@@ -713,14 +710,14 @@ struct SongResult: Identifiable {
                     else { clues.video = try await source.read(engine: engine, at: clues.seconds) }
                 } catch {
                     try engine.cancellation.check()
-                    if clues.evidence.isEmpty && clues.question.isEmpty { throw Failure(L("读取失败，\(error.localizedDescription) 可以在输入框粘贴歌单或评论。")) }
+                    if picture == nil && clues.evidence.isEmpty && clues.question.isEmpty { throw Failure(L("读取失败，\(error.localizedDescription) 可以在输入框粘贴歌单或评论。")) }
                 }
                 try engine.cancellation.check()
             }
             if let problem = clues.problem { throw Failure(problem) }
             // The catalog already knows where this song came from.
             let target = self.target, origin = target == nil ? clues.origin : nil
-            if let song = clues.named {
+            if picture == nil, let song = clues.named {
                 try await self.search([SongResult(query: song, songs: [], browse: false, origin: origin, item: target?.item,
                                                   replacing: target?.replacing ?? false)], with: engine)
                 let time = clues.activeCue == nil ? nil : clues.seconds.map { L("视频 \(Discovery.clock($0)) 处") }
@@ -1577,12 +1574,11 @@ struct SongResult: Identifiable {
         } else if !playlist.isEmpty {
             let lines = selected.sorted().filter(playlist.indices.contains)
             keep(lines.map { Favorite.cue(playlist[$0], from: origin) }, lines: lines)
-        } else if hasVideo && !input.contains("\n") && (!options.position.isEmpty || !options.evidence.isEmpty) {
+        } else if hasVideo && !input.contains("\n") && !options.position.isEmpty {
             // What is known about the moment is saved with it.
             var clues = SongClues(input)
-            if !options.position.isEmpty { clues.position = options.position }
-            clues.evidence = options.evidence
-            if !options.position.isEmpty, Discovery.timestamp(options.position) == nil { return collectionError = clues.problem ?? "" }
+            clues.position = options.position
+            if Discovery.timestamp(options.position) == nil { return collectionError = clues.problem ?? "" }
             keep([clues.origin].compactMap { $0 }.map(Favorite.bookmark))
         } else {
             let rows = Bili.timedRows(note)

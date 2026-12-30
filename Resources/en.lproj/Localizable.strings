@@ -49,7 +49,7 @@
 "更多条件 · $1" = "Filters · $1";
 "更多条件" = "Filters";
 "收起条件" = "Hide filters";
-"选来源、版本或识别图中文字" = "Choose sources, versions or read text in an image";
+"选来源、版本或添加图片" = "Choose sources, versions or an image";
 "已展开" = "Expanded";
 "已收起" = "Collapsed";
 "正在停止…" = "Stopping…";
@@ -115,9 +115,11 @@
 "不要合集、串烧和循环播放的长视频" = "Exclude long compilations, medleys and loops";
 "参考" = "Clues";
 "添加图片" = "Add Image";
-"识别图中文字" = "Read Text in Image";
 "更换图片" = "Replace Image";
-"只在本机读图里的文字。画面本身不参与找歌，也不会发送" = "Only reads the words in it, on this Mac. The picture itself isn’t looked at or sent";
+"找歌时把图片发给 $1 看，使用订阅额度" = "Sends the image to $1 with your search, using your subscription";
+"找歌时把图片和提问一起交给 Agent" = "Goes to the agent together with the question";
+"图片" = "Image";
+"打不开这张图片。" = "Can’t open this image.";
 "移除参考曲 " = "Remove reference ";
 "时间点" = "Time";
 "视频里听到这首歌的时间点" = "When the song plays in the video";
@@ -376,7 +378,6 @@
 "按线索找歌" = "Find Song";
 "读取歌单" = "Read Playlist";
 "搜索" = "Search";
-"这张截图里没有读到文字。" = "No text found in this image.";
 "检查中…" = "Checking…";
 "检查失败" = "Check failed";
 "没有完成" = "Couldn’t finish";
@@ -507,6 +508,10 @@
 "支持 YouTube、B 站、抖音、TikTok 视频及 Spotify 单曲链接" = "Enter a YouTube, Bilibili, Douyin or TikTok video or Spotify song link";
 "正在请 " = "Asking ";
 " 找歌…" = " to find songs…";
+" 看图找歌…" = " to look at the image…";
+"$1 看不了图片。请换一个 Agent，或移除图片后输入线索。" = "$1 can’t look at images. Choose another agent, or remove the image and type a hint.";
+"这次的提问带一张图片，请一起贴过去" = "Paste the image along with this question";
+"复制图片" = "Copy Image";
 "请补充歌名、歌手或歌单评论" = "Add a title, artist or playlist comment";
 "搜索 " = "Search ";
 "没有 10 分钟以内的版本" = "No versions under 10 minutes";
@@ -624,8 +629,9 @@
 "命令链接失效 · 手动交接" = "Broken CLI link · Manual";
 "仅检测到应用 · 手动交接" = "App only · Manual";
 "无法核实订阅通道 · 手动交接" = "Subscription unverified · Manual";
-"文字与网页搜索" = "Text & web";
-"仅文字" = "Text only";
+"文字、图片与网页搜索" = "Text, images & web";
+"文字与图片" = "Text & images";
+"文字" = "Text";
 
 /* AgentSession */
 "Agent 会话已中断或协议不兼容。请检查客户端版本，或使用手动交接。" = "Agent disconnected or incompatible. Check its version or use manual mode.";

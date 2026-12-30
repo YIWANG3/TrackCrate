@@ -22,7 +22,7 @@
 | 14 | 播放 | `play.circle` | B 站视频链接 |
 | 15 | 找歌 | `magnifyingglass` | 找歌、曲库筛选、无匹配结果 |
 | 16 | 找歌 | `sparkles` | Agent 选择 |
-| 17 | 找歌 | `photo` | 识别图中文字、更换图片 |
+| 17 | 找歌 | `photo` | 添加图片、更换图片 |
 | 18 | 找歌 | `pencil` | 编辑歌单原文 |
 | 19 | 找歌 | `minus.circle` | 移除参考曲或图片 |
 | 20 | 找歌 | `chevron.down` | 下拉菜单、展开更多条件 |

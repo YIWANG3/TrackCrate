@@ -102,7 +102,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 | 来源 | YouTube、B 站和抖音，默认全选，会记住你的选择。YouTube 和 B 站直接搜。搜单曲时，支持网页搜索的 Agent 会自动接收搜索词去找抖音视频，使用订阅额度，首次搜索和切换 Agent 后都不再弹窗。取消勾选抖音即可停用网页搜歌。贴链接时不用选。 |
 | 版本 | 原版、现场、伴奏或翻唱。会加进搜索词，标题标明是这个版本的排在前面，其他版本排在后面，不会删掉。 |
 | 10 分钟内 | 去掉合集、串烧和循环播放的长视频。 |
-| 参考 | 点 **相似歌曲…** 从曲库选最多三首参考曲。点 **识别图中文字** 在本机读出截图里的字，作为线索和输入框里的描述一起交给 Agent。画面本身不参与找歌，原图不会发送，只有人物或图案的专辑封面请直接输入专辑名。输入框里已经搜过的文字会清掉，还没搜的会保留。点识别结果可以移除图片。 |
+| 参考 | 点 **相似歌曲…** 从曲库选最多三首参考曲。点 **添加图片** 传一张专辑封面、播放器截图、歌单截图或视频画面，找歌时 Agent 会看图，和输入框里的文字一起判断，两者说的不是一首歌时以文字为准。图片会发给所选的 Agent，发送前缩到长边 2000 像素以内，不带文件名和拍摄地点。只有人像的封面，Agent 会反问，在输入框补上歌手和专辑名就行，例如 `周杰伦 JAY`。输入框里已经搜过的文字会清掉，还没搜的会保留。点缩略图可以移除图片。 |
 | 时间点 | 输入视频链接后出现。填上听到歌的时间，例如 `03:42`，只找那一刻的歌。先读视频的简介、章节和评论，里面写了歌名就不用 Agent。点 **只记下** 时，时间点会一起保存。 |
 
 - 画面文字、评论或歌单直接粘贴到主输入框。按描述找歌时，Agent 只负责报歌名，版本来自勾选的平台。搜到的标题里没有这首歌名时，鼠标停在歌上会提示先试听。
@@ -116,7 +116,7 @@ This revision includes the [ranged download fix](https://github.com/jackwener/bi
 
 Choose an agent in the panel or **设置 → AI 与工具**. On launch and **重新检测**, TrackCrate looks for known commands and applications without launching them. A new installation starts with no agent selected. You can also choose **不使用 Agent**. The examples above use Codex.
 
-**检查登录** checks the selected client without sending a model prompt. Codex and Claude Code support both text and web searches. DeepSeek Harness, OpenCode, Antigravity CLI, GitHub Copilot CLI, Gemini CLI and Kiro CLI support text requests when the installed version can verify the account route. See the [client requirements and integration notes](docs/agents.zh-CN.md).
+**检查登录** checks the selected client without sending a model prompt. Codex and Claude Code support text, images and web searches. Antigravity CLI looks at images too, the others do when they say so. DeepSeek Harness, OpenCode, Antigravity CLI, GitHub Copilot CLI, Gemini CLI and Kiro CLI support text requests when the installed version can verify the account route. See the [client requirements and integration notes](docs/agents.zh-CN.md).
 
 TrackCrate checks again for each request. It has no API key field and never retries through a different account, client or paid API. Usage limits and any enabled extra credits are managed by the provider. The client may retain session history. Web searches run automatically for selected sources, including on first use and after switching to another supported agent.
 
@@ -135,7 +135,7 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 - For Douyin, preview and download use the same muted, temporary public player. When no supported media URL appears, TrackCrate checks public metadata with yt-dlp if installed. Login-required content can still be unavailable. No sign-in or browser data is used for any site. Filling in **时间点** for a video link reads its public text from Bilibili or YouTube. When other clues are insufficient, a short excerpt of nearby public captions may be included in the agent request.
 - For a single song, the selected web-capable agent automatically receives the search phrase and looks for videos on Douyin. This uses your subscription quota. Untick 抖音 under **更多条件 → 来源** to turn off web search.
 - Songs without tags or an artist are sent to the selected agent in the background, up to 40 in one request and 200 each time the app runs. The request holds their titles, artists, albums, the genres in their files, the channel that posted the video when no artist is known, and the names of tags in use. Notes, links and audio stay here. This uses your subscription quota. Turn it off with **自动识别艺人和标签** in the settings.
-- Other agent tasks start without a confirmation too: a description, clues for a song, or a playlist to check. They send your text, the names of reference songs you picked, and public text or search results about the videos in question. The main button names the agent before you press it, and **找法 → 直接搜索** keeps a description away from it. Screenshots, audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
+- Other agent tasks start without a confirmation too: a description, clues for a song, or a playlist to check. They send your text, the image you added, the names of reference songs you picked, and public text or search results about the videos in question. The main button names the agent before you press it, and **找法 → 直接搜索** keeps a description away from it. The image goes out as a smaller copy without its name or the place it was taken. Audio, notes and links from the catalog are never part of it. A playlist is searched first, then checked as a whole in one request. Input that needs an agent to read, such as prose or a link with a description, uses that request for interpretation, so its versions are not checked. Media operations contact the relevant media providers.
 
 ## Development
 

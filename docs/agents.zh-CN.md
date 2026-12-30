@@ -8,11 +8,11 @@
 
 | 客户端 | 账号检查和调用条件 | 功能 |
 | --- | --- | --- |
-| Codex | 用 ChatGPT 登录，命令行确认登录，执行时固定 ChatGPT 通道 | 文字、网页搜索 |
-| Claude Code | Claude 官方订阅登录，拒绝 API Key、第三方云和代理登录 | 文字、网页搜索 |
+| Codex | 用 ChatGPT 登录，命令行确认登录，执行时固定 ChatGPT 通道 | 文字、图片、网页搜索 |
+| Claude Code | Claude 官方订阅登录，拒绝 API Key、第三方云和代理登录 | 文字、图片、网页搜索 |
 | DeepSeek Harness（`dsh`） | [ACP 模式](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/acp-app/README.md) 必须列出 [DeepSeek 账号模型](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek-account/README.md)。只在本次会话选择 `deepseek-account`，并核对回执 | 文字 |
 | OpenCode | [登录列表](https://opencode.ai/docs/cli/commands/) 需返回唯一的 ChatGPT 或 GitHub Copilot OAuth 连接。通过[策略](https://opencode.ai/docs/policies/)限制提供商，核对会话选中的模型。旧版、混合凭据或无法区分凭据类型时停用 | 文字 |
-| Antigravity CLI（`agy`） | [官方 CLI](https://antigravity.google/docs/cli/reference/) 能报告账号额度并有余量。拒绝 Cloud 项目和自定义 API 模型，本次会话关闭额外积分 | 文字 |
+| Antigravity CLI（`agy`） | [官方 CLI](https://antigravity.google/docs/cli/reference/) 能报告账号额度并有余量。拒绝 Cloud 项目和自定义 API 模型，本次会话关闭额外积分 | 文字、图片 |
 | GitHub Copilot CLI | 通过 [SDK 的登录状态接口](https://github.com/github/copilot-sdk/blob/main/nodejs/src/client.ts) 确认用户或账号登录，拒绝自备提供商配置，再启动 [ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | 文字 |
 | Gemini CLI | 本机设置已选择 [Google 登录](https://geminicli.com/docs/get-started/authentication/)，无系统覆盖、相关环境文件或替代认证设置。会话使用[拒绝工具的策略](https://geminicli.com/docs/reference/policy-engine/) | 文字 |
 | Kiro CLI | `whoami` 能报告个人或组织登录，使用支持[非信任工作区](https://kiro.dev/docs/cli/acp/)的 V3 客户端 | 文字 |
@@ -22,6 +22,8 @@
 **费用和隐私**　TrackCrate 不保存账号令牌，也不提供模型 API Key 入口。客户端自行管理登录、历史记录、网络请求和账号额度。订阅本身可能允许超额计费，必要时在对应账号中关闭。
 
 搜索单曲时，支持网页搜索的客户端会自动收到搜索词，去找抖音视频，使用订阅额度。首次使用和切换客户端后都无需确认。在 **更多条件 → 来源** 取消勾选抖音即可关闭网页搜歌。只支持文字的客户端不能搜索抖音，仍可直接粘贴链接。TikTok 不经过 Agent，只提供去网页搜索的链接。描述找歌、按线索找歌和核对歌单也会直接发送，不再弹窗，每次提交最多调用一次。不想用 Agent 时，在 **找法** 里选 **直接搜索**。
+
+**图片**　在 **更多条件** 里添加图片后，每次找歌都会把它发给所选的客户端。发送的是缩到长边 2000 像素以内的 JPEG 副本，不带文件名和拍摄地点，本机的临时文件在请求结束后删除。Codex 用 `--image` 接收，Claude Code 用 `stream-json` 消息接收，其他客户端按 ACP 声明的 `promptCapabilities.image` 判断，没有声明就停下并提示换一个 Agent，不会发出提问。手动交接时点 **复制图片** 自己贴过去。Claude Code 和 Antigravity CLI 已用真实请求验证，Codex 只核对过官方源码里的参数。
 
 ## 实现与验证
 

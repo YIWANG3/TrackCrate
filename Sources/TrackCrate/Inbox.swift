@@ -371,7 +371,7 @@ struct Inbox: View {
             // Every part follows its own height, and the panel their sum.
             Growing {
                 VStack(spacing: 0) {
-                    if !listing && !lib.options.evidence.isEmpty { imageChip.transition(.opacity) }
+                    if !listing, let picture = lib.options.picture { imageChip(picture).transition(.opacity) }
                     if let target = lib.target {
                         TargetChip(target: target) { lib.dropTarget() }
                             .disabled(lib.working)
@@ -380,7 +380,7 @@ struct Inbox: View {
                             .transition(.opacity)
                     }
                 }
-                .moves(Motion.fade, with: lib.options.evidence.isEmpty)
+                .moves(Motion.fade, with: lib.options.picture == nil)
                 .moves(Motion.fade, with: lib.target == nil)
             }
             OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded && !listing)
@@ -447,19 +447,19 @@ struct Inbox: View {
         return kind + (lib.status.isEmpty && lib.tools.missing.isEmpty ? "" : " status")
     }
 
-    private var imageChip: some View {
+    private func imageChip(_ picture: CluePicture) -> some View {
         HStack {
             Button(action: lib.removeImage) {
                 HStack(spacing: 6) {
-                    Glyph(.image, size: 16)
-                    Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
+                    Image(decorative: picture.preview, scale: 1).resizable().scaledToFill()
+                        .frame(width: 18, height: 18).clipShape(.rect(cornerRadius: 4))
+                    Text(L("图片"))
                     Glyph(.remove, size: 13)
                 }
             }
             .buttonStyle(ChipStyle(selected: true))
             .accessibilityLabel(L("移除图片"))
-            .accessibilityValue(lib.options.evidence)
-            .help(lib.options.evidence)
+            .help(L("移除图片"))
             .disabled(lib.working || lib.reading)
             Spacer(minLength: 0)
         }
@@ -896,7 +896,7 @@ struct Inbox: View {
                 .padding(1)
                 .controlGlass()
                 .keyboardShortcut("j", modifiers: .command)
-                .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或识别图中文字")) + " (⌘J)")
+                .help((wm.optionsExpanded ? L("收起条件") : L("选来源、版本或添加图片")) + " (⌘J)")
                 .accessibilityValue(wm.optionsExpanded ? L("已展开") : L("已收起"))
             }
 

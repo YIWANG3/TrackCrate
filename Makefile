@@ -95,7 +95,7 @@ test-collection:
 
 test-finder:
 	mkdir -p .build
-	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift Finding.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift Tags.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift Tests/AgentTests.swift -o .build/finder-tests
+	swiftc $(FLAGS) $(addprefix Sources/TrackCrate/,Engine.swift Platforms.swift BiliCLI.swift Sites.swift $(AGENTS) Bilibili.swift Collection.swift Finding.swift CluePicture.swift VideoClues.swift RecordingRanker.swift CatalogFile.swift Tags.swift LocalTrack.swift) Tests/FinderTests.swift Tests/DiscoveryTests.swift Tests/AgentTests.swift -o .build/finder-tests
 	.build/finder-tests
 
 # Opt in to a real catalog run. No media or model requests.
