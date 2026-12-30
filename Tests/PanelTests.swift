@@ -488,6 +488,95 @@ struct PanelTests {
         checkLinks()
         if model.tools.find("ffmpeg") != nil { try checkSites(settings: settings) }
         if model.tools.find("ffmpeg") != nil { try testPlayer(folder: folder, tools: model.tools) }
+        if model.tools.find("ffmpeg") != nil { try testPieces(folder: folder, tools: model.tools) }
+    }
+
+    /// A server like Bilibili's: it wants to know the page, and only hands out small parts of a file.
+    @MainActor static func testPieces(folder: URL, tools: Tools) throws {
+        let engine = Engine(tools: tools, backend: "", root: folder, report: { _ in })
+        let sound = folder.appendingPathComponent("pieces.m4s"), log = folder.appendingPathComponent("pieces.log")
+        _ = try engine.run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=90:a=0.1", "-c:a", "aac", "-b:a", "128k",
+                                      "-frag_duration", "5000000", "-movflags", "+dash+global_sidx", "-f", "mp4", sound.path])
+        let whole = try Data(contentsOf: sound), place = URL(string: "https://h/a.m4s?x=1,2&y=%22")!
+        let list = PieceList(whole.prefix(PieceList.head), of: place)!
+        let rows = list.text.components(separatedBy: "\n")
+        let pieces = rows.filter { $0.hasPrefix("#EXT-X-BYTERANGE:") }.map { $0.dropFirst(17).split(separator: "@").compactMap { Int($0) } }
+        precondition(pieces.count > 15 && rows.count { $0 == place.absoluteString } == pieces.count && rows.contains("#EXT-X-TARGETDURATION:6"), list.text)
+        precondition(zip(pieces, pieces.dropFirst()).allSatisfy { $0[0] + $0[1] == $1[1] }, "One follows the other")
+        precondition(pieces.allSatisfy { whole[($0[1] + 4)..<($0[1] + 8)] == Data("moof".utf8) }, "Each begins where a piece begins")
+        let seconds = rows.filter { $0.hasPrefix("#EXTINF:") }.compactMap { Double($0.dropFirst(8).dropLast()) }.reduce(0, +)
+        precondition(abs(seconds - 90) < 0.2 && pieces.last![0] + pieces.last![1] <= whole.count)
+        for broken in [Data(), Data("not a sound".utf8), Data(whole.prefix(40)), Data(whole.prefix(760)), try Data(contentsOf: folder.appendingPathComponent("stream.m4a"))] {
+            precondition(PieceList(broken.prefix(PieceList.head), of: place) == nil, "\(broken.count)")
+        }
+
+        let server = Process(), output = Pipe()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        server.arguments = ["python3", "-I", "-c", """
+        import http.server, re, sys
+        sound = open(sys.argv[1], "rb").read()
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def do_GET(self):
+                part = re.fullmatch(r"bytes=(\\d+)-(\\d+)", self.headers.get("Range", ""))
+                fine = part and self.headers.get("Referer") == "https://page/" and int(part[2]) - int(part[1]) < 300000
+                with open(sys.argv[2], "a") as log: log.write(("fine " if fine else "refused ") + self.headers.get("Range", "-") + "\\n")
+                body = sound[int(part[1]):int(part[2]) + 1] if fine else b""
+                self.send_response(206 if fine else 403)
+                if fine: self.send_header("Content-Range", f"bytes {part[1]}-{int(part[1]) + len(body) - 1}/{len(sound)}")
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, *rest): pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        print(server.server_port, flush=True)
+        server.serve_forever()
+        """, sound.path, log.path]
+        server.standardOutput = output
+        try server.run()
+        defer { server.terminate() }
+        let port = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        func asked() -> [String] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+
+        let player = Player(silent: true)
+        defer { player.stop() }
+        player.resolve = { video in
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(video.id).m4s")!)
+            request.setValue("https://page/", forHTTPHeaderField: "Referer")
+            return [request]
+        }
+        func wait(_ label: String, until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            precondition(done(), "\(label) \(player.error ?? "") \(asked())")
+        }
+        let tune = Tune(source: .video(Video(.bilibili, "BV1gb4y127eg")!), title: "Long", seconds: 90)
+        player.toggle(tune)
+        wait("plays piece by piece") { player.state(of: tune.source) == .playing && player.clock.time > 0 }
+        precondition(player.clock.length == 90 && player.error == nil && asked().allSatisfy { $0.hasPrefix("fine") }, "\(asked())")
+        player.seek(to: 70)
+        wait("goes on from any place") { player.state(of: tune.source) == .playing && player.clock.time > 70.2 }
+        player.toggle()
+        precondition(player.state(of: tune.source) == .paused)
+        player.toggle()
+        player.seek(to: 89)
+        wait("ends") { player.tune == nil }
+        precondition(player.error == nil)
+        // A pause while the table is still being read stays a pause.
+        player.toggle(tune)
+        player.toggle()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        precondition(player.state(of: tune.source) == .paused && !player.loading && player.clock.time == 0)
+        player.toggle()
+        wait("starts after all") { player.clock.time > 0 }
+        player.stop()
+        // Without the table it is opened as before, which this server refuses.
+        player.pieces = { _ in nil }
+        player.toggle(tune)
+        wait("refused") { player.error != nil }
+        precondition(player.tune == nil && asked().contains { $0.hasPrefix("refused") })
+        print("PASS: long sounds from Bilibili play piece by piece, from any place")
     }
 
     /// Silent files and a muted player, also when the machine has speakers.

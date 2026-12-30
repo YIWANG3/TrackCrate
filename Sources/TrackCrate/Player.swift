@@ -66,6 +66,8 @@ struct Tune: Hashable {
     var resolve: (Video) async throws -> [URLRequest] = { _ in throw Failure(L("无法试听")) }
     /// Puts a file in a container the system plays with exact times. nil when it can't.
     var convert: (URL) async -> URL? = { _ in nil }
+    /// The table at the beginning of a file on Bilibili, to fetch it piece by piece.
+    var pieces: (URLRequest) async -> PieceList? = PieceList.read
 
     /// The list a song of the catalog was chosen from, and the order it is played in.
     private var queue = [Tune](), line = [Tune]()
@@ -74,6 +76,8 @@ struct Tune: Hashable {
     private var watching = Set<AnyCancellable>()
     private var ticker: Any?
     private var temporary: URL?
+    /// What the current item asks for its pieces. The system doesn't hold on to it.
+    private var list: PieceList?
     /// How long a file or stream may take to open.
     var patience = 12.0
     /// Links stay valid for some hours.
@@ -221,6 +225,7 @@ struct Tune: Hashable {
         watching = []
         engine.pause()
         engine.replaceCurrentItem(with: nil)
+        list = nil
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         temporary = nil
         loading = false
@@ -277,16 +282,26 @@ struct Tune: Hashable {
     }
 
     private func open(_ request: URLRequest, for tune: Tune) {
-        // Some servers only answer when they are told which page plays the file.
-        let headers = request.allHTTPHeaderFields ?? [:]
-        let item = AVPlayerItem(asset: AVURLAsset(url: request.url!, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]))
         watching = []
         opened = false
         seeking = false
         opening = Task {
+            var found: PieceList?
+            if case .video(let video) = tune.source, video.site == .bilibili { found = await pieces(request) }
+            guard !Task.isCancelled else { return }
+            list = found
+            // Some servers only answer when they are told which page plays the file.
+            let headers = request.allHTTPHeaderFields ?? [:]
+            let item = AVPlayerItem(asset: found?.asset(headers: headers) ?? AVURLAsset(url: request.url!, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]))
+            watch(item, for: tune)
+            engine.replaceCurrentItem(with: item)
+            if playing { engine.play() } else { loading = false }
             try? await Task.sleep(for: .seconds(patience))
             if !Task.isCancelled, engine.currentItem === item, item.status != .readyToPlay { lose(tune) }
         }
+    }
+
+    private func watch(_ item: AVPlayerItem, for tune: Tune) {
         // Some of YouTube's audio files claim to be twice as long as they are.
         if case .video(let video) = tune.source, video.site == .youtube, let seconds = tune.seconds { item.forwardPlaybackEndTime = CMTime(seconds: seconds, preferredTimescale: 600) }
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak item] status in
@@ -318,8 +333,6 @@ struct Tune: Hashable {
         center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.lose(tune)
         }.store(in: &watching)
-        engine.replaceCurrentItem(with: item)
-        if playing { engine.play() } else { loading = false }
     }
 
     private func again() {
