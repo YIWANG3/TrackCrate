@@ -299,7 +299,7 @@ struct WidthHandle: View {
                     width = limited(from + (leading ? 1 : -1) * drag.translation.width)
                 }
                 .onEnded { _ in start = nil })
-            .help("拖动调整宽度，双击恢复")
+            .help(L("拖动调整宽度，双击恢复"))
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(width))")

@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "TrackCrate · 保存音轨",
+  "default_locale": "en",
+  "name": "__MSG_extensionName__",
   "version": "0.1.0",
-  "description": "在 B 站、YouTube、抖音和 TikTok 点击一次，将有权保存的视频音轨存进这台 Mac 的 TrackCrate 曲库。",
+  "description": "__MSG_extensionDescription__",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyuKsKLhR097fBIWHyXoEt3MlMXe9q8CAWBU12z62dgwRGvez6ck+0ZAGKFO1MDOsHuQs3T+0ftxSHOL83g0/ism67e1G6xtr1YHojf/zwBfWnj+n8fx+MBRCHPjr/0u6DJVd69Epk0oJjgkY6TsIczjwjeI70OwEPWZKZIG1aWsA9IQ77MmbPpDtx1N6xDiWAUiwHZICFCtVjCA9XBDDP4mOg8BYjingYFId8wDSVg1nVV0eBOfAdAUIMnM2xOKhSSCEVUSQIMv3g9tzoefkxC4hwrA3ShSq/UnLj/u28/36VlXVjCBqG4KN8GILmfsJbnfRAAwSwZlYi989wlTAywIDAQAB",
   "permissions": ["activeTab", "scripting", "nativeMessaging"],
   "icons": { "16": "icon16.png", "32": "icon32.png", "64": "icon64.png", "128": "icon128.png" },
   "action": {
-    "default_title": "用 TrackCrate 保存当前视频的音轨",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": { "16": "icon16.png", "32": "icon32.png", "64": "icon64.png" }
   },
   "commands": {

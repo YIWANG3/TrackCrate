@@ -68,6 +68,9 @@ import Darwin
         precondition(config["allowed_origins"] as? [String] == [BrowserRegistration.origin])
         precondition(config["path"] as? String == Bundle.main.executableURL?.path)
         precondition(fm.fileExists(atPath: registration.folder.appendingPathComponent("background.js").path))
+        for locale in ["zh_CN", "en"] {
+            precondition(fm.fileExists(atPath: registration.folder.appendingPathComponent("_locales/\(locale)/messages.json").path))
+        }
         let endpoint = inMemory ? nil : path
         let targets = [Video(.youtube, "vid0001___0")!, Video(.bilibili, "BV1gb4y127eg")!,
                        Video(.tiktok, "7369787872284511493")!, Video(.douyin, "7540627736889691431")!]

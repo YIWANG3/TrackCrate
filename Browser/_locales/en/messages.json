@@ -1,0 +1,62 @@
+{
+  "unsupported": {
+    "message": "Open a YouTube, Bilibili, Douyin or TikTok video"
+  },
+  "detail": {
+    "message": "Open the video page and try again"
+  },
+  "invalid": {
+    "message": "Video not found. Open the video page."
+  },
+  "multipart": {
+    "message": "Paste the link into TrackCrate to select individual parts"
+  },
+  "offline": {
+    "message": "Enable the Chrome extension in TrackCrate Settings → General"
+  },
+  "connecting": {
+    "message": "Connecting to TrackCrate"
+  },
+  "catalog": {
+    "message": "Check the current library in TrackCrate"
+  },
+  "queued": {
+    "message": "Added to downloads"
+  },
+  "running": {
+    "message": "Downloading audio"
+  },
+  "existing": {
+    "message": "Already in your library"
+  },
+  "completed": {
+    "message": "Saved to your library"
+  },
+  "cancelled": {
+    "message": "Download cancelled"
+  },
+  "noAudio": {
+    "message": "This video has no audio"
+  },
+  "unknown": {
+    "message": "Check progress in TrackCrate"
+  },
+  "failed": {
+    "message": "Download failed. See TrackCrate for details."
+  },
+  "bilibili": {
+    "message": "Bilibili"
+  },
+  "douyin": {
+    "message": "Douyin"
+  },
+  "extensionName": {
+    "message": "TrackCrate · Save Audio"
+  },
+  "extensionDescription": {
+    "message": "Save audio you have permission to download from YouTube, Bilibili, Douyin and TikTok to TrackCrate on this Mac."
+  },
+  "actionTitle": {
+    "message": "Save audio to TrackCrate"
+  }
+}

@@ -1,24 +1,8 @@
 import { pageTarget, currentCard, feedTarget } from "./capture.mjs"
 import { showToast } from "./feedback.mjs"
 
-const labels = { youtube: "YouTube", bilibili: "B 站", douyin: "抖音", tiktok: "TikTok" }
-const messages = {
-  unsupported: "请打开 B 站、YouTube、抖音或 TikTok 视频",
-  detail: "请打开一条视频的详情页再试",
-  invalid: "没有识别到视频，请打开视频详情页",
-  multipart: "暂不支持 B 站多分 P 视频",
-  offline: "请在 TrackCrate 的「设置 → 通用」开启 Chrome 扩展",
-  connecting: "正在连接 TrackCrate",
-  catalog: "请先在 TrackCrate 检查当前曲库",
-  queued: "已加入下载队列",
-  running: "正在下载音轨",
-  existing: "音轨已在曲库中",
-  completed: "音轨已存入曲库",
-  cancelled: "已取消下载",
-  noAudio: "这个视频没有音轨",
-  unknown: "已提交，请在 TrackCrate 查看进度",
-  failed: "下载失败，请在 TrackCrate 查看原因"
-}
+const messageFor = key => chrome.i18n.getMessage(key) || chrome.i18n.getMessage("failed")
+const labels = { youtube: "YouTube", bilibili: messageFor("bilibili"), douyin: messageFor("douyin"), tiktok: "TikTok" }
 const active = new Map()
 const ignore = () => {} // A tab may close or lose its activeTab grant during a download.
 
@@ -40,7 +24,7 @@ function report(request, state, detail) {
   clearTimeout(request.timer)
   const busy = state === "queued" || state === "running" || state === "connecting"
   const ok = state === "completed" || state === "existing"
-  const message = detail || messages[state] || messages.failed
+  const message = detail || messageFor(state)
   const kind = busy ? "busy" : ok ? "ok" : "error"
   chrome.action.setBadgeBackgroundColor({ tabId, color: busy || ok ? "#282828" : "#AC492B" }).catch(ignore)
   chrome.action.setBadgeText({ tabId, text: busy ? "…" : ok ? "✓" : "!" }).catch(ignore)

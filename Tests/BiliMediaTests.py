@@ -169,6 +169,34 @@ class MediaTest(unittest.TestCase):
             finally:
                 os.chdir(original)
 
+    def test_selected_parts_reuse_individual_cids(self):
+        pages = [{"page": n, "part": f"  Part  {n} ", "cid": 100+n, "duration": n*10} for n in range(1, 6)]
+        info = dict(INFO, pages=pages, cid=999)
+        original = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(media.client, "get_video_info", AsyncMock(return_value=info)) as lookup, \
+                patch.object(media.client.video.Video, "get_download_url", AsyncMock(return_value=DASH)) as play, \
+                patch.object(media, "download", AsyncMock(side_effect=lambda urls, path: Path(path).write_bytes(b"fixture"))):
+            os.chdir(directory)
+            try:
+                cached = asyncio.run(media.handle("info", BV, 1))
+                for n in (1, 5):
+                    for action in ("streams", "audio"):
+                        result = asyncio.run(media.handle(action, BV, 1, cached, part=n))
+                        play.assert_awaited_with(page_index=n-1, cid=100+n)
+                        self.assertEqual(result["id"], f"{BV}-p{n}")
+                    self.assertEqual((result["title"], result["duration"]), (f"Part {n}", n*10))
+                for n in (None, 0, -1, 6, True):
+                    with self.assertRaises(ValueError):
+                        asyncio.run(media.handle("streams", BV, 1, cached, part=n))
+                for bad in [[pages[0], pages[0]], [dict(pages[0], cid=None), pages[1]]]:
+                    with self.assertRaises(ValueError):
+                        asyncio.run(media.handle("audio", BV, 1, dict(cached, pages=bad), part=1))
+                lookup.assert_awaited_once_with(BV)
+                self.assertEqual(play.await_count, 4)
+            finally:
+                os.chdir(original)
+
     def test_parts_and_mismatched_ids(self):
         for info in [dict(INFO, bvid="BV12g4y137UA"), dict(INFO, pages=[{}, {}])]:
             with patch.object(media.client, "get_video_info", AsyncMock(return_value=info)), \

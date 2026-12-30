@@ -91,7 +91,7 @@ extension Discovery {
     var timelineLabel: String {
         let name = SongClues.sanitized(Bili.query(caption.replacingOccurrences(of: "：", with: ":")), limit: 130)
         guard let seconds else { return name }
-        return "视频 \(Self.clock(seconds)) 起 · \(name)"
+        return L("视频 \(Self.clock(seconds)) 起 · \(name)")
     }
 }
 
@@ -162,10 +162,10 @@ struct SongClues: Equatable {
     /// Why nothing can be looked up with these clues.
     var problem: String? {
         if !position.isEmpty && position.trimmingCharacters(in: .whitespaces).wholeMatch(of: /(?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d/) == nil {
-            return "时间点格式应为 03:42 或 01:03:42。"
+            return L("时间点格式应为 03:42 或 01:03:42。")
         }
-        if outsideVideo { return "时间点超出这一段视频的时长，请检查分 P 和时间。" }
-        if seconds == nil && cues.count > 1 { return "这里有多首歌，请填上听到它的时间点。" }
+        if outsideVideo { return L("时间点超出这一段视频的时长，请检查分 P 和时间。") }
+        if seconds == nil && cues.count > 1 { return L("这里有多首歌，请填上听到它的时间点。") }
         return nil
     }
 
@@ -200,14 +200,14 @@ struct SongClues: Equatable {
                 sections.append(String(video.captions.joined(separator: "\n").prefix(620)))
             }
         }
-        if let other = conflictingCue { sections.append("同一时间还有另一条标注 · " + other.timelineLabel) }
+        if let other = conflictingCue { sections.append(L("同一时间还有另一条标注 · ") + other.timelineLabel) }
         if let cue = activeCue {
             let rows = cues
             let index = rows.firstIndex(of: cue) ?? 0
-            if !manualCues.isEmpty { sections.append("手动提供的时间轴") }
-            if index > 0 { sections.append("上一条 · " + rows[index - 1].timelineLabel) }
-            sections.append("当前片段 · " + cue.timelineLabel)
-            if index + 1 < rows.count { sections.append("下一条 · " + rows[index + 1].timelineLabel) }
+            if !manualCues.isEmpty { sections.append(L("手动提供的时间轴")) }
+            if index > 0 { sections.append(L("上一条 · ") + rows[index - 1].timelineLabel) }
+            sections.append(L("当前片段 · ") + cue.timelineLabel)
+            if index + 1 < rows.count { sections.append(L("下一条 · ") + rows[index + 1].timelineLabel) }
             sections += evidence.components(separatedBy: .newlines).filter { Discovery.timestamp($0) == nil }
         } else {
             sections += evidence.components(separatedBy: .newlines).filter { Discovery.timestamp($0) == nil }

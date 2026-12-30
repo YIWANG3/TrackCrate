@@ -52,17 +52,19 @@ extension Engine {
 
     enum BiliAction: String { case info, audio, streams, frames, comments, subtitles }
 
-    func bili(_ action: BiliAction, _ id: String, page: Int = 1, in folder: URL? = nil) throws -> Object {
+    func bili(_ action: BiliAction, _ id: String, page: Int = 1, part: Int? = nil, in folder: URL? = nil) throws -> Object {
         try cancellation.check()
-        guard Video(.bilibili, id) != nil else { throw Failure("BV 号无效") }
+        guard let video = Video(.bilibili, id, part: part) else { throw Failure(L("BV 号或分 P 无效")) }
         let cached = session.biliInfo(id)
         if action == .info, let cached { return cached }
         let reuse = action == .audio || action == .streams || action == .frames
         let input = try (reuse ? cached : nil).map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) } ?? ""
         return try session.perform(.bilibili) {
-            let output = try biliCommand([action.rawValue, id, String(page)], input: input,
+            let args = [action.rawValue, id, String(page)] + (part.map { [String($0)] } ?? [])
+            let output = try biliCommand(args, input: input,
                                          timeout: action == .audio || action == .frames ? 600 : 18, in: folder)
             guard let info = output as? Object, info["bvid"] as? String == id else { throw SiteFailure(reason: .invalid) }
+            if part != nil, info["id"] as? String != video.key { throw SiteFailure(reason: .invalid) }
             if let details = action == .info ? info : info["info"] as? Object, details["bvid"] as? String == id {
                 session.rememberBili(id, details)
             }

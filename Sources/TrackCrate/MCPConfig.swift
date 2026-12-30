@@ -3,8 +3,8 @@ import Foundation
 /// Edit just the server entry. Re-encoding a whole client settings file would
 /// discard JSONC comments and could change unrelated values or formatting.
 struct MCPConfig {
-    static let invalid = Failure("无法安全修改配置，请检查文件格式或手动配置。")
-    static let conflict = Failure("已有其他同名配置，已保留原文件。")
+    static let invalid = Failure(L("无法安全修改配置，请检查文件格式或手动配置。"))
+    static let conflict = Failure(L("已有其他同名配置，已保留原文件。"))
     private let source: [UInt8]
     private let root: Object
     private let section: String

@@ -61,7 +61,7 @@ struct MCPClient: Identifiable {
             let custom = codexHome ?? (directory == home ? ProcessInfo.processInfo.environment["CODEX_HOME"] : nil)
             let folder = custom.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? ".codex"
             add("Codex", folder + "/config.toml", .codex(cli, home:directory))
-        } else if app("Codex") { add("Codex", "", .manual("请安装 Codex CLI 后重新检测")) }
+        } else if app("Codex") { add("Codex", "", .manual(L("请安装 Codex CLI 后重新检测"))) }
         if tools.find("claude") != nil { add("Claude Code", ".claude.json", .stdio) }
         if app("Claude") { add("Claude Desktop", "Library/Application Support/Claude/claude_desktop_config.json") }
         if app("Visual Studio Code") || tools.find("code") != nil { add("VS Code", "Library/Application Support/Code/User/mcp.json", .code) }
@@ -83,9 +83,9 @@ struct MCPClient: Identifiable {
         if found("codebuddy") {
             add("CodeBuddy Code",path([".codebuddy/.mcp.json",".codebuddy/mcp.json",".codebuddy.json"]))
         }
-        if found("workbuddy") { add("WorkBuddy", "", .manual("请在客户端的连接器设置中导入本地配置")) }
-        if found("dsh") { add("DeepSeek Harness", "", .manual("请在客户端的 MCP 设置中添加本地命令")) }
-        if found("grokbot") { add("Grok Bot", "", .manual("命令运行在云端，无法直接访问这台 Mac")) }
+        if found("workbuddy") { add("WorkBuddy", "", .manual(L("请在客户端的连接器设置中导入本地配置"))) }
+        if found("dsh") { add("DeepSeek Harness", "", .manual(L("请在客户端的 MCP 设置中添加本地命令"))) }
+        if found("grokbot") { add("Grok Bot", "", .manual(L("命令运行在云端，无法直接访问这台 Mac"))) }
         return clients
     }
 
@@ -167,7 +167,7 @@ struct MCPClient: Identifiable {
         let writer = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         try writer.write(contentsOf:data)
         try writer.close()
-        guard try read() == original else { throw Failure("配置已被其他程序更改，请重新检测。") }
+        guard try read() == original else { throw Failure(L("配置已被其他程序更改，请重新检测。")) }
         if original == nil {
             guard link(temp.path,file.path) == 0 else { throw MCPConfig.invalid }
         } else if rename(temp.path,file.path) != 0 { throw MCPConfig.invalid }
@@ -199,9 +199,9 @@ struct MCPClient: Identifiable {
                   config["command"] as? String == command, config["args"] as? [String] == ["--mcp"],
                   try inspect() else { throw MCPConfig.conflict }
         }
-        guard try read() == original else { throw Failure("配置已被其他程序更改，请重新检测。") }
+        guard try read() == original else { throw Failure(L("配置已被其他程序更改，请重新检测。")) }
         do { _ = try run(install ? ["add","trackcrate","--",command,"--mcp"] : ["remove","trackcrate"]) }
-        catch { throw Failure("Codex 配置失败，请确认 CLI 支持 codex mcp 命令。") }
+        catch { throw Failure(L("Codex 配置失败，请确认 CLI 支持 codex mcp 命令。")) }
         guard try inspect() == install else { throw MCPConfig.invalid }
     }
 }

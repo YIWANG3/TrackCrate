@@ -18,23 +18,23 @@ enum MCPTool: String, CaseIterable {
     var destructive: Bool { self == .remove || self == .delete }
     var title: String {
         switch self {
-        case .searchMusic: "在线搜索歌曲"
-        case .searchLibrary: "搜索当前曲库"
-        case .getTrack: "查询曲目"
-        case .download: "加入下载队列"
-        case .status: "查看下载队列"
-        case .cancel: "取消下载"
-        case .save: "收藏曲目"
-        case .update: "编辑曲目"
-        case .remove: "从曲库移除曲目（保留文件）"
-        case .lists: "列出歌单"
-        case .playlist: "查看歌单"
-        case .create: "创建歌单"
-        case .rename: "重命名歌单"
-        case .delete: "删除歌单（保留曲目）"
-        case .add: "向歌单添加曲目"
-        case .take: "从歌单移除曲目"
-        case .move: "调整歌单顺序"
+        case .searchMusic: L("在线搜索歌曲")
+        case .searchLibrary: L("搜索当前曲库")
+        case .getTrack: L("查询曲目")
+        case .download: L("加入下载队列")
+        case .status: L("查看下载队列")
+        case .cancel: L("取消下载")
+        case .save: L("收藏曲目")
+        case .update: L("编辑曲目")
+        case .remove: L("从曲库移除曲目（保留文件）")
+        case .lists: L("列出歌单")
+        case .playlist: L("查看歌单")
+        case .create: L("创建歌单")
+        case .rename: L("重命名歌单")
+        case .delete: L("删除歌单（保留曲目）")
+        case .add: L("向歌单添加曲目")
+        case .take: L("从歌单移除曲目")
+        case .move: L("调整歌单顺序")
         }
     }
 
@@ -51,23 +51,23 @@ enum MCPTool: String, CaseIterable {
     private var spec: Spec {
         let page = ["offset", "limit"]
         switch self {
-        case .searchMusic: return Spec("按歌名或歌手搜索 YouTube、B 站，返回候选链接，不调用 AI。", ["query"], ["site","limit"])
-        case .searchLibrary: return Spec("按关键词搜索当前曲库，留空列出全部。", [], ["query"] + page)
-        case .getTrack: return Spec("查询曲目资料、所属歌单和下载状态。", ["track_id"])
-        case .download: return Spec("仅下载有权保存的内容。提供一个候选视频 url 或已有音源的 track_id，二选一。返回任务 ID，随后调用 download_status。", [], ["url","track_id"])
-        case .status: return Spec("查询任务进度和结果，省略 job_id 时列出 App、浏览器与 MCP 的最近任务。", [], ["job_id"] + page)
-        case .cancel: return Spec("取消指定任务，保留已完成的文件。", ["job_id"])
-        case .save: return Spec("收藏一首歌，可选视频链接，不下载。", ["title"], ["artist","album","url"])
-        case .update: return Spec("更新指定字段，未提供的字段不变。", ["track_id"], ["title","artist","album","note"])
-        case .remove: return Spec("移除曲库记录及其歌单引用，不删除本地文件。", ["track_id"])
-        case .lists: return Spec("列出歌单及曲目数量。", [], page)
-        case .playlist: return Spec("按顺序列出歌单中的曲目。", ["playlist_id"], page)
-        case .create: return Spec("创建歌单，可指定初始曲目。", ["name"], ["track_ids"])
-        case .rename: return Spec("修改歌单名称。", ["playlist_id","name"])
-        case .delete: return Spec("删除歌单，保留全部曲目。", ["playlist_id"])
-        case .add: return Spec("按给定顺序追加已有曲目，自动去重。", ["playlist_id","track_ids"])
-        case .take: return Spec("移除歌单里的曲目，保留曲库记录。", ["playlist_id","track_ids"])
-        case .move: return Spec("把曲目移至 before_id 前方，省略则移至末尾。", ["playlist_id","track_ids"], ["before_id"])
+        case .searchMusic: return Spec(L("按歌名或歌手搜索 YouTube、B 站，返回候选链接，不调用 AI。"), ["query"], ["site","limit"])
+        case .searchLibrary: return Spec(L("按关键词搜索当前曲库，留空列出全部。"), [], ["query"] + page)
+        case .getTrack: return Spec(L("查询曲目资料、所属歌单和下载状态。"), ["track_id"])
+        case .download: return Spec(L("仅下载有权保存的内容。提供一个候选视频 url 或已有音源的 track_id，二选一。返回任务 ID，随后调用 download_status。"), [], ["url","track_id"])
+        case .status: return Spec(L("查询任务进度和结果，省略 job_id 时列出 App、浏览器与 MCP 的最近任务。"), [], ["job_id"] + page)
+        case .cancel: return Spec(L("取消指定任务，保留已完成的文件。"), ["job_id"])
+        case .save: return Spec(L("收藏一首歌，可选视频链接，不下载。"), ["title"], ["artist","album","url"])
+        case .update: return Spec(L("更新指定字段，未提供的字段不变。"), ["track_id"], ["title","artist","album","note"])
+        case .remove: return Spec(L("移除曲库记录及其歌单引用，不删除本地文件。"), ["track_id"])
+        case .lists: return Spec(L("列出歌单及曲目数量。"), [], page)
+        case .playlist: return Spec(L("按顺序列出歌单中的曲目。"), ["playlist_id"], page)
+        case .create: return Spec(L("创建歌单，可指定初始曲目。"), ["name"], ["track_ids"])
+        case .rename: return Spec(L("修改歌单名称。"), ["playlist_id","name"])
+        case .delete: return Spec(L("删除歌单，保留全部曲目。"), ["playlist_id"])
+        case .add: return Spec(L("按给定顺序追加已有曲目，自动去重。"), ["playlist_id","track_ids"])
+        case .take: return Spec(L("移除歌单里的曲目，保留曲库记录。"), ["playlist_id","track_ids"])
+        case .move: return Spec(L("把曲目移至 before_id 前方，省略则移至末尾。"), ["playlist_id","track_ids"], ["before_id"])
         }
     }
 
@@ -77,7 +77,7 @@ enum MCPTool: String, CaseIterable {
         case "limit": return ["type":"integer","minimum":1,"maximum":self == .searchMusic ? 20 : 100]
         case "offset": return ["type":"integer","minimum":0,"maximum":10_000_000]
         case "track_ids": return ["type":"array","items":["type":"string","format":"uuid"],"minItems":1,"maxItems":100,"uniqueItems":true]
-        case "url": return ["type":"string","format":"uri","maxLength":2048,"description":"YouTube、B 站、抖音或 TikTok 的完整视频链接"]
+        case "url": return ["type":"string","format":"uri","maxLength":2048,"description":L("YouTube、B 站、抖音或 TikTok 的完整视频链接")]
         case "track_id","job_id","playlist_id","before_id": return ["type":"string","format":"uuid"]
         default:
             let empty = key == "artist" || key == "album" || key == "note" || key == "query" && self == .searchLibrary
@@ -95,7 +95,7 @@ enum MCPTool: String, CaseIterable {
     }
 
     func validate(_ args: Object) throws {
-        let bad = Failure("参数不符合 \(rawValue) 的要求，请检查必填字段和格式。")
+        let bad = Failure(L("参数不符合 \(rawValue) 的要求，请检查必填字段和格式。"))
         guard spec.required.allSatisfy({ args[$0] != nil }) else { throw bad }
         for (key, value) in args {
             guard (spec.required + spec.optional).contains(key) else { throw bad }
@@ -115,7 +115,7 @@ enum MCPTool: String, CaseIterable {
                 if rule["format"] as? String == "uuid", UUID(uuidString: text) == nil { throw bad }
                 if key == "url" {
                     guard let url = URL(string: text), url.user == nil, url.password == nil, url.port == nil,
-                          Video(url) != nil else { throw Failure("只接受支持平台的完整视频链接。") }
+                          Video(url) != nil else { throw Failure(L("只接受支持平台的完整视频链接。")) }
                 }
             }
         }
@@ -129,7 +129,7 @@ enum MCPProtocol {
     static let versions = [modern,"2025-11-25","2025-06-18","2025-03-26","2024-11-05"]
     static let serverInfo = ["name":"TrackCrate","version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"]
     static let capabilities: Object = ["tools":["listChanged":false]]
-    static let instructions = "查询和管理 Mac 当前打开的 TrackCrate 曲库。先查找再用返回的 ID 或链接操作。下载只提交任务，使用 download_status 检查结果。"
+    static let instructions = L("查询和管理 Mac 当前打开的 TrackCrate 曲库。先查找再用返回的 ID 或链接操作。下载只提交任务，使用 download_status 检查结果。")
 
     static func error(_ id: Any?, _ code: Int, _ message: String, data: Object? = nil) -> Object {
         var detail: Object = ["code":code,"message":message]
@@ -190,7 +190,7 @@ enum MCPProtocol {
                 return reply(id, ["content":[["type":"text","text":String(decoding: data, as: UTF8.self)]],
                                   "structuredContent":object,"isError":false])
             } catch {
-                return failedTool(id, (error as? Failure)?.message ?? "调用未完成。")
+                return failedTool(id, (error as? Failure)?.message ?? L("调用未完成。"))
             }
         default: return error(id,-32601,"Method not found")
         }

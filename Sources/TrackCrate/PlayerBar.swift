@@ -58,9 +58,7 @@ struct CoverButton: View {
                             if state == .loading {
                                 ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
                             } else {
-                                Image(systemName: state == .playing ? hover ? "pause.fill" : "waveform" : "play.fill")
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .font(.system(size: small ? 14 : 26, weight: .semibold)).foregroundStyle(.white)
+                                Glyph(state == .playing ? hover ? .pause : .waveform : .play, size: small ? 17 : 30).foregroundStyle(.white)
                             }
                         }
                     }
@@ -75,8 +73,8 @@ struct CoverButton: View {
         .disabled(!enabled)
         .pointerStyle(enabled ? .link : .default)
         .onHover { hover = $0 }
-        .help(enabled ? (state.isOn ? "暂停" : label) : "")
-        .accessibilityLabel(state.isOn ? "暂停" : label)
+        .help(enabled ? (state.isOn ? L("暂停") : label) : "")
+        .accessibilityLabel(state.isOn ? L("暂停") : label)
     }
 }
 
@@ -136,10 +134,10 @@ struct PlayerBar: View {
     private var transport: some View {
         HStack(spacing: 12) {
             if let error = player.error {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.warning)
-                Text(error).lineLimit(1).truncationMode(.middle).help(error)
+                Glyph(.warning).foregroundStyle(.warning)
+                Text(player.problem ?? error).lineLimit(2).help(error)
                 Spacer(minLength: 0)
-                GhostButton("知道了") { player.stop() }.fixedSize()
+                GhostButton(L("知道了")) { player.stop() }.fixedSize()
             } else if let tune = player.tune {
                 Cover(picture: tune.picture, size: 18)
                     .frame(width: 46, height: 46)
@@ -156,7 +154,7 @@ struct PlayerBar: View {
     }
 
     private func names(_ tune: Tune) -> some View {
-        let detail = [tune.isPreview ? "试听" : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [tune.isPreview ? L("试听") : "", tune.artist].filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(tune.title).font(TrackFont.emphasis)
             if !detail.isEmpty {
@@ -171,16 +169,14 @@ struct PlayerBar: View {
         let queue = player.hasNext || player.hasPrevious
         return HStack(spacing: narrow ? 2 : 5) {
             if !tune.isPreview { modes }
-            if queue { GhostIconButton(symbol: "backward.fill", help: "上一首") { player.previous() } }
+            if queue { GhostIconButton(symbol: .previous, help: L("上一首")) { player.previous() } }
             Button { player.toggle() } label: {
                 Group {
                     if player.loading && player.playing {
                         ProgressView().controlSize(.small).environment(\.colorScheme, scheme == .dark ? .light : .dark)
                     } else {
-                        Image(systemName: player.playing ? "pause.fill" : "play.fill")
-                            .contentTransition(.symbolEffect(.replace))
+                        Glyph(player.playing ? .pause : .play, size: 19)
                             .moves(Motion.fade, with: player.playing)
-                            .font(.system(size: 14, weight: .medium))
                             .offset(x: player.playing ? 0 : 1)
                     }
                 }
@@ -190,22 +186,22 @@ struct PlayerBar: View {
                 .contentShape(.circle)
             }
             .buttonStyle(PressStyle(scale: 0.9)).pointerStyle(.link)
-            .help(player.playing ? "暂停" : "播放").accessibilityLabel(player.playing ? "暂停" : "播放")
+            .help(player.playing ? L("暂停") : L("播放")).accessibilityLabel(player.playing ? L("暂停") : L("播放"))
             if queue {
-                GhostIconButton(symbol: "forward.fill", help: "下一首") { player.next() }
+                GhostIconButton(symbol: .next, help: L("下一首")) { player.next() }
                     .disabled(!player.hasNext)
             }
             Menu {
-                Button("停止播放", systemImage: "stop.fill") { player.stop() }
+                Button { player.stop() } label: { Label { Text(L("停止播放")) } icon: { Glyph(.stop) } }
                 if case .file(let url) = tune.source {
-                    Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Label { Text(L("在访达中显示")) } icon: { Glyph(.folder) } }
                 }
             } label: {
-                Image(systemName: "ellipsis").font(TrackFont.emphasis)
+                Glyph(.more, size: 17)
                     .foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .pointerStyle(.link).help("播放选项").accessibilityLabel("播放选项")
+            .pointerStyle(.link).help(L("播放选项")).accessibilityLabel(L("播放选项"))
         }
     }
 }
@@ -213,17 +209,17 @@ struct PlayerBar: View {
 extension PlayerBar {
     private var modes: some View {
         Menu {
-            Picker("播放顺序", selection: $player.mode) {
-                ForEach(Player.Mode.allCases, id: \.self) { mode in Label(mode.title, systemImage: mode.symbol).tag(mode) }
+            Picker(L("播放顺序"), selection: $player.mode) {
+                ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
             }
             .pickerStyle(.inline).labelsHidden()
         } label: {
-            Image(systemName: player.mode.symbol).font(.system(size: 13, weight: .medium))
+            Glyph(player.mode.symbol, size: 17)
                 .foregroundStyle(player.mode == .order ? .secondary : .primary)
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .pointerStyle(.link).help(player.mode.title).accessibilityLabel("播放顺序").accessibilityValue(player.mode.title)
+        .pointerStyle(.link).help(player.mode.title).accessibilityLabel(L("播放顺序")).accessibilityValue(player.mode.title)
     }
 }
 
@@ -262,7 +258,7 @@ private struct Scrubber: View {
         }
         .disabled(clock.length <= 0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("播放进度")
+        .accessibilityLabel(L("播放进度"))
         .accessibilityValue(LocalTrack.formatDuration(time) ?? "0:00")
         .accessibilityAdjustableAction { seek(clock.time + ($0 == .increment ? 10 : -10)) }
     }

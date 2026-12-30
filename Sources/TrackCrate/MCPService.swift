@@ -34,10 +34,10 @@ import Combine
     private func requestApproval(_ title: String, _ detail: String, stop: JobCancellation) -> Bool {
         if let confirm { return confirm(title,detail) }
         let alert = NSAlert()
-        alert.messageText = "允许 MCP \(title)？"
+        alert.messageText = L("允许 MCP \(title)？")
         alert.informativeText = detail
-        alert.addButton(withTitle: "拒绝")
-        alert.addButton(withTitle: "本次允许")
+        alert.addButton(withTitle: L("拒绝"))
+        alert.addButton(withTitle: L("本次允许"))
         // NSAlert runs its own modal event loop. A client disconnect, timeout
         // or service shutdown must dismiss only this alert, even in that loop.
         let timer = Timer(timeInterval:0.1,repeats:true) { _ in
@@ -76,44 +76,44 @@ import Combine
         do {
             let generation = epoch
             listener = try LocalListener(path: endpoint) { [weak self] frame, stop in
-                guard let self, self.epoch == generation else { throw Failure("MCP 服务已关闭。") }
+                guard let self, self.epoch == generation else { throw Failure(L("MCP 服务已关闭。")) }
                 guard let name = frame["name"] as? String, let tool = MCPTool(rawValue:name),
                       let args = frame["arguments"] as? Object else { throw LocalChannel.unavailable }
                 return try await self.execute(tool, args, stop: stop)
             }
             enabled = true
             defaults.set(true, forKey: "mcpEnabled")
-        } catch { issue = "MCP 服务启动失败，请确认没有另一个 TrackCrate 正在提供服务。" }
+        } catch { issue = L("MCP 服务启动失败，请确认没有另一个 TrackCrate 正在提供服务。") }
     }
 
     private func authorize(_ tool: MCPTool, _ args: Object, stop: JobCancellation) throws {
-        guard enabled else { throw Failure("请在 TrackCrate 设置中开启 MCP。") }
+        guard enabled else { throw Failure(L("请在 TrackCrate 设置中开启 MCP。")) }
         try stop.check()
         guard tool.writes else { return }
-        guard access != .read else { throw Failure("MCP 处于只读模式。") }
+        guard access != .read else { throw Failure(L("MCP 处于只读模式。")) }
         // A direct grant never includes deleting a song or an entire playlist.
         if access == .ask || tool.destructive {
-            guard pendingApproval == nil else { throw Failure("正在等待另一项操作的确认。") }
+            guard pendingApproval == nil else { throw Failure(L("正在等待另一项操作的确认。")) }
             let before = epoch, catalog = library.file
             pendingApproval = stop
             defer { pendingApproval = nil }
-            var lines = ["当前曲库 · " + library.file.name]
+            var lines = [L("当前曲库 · ") + library.file.name]
             if let id = (args["playlist_id"] as? String).flatMap(UUID.init(uuidString:)),
-               let list = library.playlists.first(where: { $0.id == id }) { lines.append("歌单 · " + list.name) }
+               let list = library.playlists.first(where: { $0.id == id }) { lines.append(L("歌单 · ") + list.name) }
             if let id = (args["track_id"] as? String).flatMap(UUID.init(uuidString:)),
-               let track = library.song(id) { lines.append("曲目 · " + track.title) }
+               let track = library.song(id) { lines.append(L("曲目 · ") + track.title) }
             if let id = (args["job_id"] as? String).flatMap(UUID.init(uuidString:)),
                let batch = app.downloads.first(where: { $0.id == id }) { lines.append(batch.title) }
             if let ids = args["track_ids"] as? [String] {
                 let titles = ids.prefix(4).compactMap { library.song(UUID(uuidString: $0))?.title }
-                lines.append("\(ids.count) 首 · " + titles.joined(separator:"、") + (ids.count > 4 ? "…" : ""))
+                lines.append(L("\(ids.count) 首 · ") + titles.joined(separator:"、") + (ids.count > 4 ? "…" : ""))
             }
             for key in ["name","title","artist","album","url","note"] {
                 if let text = args[key] as? String { lines.append(key + " · " + String(text.prefix(180))) }
             }
-            if tool == .download { lines.append("请确认你有权保存所选内容。") }
+            if tool == .download { lines.append(L("请确认你有权保存所选内容。")) }
             guard requestApproval(tool.title, lines.joined(separator:"\n"), stop:stop), enabled, epoch == before,
-                  catalog == library.file, access != .read else { throw Failure("未获授权，操作已停止。") }
+                  catalog == library.file, access != .read else { throw Failure(L("未获授权，操作已停止。")) }
         }
         try stop.check()
     }
@@ -122,21 +122,21 @@ import Combine
         try tool.validate(args)
         try authorize(tool, args, stop: stop)
         if tool.writes && tool != .cancel {
-            guard library.problem == nil else { throw Failure("无法写入当前曲库，请在 App 内检查。") }
+            guard library.problem == nil else { throw Failure(L("无法写入当前曲库，请在 App 内检查。")) }
             try library.saveDrafts()
         }
         func string(_ k: String) -> String { (args[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         func id(_ k: String) -> UUID? { UUID(uuidString: string(k)) }
         func track() throws -> Favorite {
-            guard let song = library.song(id("track_id")) else { throw Failure("当前曲库里没有这首歌。") }
+            guard let song = library.song(id("track_id")) else { throw Failure(L("当前曲库里没有这首歌。")) }
             return song
         }
         func list(_ key: UUID?) throws -> Playlist {
-            guard let value = library.playlists.first(where: { $0.id == key }) else { throw Failure("当前曲库里没有这个歌单。") }
+            guard let value = library.playlists.first(where: { $0.id == key }) else { throw Failure(L("当前曲库里没有这个歌单。")) }
             return value
         }
         let ids = (args["track_ids"] as? [String] ?? []).compactMap(UUID.init(uuidString:))
-        guard ids.allSatisfy({ library.song($0) != nil }) else { throw Failure("部分曲目已不在当前曲库。") }
+        guard ids.allSatisfy({ library.song($0) != nil }) else { throw Failure(L("部分曲目已不在当前曲库。")) }
         let url = (args["url"] as? String).flatMap(URL.init(string:)).flatMap(Video.init)?.link
         let offset = args["offset"] as? Int ?? 0, limit = args["limit"] as? Int ?? 30
         func page<T>(_ rows: [T], _ render: (T) -> Object) -> Object {
@@ -149,7 +149,7 @@ import Combine
         switch tool {
         case .searchMusic:
             let sites: Set<Site> = Site(rawValue: string("site")).map { [$0] } ?? [.youtube,.bilibili]
-            guard searches.count < 4 else { throw Failure("已有多项搜索，请稍后再试。") }
+            guard searches.count < 4 else { throw Failure(L("已有多项搜索，请稍后再试。")) }
             let request = UUID()
             searches[request] = stop
             defer { searches[request] = nil }
@@ -162,7 +162,7 @@ import Combine
                 return item
             }
             let unavailable = sites.filter { site in result.missed.contains(where: { $0.hasPrefix(site.name) }) }.map(\.rawValue)
-            if items.isEmpty && unavailable.count == sites.count { throw Failure("所选平台未响应，请在 App 中检查依赖或稍后再试。") }
+            if items.isEmpty && unavailable.count == sites.count { throw Failure(L("所选平台未响应，请在 App 中检查依赖或稍后再试。")) }
             return ["items":items,"unavailable_sites":unavailable]
         case .searchLibrary:
             return page(library.search(string("query")), summary)
@@ -189,7 +189,7 @@ import Combine
             let song = try track()
             guard !app.pendingDownloads.contains(where: { batch in
                 batch.jobs.contains { $0.item == song.id || song.hasRecording($0.video.link) }
-            }) else { throw Failure("此曲目正在下载，请先取消任务。") }
+            }) else { throw Failure(L("此曲目正在下载，请先取消任务。")) }
             try library.remove(song.id)
             return ["removed":song.id.uuidString,"files_deleted":false]
         case .download:
@@ -199,7 +199,7 @@ import Combine
             if let key = id("job_id") { return try batch(key) }
             return page(app.downloads.reversed().filter { $0.catalog == library.file.url }, download)
         case .cancel:
-            guard let key = id("job_id") else { throw Failure("缺少任务 ID") }
+            guard let key = id("job_id") else { throw Failure(L("缺少任务 ID")) }
             _ = try batch(key)
             try app.cancelDownload(key)
             return try batch(key)
@@ -222,7 +222,7 @@ import Combine
             case .take, .move:
                 let before = id("before_id")
                 guard Set(value.songs).isSuperset(of: ids), before.map(value.songs.contains) ?? true else {
-                    throw Failure("歌单中找不到指定的曲目。")
+                    throw Failure(L("歌单中找不到指定的曲目。"))
                 }
                 if tool == .take { try library.take(Set(ids), from: value.id) }
                 else { try library.move(Set(ids), before: before, in: value.id) }
@@ -243,7 +243,7 @@ import Combine
     }
     private func batch(_ key: UUID) throws -> Object {
         guard let value = app.downloads.first(where: { $0.id == key && $0.catalog == library.file.url }) else {
-            throw Failure("找不到该任务，可能已从最近记录移除。")
+            throw Failure(L("找不到该任务，可能已从最近记录移除。"))
         }
         return download(value)
     }

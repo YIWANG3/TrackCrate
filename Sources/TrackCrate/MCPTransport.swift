@@ -12,7 +12,7 @@ enum LocalChannel {
         let root = n > 0 && n <= bytes.count ? String(cString: bytes) : fm.temporaryDirectory.path
         return URL(fileURLWithPath: root).appendingPathComponent("local.yiwang.trackcrate")
     }()
-    static let unavailable = Failure("无法连接 TrackCrate。请在当前版本的设置中开启 MCP 服务。")
+    static let unavailable = Failure(L("无法连接 TrackCrate。请在当前版本的设置中开启 MCP 服务。"))
     static let maxRequest = 256 * 1024
     static let maxReply = 4 * 1024 * 1024
 
@@ -163,7 +163,7 @@ final class LocalListener {
                     let value = try await handler(frame,token)
                     response = ["value":value]
                 } catch {
-                    response = ["failure": (error as? Failure)?.message ?? "操作未完成，请在 TrackCrate 中检查。"]
+                    response = ["failure": (error as? Failure)?.message ?? L("操作未完成，请在 TrackCrate 中检查。")]
                 }
                 if (try? token.check()) != nil { try? LocalChannel.write(response,to:fd) }
             }
@@ -247,7 +247,7 @@ final class LocalRelay: @unchecked Sendable {
         try LocalChannel.write(frame, to:fd)
         let response = try LocalChannel.read(fd, limit:LocalChannel.maxReply)
         if let value = response["value"] as? Object { return value }
-        throw Failure(response["failure"] as? String ?? "请求没有完成。")
+        throw Failure(response["failure"] as? String ?? L("请求没有完成。"))
     }
 }
 /// Stdio uses newline-delimited JSON. stdout is reserved for protocol frames.

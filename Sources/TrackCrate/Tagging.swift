@@ -21,7 +21,7 @@ extension Engine {
             }
             return row
         }
-        guard let reply = try ask(Self.tagInstruction, ["songs": rows, "known": known])["songs"] as? [Object] else { throw Failure("Agent 没有返回标签") }
+        guard let reply = try ask(Self.tagInstruction, ["songs": rows, "known": known])["songs"] as? [Object] else { throw Failure(L("Agent 没有返回标签")) }
         return Dictionary(reply.compactMap { row in
             guard let id = row["id"] as? String, id.hasPrefix("S"), let number = Int(id.dropFirst()), songs.indices.contains(number - 1) else { return nil }
             return (number - 1, SongFacts(tags: (row["tags"] as? [Any] ?? []).compactMap { $0 as? String }, artist: row["artist"] as? String ?? ""))

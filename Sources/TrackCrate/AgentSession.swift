@@ -17,7 +17,7 @@ final class AgentSession {
     private var reply = ""
     private var prompting = false
     private var pinnedModel: String?
-    private var stopped: Failure { Failure("Agent 会话已中断或协议不兼容。请检查客户端版本，或使用手动交接。") }
+    private var stopped: Failure { Failure(L("Agent 会话已中断或协议不兼容。请检查客户端版本，或使用手动交接。")) }
 
     init(_ provider: Subscription, cancellation: JobCancellation, timeout: Double) {
         self.provider = provider
@@ -34,7 +34,7 @@ final class AgentSession {
             let login = try call("auth.getStatus", [:])
             guard login["isAuthenticated"] as? Bool == true, let type = login["authType"] as? String,
                   ["user", "account"].contains(type) else { throw provider.unavailable }
-            return "GitHub Copilot 登录"
+            return L("GitHub Copilot 登录")
         }
     }
 
@@ -110,7 +110,7 @@ final class AgentSession {
         case .agy, .kiro, .copilot:
             guard !account.isEmpty else { throw provider.unavailable }
             return account
-        case .gemini: return "Google 登录"
+        case .gemini: return L("Google 登录")
         case .opencode, .dsh: break
         default: throw provider.unavailable
         }
@@ -131,7 +131,7 @@ final class AgentSession {
             guard modelOption(response)?["currentValue"] as? String == selected else { throw provider.unavailable }
         }
         pinnedModel = selected
-        if provider == .dsh { return "DeepSeek 账号" }
+        if provider == .dsh { return L("DeepSeek 账号") }
         return account == "openai" ? "ChatGPT OAuth" : "Copilot OAuth"
     }
 
@@ -153,7 +153,7 @@ final class AgentSession {
                     } else {
                         try send(["jsonrpc":"2.0", "id":id, "error":["code":-32601, "message":"Unsupported"] as Object])
                     }
-                    throw Failure("Agent 请求额外权限，已拒绝并停止本次任务。")
+                    throw Failure(L("Agent 请求额外权限，已拒绝并停止本次任务。"))
                 }
                 if incoming == "session/update", let params = frame["params"] as? Object,
                    params["sessionId"] as? String == sessionID, let update = params["update"] as? Object {
@@ -174,7 +174,7 @@ final class AgentSession {
     private func consume(_ update: Object) throws {
         switch update["sessionUpdate"] as? String {
         case "tool_call", "tool_call_update":
-            throw Failure("本次只允许返回文字，已停止工具请求。")
+            throw Failure(L("本次只允许返回文字，已停止工具请求。"))
         case "config_option_update":
             if let pinnedModel, modelOption(update)?["currentValue"] as? String != pinnedModel { throw provider.unavailable }
         case "agent_message_chunk":
