@@ -139,7 +139,7 @@ Choose **手动交接** for WorkBuddy, Grok Bot or other clients without a verif
 
 ## Development
 
-- `make icons` rebuilds the [light and dark icon sheet](docs/icons.zh-CN.md). The 47 action icons are the system's [SF Symbols](https://developer.apple.com/sf-symbols/).
+- `make icons` rebuilds the [light and dark icon sheet](docs/icons.zh-CN.md). The action icons are the system's [SF Symbols](https://developer.apple.com/sf-symbols/), except for playing in order, which the app draws.
 - `make test-interface` checks the icon resources, live language changes, plural forms and title preservation.
 
 - `make test` runs offline catalog, agent discovery, subscription, ACP, matching, parser and download tests. `make -j4 test test-ui` runs the Swift suites in parallel. Media validation uses a silent fixture. The subscription tests use synthetic responses.

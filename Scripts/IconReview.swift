@@ -23,6 +23,7 @@ let grey = rgb(0x68696d)
 let line = rgb(0xe6e6e6)
 /// As the app draws them, in one color.
 func glyph(_ name: String) -> NSImage {
+  if name == "PlayInOrder" { return PlayInOrder.image(size: 21) }
   let style = NSImage.SymbolConfiguration(pointSize: 19, weight: .regular)
     .applying(.preferringMonochrome())
   return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(style)!
@@ -128,7 +129,7 @@ func board(_ scale: Int, file: String) throws {
   }
   box(46, 1459, W - 92, 1, ink)
   text(
-    "01–03  品牌与音乐标志       04  系统备用音符       05–51  SF Symbols 线条     52–54  macOS 窗口控件示意", 46,
+    "01–03  品牌与音乐标志       04  系统备用音符       05–51  SF Symbols 线条，11 为自绘     52–54  macOS 窗口控件示意", 46,
     1478, 14, .regular, grey)
   text("macOS 26", 1215, 1478, 14, .regular, grey, true)
   NSGraphicsContext.restoreGraphicsState()

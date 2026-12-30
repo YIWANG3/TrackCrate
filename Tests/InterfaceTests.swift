@@ -39,10 +39,11 @@ import Observation
         }
         print("PASS: \(texts.count) texts in both languages")
 
-        for icon in CrateIcon.allCases {
+        let symbols = CrateIcon.allCases.filter { $0 != .playInOrder }
+        for icon in symbols {
             precondition(NSImage(systemSymbolName: icon.rawValue, accessibilityDescription: nil)?.isValid == true, icon.rawValue)
         }
-        print("PASS: the system has all \(CrateIcon.allCases.count) symbols")
+        print("PASS: the system has all \(symbols.count) symbols")
     }
 
     /// What `L` looks up, as it is written in a source file. Values become $1, $2 and so on, and may hold texts of their own.

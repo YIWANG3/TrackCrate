@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The system's own symbols, drawn in lines as in the sidebars of Finder and Music. The marks for playing are solid there
-/// too, and so is what is selected, to stand out from the empty circle.
+/// too, and so is what is selected, to stand out from the empty circle. Only the one for playing in order is our own.
 enum CrateIcon: String, CaseIterable {
     case play = "play.fill"
     case pause = "pause.fill"
@@ -9,7 +9,7 @@ enum CrateIcon: String, CaseIterable {
     case next = "forward.fill"
     case stop = "stop.fill"
     case shuffle
-    case queueOrder = "text.line.first.and.arrowtriangle.forward"
+    case playInOrder
     case repeatOne = "repeat.1"
     case waveform
     case playCircle = "play.circle"
@@ -59,7 +59,7 @@ enum CrateIcon: String, CaseIterable {
     var fit: CGFloat {
         switch self {
         case .play, .pause, .stop, .more: 1
-        case .previous, .next, .queueOrder, .addToPlaylist: 0.8
+        case .previous, .next, .addToPlaylist: 0.8
         case .shuffle, .order, .queue, .image, .folder, .tag, .copy, .connection: 0.85
         default: 0.92
         }
@@ -76,12 +76,16 @@ struct Glyph: View {
     }
 
     var body: some View {
-        Image(systemName: icon.rawValue)
+        picture
             .symbolRenderingMode(.monochrome)
             .font(.system(size: size * icon.fit))
             // Symbols differ in width. A wide one reaches out of its square, so that what stands beside them lines up.
             .fixedSize().frame(width: size, height: size)
             .contentTransition(.opacity)
             .accessibilityHidden(true)
+    }
+
+    private var picture: Image {
+        icon == .playInOrder ? Image(nsImage: PlayInOrder.image(size: size)) : Image(systemName: icon.rawValue)
     }
 }

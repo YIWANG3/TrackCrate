@@ -36,7 +36,7 @@ struct Tune: Hashable {
         }
         var symbol: CrateIcon {
             switch self {
-            case .order: .queueOrder
+            case .order: .playInOrder
             case .shuffle: .shuffle
             case .one: .repeatOne
             }

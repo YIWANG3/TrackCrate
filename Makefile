@@ -106,12 +106,13 @@ test-catalog-live:
 
 icons:
 	mkdir -p .build/ui-review
-	swift -module-cache-path .build/cache Scripts/IconReview.swift
+	cat Sources/TrackCrate/PlayInOrder.swift Scripts/IconReview.swift > .build/ui-review/icons.swift
+	swift -module-cache-path .build/cache .build/ui-review/icons.swift
 
 test-interface:
 	mkdir -p .build/interface
 	cp -R Resources/*.lproj .build/interface/
-	swiftc $(FLAGS) Sources/TrackCrate/Localization.swift Sources/TrackCrate/Icons.swift Tests/InterfaceTests.swift -o .build/interface/check
+	swiftc $(FLAGS) Sources/TrackCrate/Localization.swift Sources/TrackCrate/Icons.swift Sources/TrackCrate/PlayInOrder.swift Tests/InterfaceTests.swift -o .build/interface/check
 	.build/interface/check
 
 test: test-collection test-finder test-interface
