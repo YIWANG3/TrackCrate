@@ -27,6 +27,7 @@ private enum Palette {
     static let inkSecondary = pair(dark: 0xA3A19C, light: 0x5A5A5C)
     static let inkMuted = pair(dark: 0x898782, light: 0x6C6B6A)
     static let onInk = pair(dark: 0x131314, light: 0xF6F5F2)
+    static let chosenRow = pair(dark: 0x464646, light: 0xE1DCCE)
     static let success = pair(dark: 0x2BB85B, light: 0x1B8744)
     static let warning = pair(dark: 0xF6CA2D, light: 0x7A5200)
     static let danger = pair(dark: 0xEB3D31, light: 0xD92D20)
@@ -45,13 +46,28 @@ extension ShapeStyle where Self == Color {
     static var danger: Color { Palette.danger }
 }
 
+/// Which edges of a selected row meet another one. The system draws them as one piece.
+struct RowEdges { var above = false, below = false }
+
 /// Chalk or charcoal in a list, white on the grey of its selected rows.
 private struct RowInk: ViewModifier {
+    /// nil for a row that isn't selected.
+    let chosen: RowEdges?
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.colorScheme) private var scheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if prominence == .increased { content.foregroundStyle(.white, .white.opacity(0.85), .white.opacity(0.7)) } else { content }
+        if prominence == .increased { content.foregroundStyle(.white, .white.opacity(0.85), .white.opacity(0.7)) } else {
+            content.background {
+                // The system's grey is cold on cream, and can't be changed. This lies on it, in the same place.
+                if let chosen, scheme == .light {
+                    let top: CGFloat = chosen.above ? 0 : 8, bottom: CGFloat = chosen.below ? 0 : 8
+                    UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                        .fill(Palette.chosenRow).padding(.horizontal, -6).padding(.vertical, -4)
+                }
+            }
+        }
     }
 }
 
@@ -108,7 +124,7 @@ private struct Arrive<Value: Equatable>: ViewModifier {
     }
 }
 
-/// The background of a panel, for -1 (light) to 1 (dark) in the settings.
+/// The background of a panel, for -1 (light) to 1 (dark) in the settings. Light is cream, like the paper of the logo.
 /// The ends keep the text readable in both appearances.
 struct Surface {
     /// How much of the glass behind it is covered, where there is text of every kind.
@@ -120,7 +136,7 @@ struct Surface {
     let red, green, blue: Double
 
     init(depth: Double, dark: Bool) {
-        let (lightest, usual, darkest): (UInt32, UInt32, UInt32) = dark ? (0x2A2A2C, 0x18181A, 0x0E0E0F) : (0xFFFFFF, 0xF6F5F2, 0xE8E7E3)
+        let (lightest, usual, darkest): (UInt32, UInt32, UInt32) = dark ? (0x2A2A2C, 0x18181A, 0x0E0E0F) : (0xFFFDF6, 0xFBF6E9, 0xEFE8D6)
         let end = depth > 0 ? darkest : lightest, share = min(1, abs(depth))
         func mix(_ shift: UInt32) -> Double {
             (Double(usual >> shift & 255) * (1 - share) + Double(end >> shift & 255) * share) / 255
@@ -321,7 +337,7 @@ extension View {
     /// `.primary`, `.secondary` and `.tertiary` become chalk or charcoal.
     func themed() -> some View { font(TrackFont.body).foregroundStyle(.ink, .inkSecondary, .inkMuted) }
 
-    func rowInk() -> some View { modifier(RowInk()) }
+    func rowInk(chosen: RowEdges?) -> some View { modifier(RowInk(chosen: chosen)) }
 }
 
 extension Text {

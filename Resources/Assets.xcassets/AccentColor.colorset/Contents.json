@@ -5,9 +5,9 @@
       "color": {
         "color-space": "srgb",
         "components": {
-          "red": "0x7A",
-          "green": "0x7A",
-          "blue": "0x80",
+          "red": "0x7C",
+          "green": "0x78",
+          "blue": "0x6F",
           "alpha": "1.000"
         }
       }

@@ -442,6 +442,13 @@ struct CollectionView: View {
         .onChange(of: sort) { reversed = false }
     }
 
+    private func edges(of id: UUID, in list: [LibraryEntry]) -> RowEdges? {
+        let chosen = library.selection
+        guard chosen.contains(id) else { return nil }
+        guard chosen.count > 1, let place = list.firstIndex(where: { $0.id == id }) else { return RowEdges() }
+        return RowEdges(above: place > 0 && chosen.contains(list[place - 1].id), below: place + 1 < list.count && chosen.contains(list[place + 1].id))
+    }
+
     // One native column preserves multi-selection, keyboard navigation and drag-and-drop
     // without reserving half the window for artist and album cells that are often empty.
     private func table(_ list: [LibraryEntry]) -> some View {
@@ -464,8 +471,8 @@ struct CollectionView: View {
                 } actions: {
                     roundMenu(.more, L("歌曲操作")) { songMenu([row.id], in: items) }
                 }
-                .rowInk()
                 .downloadProgress(model.activeItem == row.id ? model.progress : nil)
+                .rowInk(chosen: edges(of: row.id, in: list))
             }
         } rows: {
             ForEach(list) { row in
