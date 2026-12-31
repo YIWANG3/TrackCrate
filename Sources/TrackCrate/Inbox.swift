@@ -1372,15 +1372,14 @@ private struct ErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Glyph(.warning)
                 .foregroundStyle(.warning)
+            // Whole, an agent may ask for something here.
             Text(text)
                 .font(TrackFont.body)
                 .foregroundStyle(.primary.opacity(0.9))
-                .lineLimit(2)
                 .textSelection(.enabled)
-                .help(text)
             Spacer(minLength: 6)
             GhostButton(L("知道了"), action: onDismiss).fixedSize()
         }

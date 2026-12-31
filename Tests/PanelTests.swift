@@ -443,6 +443,14 @@ struct PanelTests {
         _ = settle("three references")
         precondition(panel.minSize.width == 480 && panel.frame.width == 480)
         model.options.references = []
+        // A question of the agent is shown whole, however many lines it needs.
+        let asked = "Which artist or album is this? I only see a portrait and some text that looks like a watermark. "
+        let heights = [1, 2, 4].map { times in
+            model.entries = [Entry(text: String(repeating: asked, count: times), file: nil, failed: true)]
+            return settle("a question", duration: 0.6)
+        }
+        precondition(heights[1] >= heights[0] + 15 && heights[2] >= heights[1] + 45, "\(heights)")
+        model.entries = []
         manager.optionsExpanded = false
         precondition(settle("conditions folded again", duration: 0.4) == folded)
 

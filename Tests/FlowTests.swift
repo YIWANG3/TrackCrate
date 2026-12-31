@@ -363,6 +363,12 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("question")
     precondition(model.entries.first?.text == "是哪一年的演出？" && model.results.isEmpty)
+    // What the user is asked for may come last, so a long question stays whole.
+    let long = "I can see " + String(repeating: "a portrait and ", count: 20) + "some text. Which artist or album is it?"
+    try Data(#"{"songs":[],"question":"\#(long)"}"#.utf8).write(to: answer)
+    model.submit()
+    finish("a long question")
+    precondition(long.count > 300 && model.entries.first?.text == long)
     model.options.forgetSong()
     print("PASS: the agent suggests songs with reasons, references and clues stay private, a known moment needs no agent")
 

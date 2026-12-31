@@ -524,7 +524,9 @@ struct Engine {
         }
         let suggested = result["suggested"] as? Bool ?? false
         if !songs.isEmpty {return Reading(songs:suggested ? Array(songs.prefix(10)) : songs,asked:true,suggested:suggested)}
-        if let question = result["question"] as? String, !question.isEmpty {throw Failure(String(question.prefix(160)))}
+        if let question = result["question"] as? String, !question.isEmpty {
+            throw Failure(question.count > 400 ? String(question.prefix(400)) + "…" : question)
+        }
         let plain = note.trimmingCharacters(in:.whitespacesAndNewlines)
         if link == nil && picture == nil && (2...80).contains(plain.count) && !plain.contains("\n") {
             return Reading(songs:[Wanted(query:plain,browse:true)],asked:true)
@@ -546,7 +548,7 @@ struct Engine {
     随附的图片是用户给的线索，可能是专辑封面、播放器截图、歌单或视频画面。先看清图里是什么，再和 note 一起判断，两者说的不是一首歌时以 note 为准。角落里的字可能只是水印。
     图里写着歌名就逐首列出，suggested=false。
     图片像专辑封面时，note 里歌手名后面的词多半是专辑名，例如「Adele 25」指专辑《25》，「Weezer Weezer」指同名专辑。知道是哪张专辑、又没说要哪首时，先回想它的完整曲目，再从中列出三到五首，不要拿同一歌手其他专辑的歌来凑，reason 写明专辑名和年份，suggested=true。
-    只根据文字、图案和版式辨认，不凭长相猜人物是谁。图里只有人像、风景、水印或与音乐无关的字，note 也没有说明时，就是认不出，不要猜歌：songs 必须为空，在 question 里说明看到了什么，请用户补充歌手或专辑名。
+    只根据文字、图案和版式辨认，不凭长相猜人物是谁。图里只有人像、风景、水印或与音乐无关的字，note 也没有说明时，就是认不出，不要猜歌：songs 必须为空，question 先请用户补充歌手或专辑名，再用几个词说看到了什么，一共不超过两个短句。
     """
     private func searchYouTube(_ query:String) throws -> [Song] {
         let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch\(config.longest == nil ? 10 : 20):"+query],timeout:18))
