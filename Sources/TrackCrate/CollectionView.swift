@@ -442,6 +442,13 @@ struct CollectionView: View {
         .onChange(of: sort) { reversed = false }
     }
 
+    private func edges(of id: UUID, in list: [LibraryEntry]) -> RowEdges? {
+        let chosen = library.selection
+        guard chosen.contains(id) else { return nil }
+        guard chosen.count > 1, let place = list.firstIndex(where: { $0.id == id }) else { return RowEdges() }
+        return RowEdges(above: place > 0 && chosen.contains(list[place - 1].id), below: place + 1 < list.count && chosen.contains(list[place + 1].id))
+    }
+
     // One native column preserves multi-selection, keyboard navigation and drag-and-drop
     // without reserving half the window for artist and album cells that are often empty.
     private func table(_ list: [LibraryEntry]) -> some View {
@@ -464,8 +471,8 @@ struct CollectionView: View {
                 } actions: {
                     roundMenu(.more, L("歌曲操作")) { songMenu([row.id], in: items) }
                 }
-                .rowInk()
                 .downloadProgress(model.activeItem == row.id ? model.progress : nil)
+                .rowInk(chosen: edges(of: row.id, in: list))
             }
         } rows: {
             ForEach(list) { row in
@@ -528,14 +535,28 @@ struct CollectionView: View {
     private func listActions(_ list: [LibraryEntry], short: Bool) -> some View {
         let playable = list.filter(\.present).map(\.item), missing = list.filter { !$0.present && model.isDirect($0.item) }.map(\.item)
         if library.scope != .missing {
-            Button { player.play(playable.compactMap(model.tune), shuffled: false) } label: { Label { Text(L("播放")) } icon: { Glyph(.play) } }
+            Button { player.play(playable.compactMap(model.tune)) } label: { Label { Text(L("播放")) } icon: { Glyph(.play) } }
                 .buttonStyle(PanelButtonStyle(prominent: true)).fixedSize().disabled(playable.isEmpty)
-            action(L("随机播放"), .shuffle, short: short) { player.play(playable.compactMap(model.tune), shuffled: true) }.disabled(playable.isEmpty)
+            modeMenu(short: short)
         }
         if !missing.isEmpty && library.scope != .all {
-            action(downloadTitle(missing.count), .arrowDown, short: true) { model.fetch(missing) }
+            action(downloadTitle(missing.count), .downloadPlain, short: true) { model.fetch(missing) }
                 .disabled(!canQueue)
         }
+    }
+
+    /// How "播放" goes through the list. The button by the player shows and sets the same.
+    private func modeMenu(short: Bool) -> some View {
+        Menu { PlayModes(player: player) } label: {
+            HStack(spacing: 6) {
+                Glyph(player.mode.symbol)
+                if !short { Text(player.mode.title).font(TrackFont.emphasis) }
+                Glyph(.expand, size: 12).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, short ? 9 : 12).frame(height: 30).contentShape(.capsule)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().controlGlass()
+        .pointerStyle(.link).help(L("播放顺序")).accessibilityLabel(L("播放顺序")).accessibilityValue(player.mode.title)
     }
 
     private func downloadTitle(_ count: Int) -> String {
@@ -699,7 +720,7 @@ struct CollectionView: View {
 
     private func roundMenu<Content: View>(_ symbol: CrateIcon, _ label: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
-            Glyph(symbol, size: 18).frame(width: 30, height: 30)
+            Glyph(symbol).frame(width: 30, height: 30)
                 .foregroundStyle(.secondary).contentShape(.circle)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

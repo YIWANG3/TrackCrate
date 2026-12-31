@@ -65,6 +65,7 @@ func agentFixture() throws {
             if mode == "eof" { return }
             var capabilities: Object = [:]
             if mode == "loggedOut" || mode == "copilot" { capabilities["auth"] = ["status":Object()] }
+            if mode == "agy" { capabilities["promptCapabilities"] = ["image":true] }
             result = ["protocolVersion":1, "agentCapabilities":capabilities]
         case "auth/status": result = ["state":mode == "loggedOut" ? "unauthenticated" : "authenticated"]
         case "session/new":
@@ -79,6 +80,10 @@ func agentFixture() throws {
         case "session/prompt":
             precondition(params["sessionId"] as? String == "ours")
             try mark("prompt")
+            let content = params["prompt"] as! [Object]
+            precondition(content.last?["type"] as? String == "text")
+            if content.count == 2, content[0]["type"] as? String == "image", content[0]["mimeType"] as? String == "image/jpeg",
+               content[0]["data"] as? String == "AQID" { try mark("picture") }
             if mode == "permission" {
                 try emit(["method":"session/request_permission", "params":[:], "id":"permission"])
                 continue
@@ -195,14 +200,30 @@ func checkAgents() throws {
         let answer = try session.run(file(id).path, provider.acpArguments!, [:], cwd, account:"validated", prompt:"test")
         precondition(answer == #"{"answer":42}"#)
     }
+    func look(_ provider: Subscription) throws -> String {
+        try AgentSession(provider, cancellation: JobCancellation(), timeout: 5)
+            .run(file(provider.rawValue).path, provider.acpArguments!, [:], cwd, account:"validated", prompt:"test", picture:Data([1, 2, 3]))
+    }
+    precondition(!exists("agy-picture"))
+    let looked = try look(.agy)
+    precondition(looked == #"{"answer":42}"# && exists("agy-picture"))
+    try fixture("kiro-cli", "blind")
+    do { _ = try look(.kiro); preconditionFailure("It can't look at pictures") }
+    catch { precondition(error.localizedDescription.contains("看不了图片"), error.localizedDescription) }
+    precondition(exists("blind-init") && !exists("blind-prompt"))
     print("PASS: Copilot SDK framing, rejection of key login, Google, Kiro and Copilot text turns")
 
     var manual = engine("manual/codebuddy")
-    manual.config.handoff = { name, text in
+    var carried: Data?
+    manual.config.handoff = { name, text, picture in
         precondition(name.contains("CodeBuddy") && text.contains("example"))
+        carried = picture
         return #"{"ok":true}"#
     }
+    _ = try manual.ask("example", [:], picture: Data([1, 2, 3]))
+    precondition(carried == Data([1, 2, 3]))
     let handed = try manual.ask("example", [:])
+    precondition(carried == nil)
     precondition(handed["ok"] as? Bool == true && !exists("blocked-init"))
     FinderTests.refuses { _ = try manual.ask("x", [:], web: true) }
     FinderTests.refuses { _ = try engine("codebuddy").ask("x", [:]) }

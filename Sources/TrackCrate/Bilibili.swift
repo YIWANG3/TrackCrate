@@ -101,7 +101,7 @@ enum Bili {
     /// A multipart upload already supplies ordered, individually playable recordings.
     static func parts(_ view: Object?, _ bv: String) throws -> [Song] {
         guard let pages = view?["pages"] as? [Object], pages.count > 1 else { return [] }
-        let artist = (view?["owner"] as? Object)?["name"] as? String ?? ""
+        let artist = (view?["owner"] as? Object)?["name"] as? String ?? "", picture = picture(view)
         var numbers = Set<Int>()
         let songs = try pages.map { page -> Song in
             guard let n = page["page"] as? Int, numbers.insert(n).inserted,
@@ -110,16 +110,19 @@ enum Bili {
             }
             let title = Engine.oneLine(page["part"] as? String ?? "")
             return Song(video: video, title: title.isEmpty ? "P\(n)" : title, channel: artist,
-                        duration: (page["duration"] as? NSNumber)?.doubleValue)
+                        duration: (page["duration"] as? NSNumber)?.doubleValue, picture: picture)
         }
         return songs.sorted { ($0.video.part ?? 0) < ($1.video.part ?? 0) }
     }
 
+    private static func picture(_ view: Object?) -> URL? {
+        (view?["pic"] as? String).flatMap { URL(string: $0.replacingOccurrences(of: "http://", with: "https://") + "@336w_190h_1c.jpg") }
+    }
+
     static func song(_ view: Object?, _ bv: String) -> Song? {
         guard let view, let title = view["title"] as? String, !title.isEmpty, (view["pages"] as? [Object] ?? []).count <= 1 else { return nil }
-        let picture = (view["pic"] as? String).flatMap { URL(string: $0.replacingOccurrences(of: "http://", with: "https://") + "@336w_190h_1c.jpg") }
         return Song(id: bv, title: Engine.oneLine(title), channel: (view["owner"] as? Object)?["name"] as? String ?? "",
-                    duration: (view["duration"] as? NSNumber)?.doubleValue, site: .bilibili, picture: picture)
+                    duration: (view["duration"] as? NSNumber)?.doubleValue, site: .bilibili, picture: picture(view))
     }
 
     private static func extract(_ bv: String, view: Object?, engine: Engine) async throws -> TrackList {

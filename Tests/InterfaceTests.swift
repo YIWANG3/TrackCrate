@@ -39,12 +39,11 @@ import Observation
         }
         print("PASS: \(texts.count) texts in both languages")
 
-        let assets = Bundle.main.urls(forResourcesWithExtension: "svg", subdirectory: "Icons") ?? []
-        precondition(assets.count == CrateIcon.allCases.count)
-        for icon in CrateIcon.allCases {
-            precondition(icon.template?.isTemplate == true && icon.template?.isValid == true, icon.rawValue)
+        let symbols = CrateIcon.allCases.filter { $0 != .playInOrder }
+        for icon in symbols {
+            precondition(NSImage(systemSymbolName: icon.rawValue, accessibilityDescription: nil)?.isValid == true, icon.rawValue)
         }
-        print("PASS: \(assets.count) bundled templates resolve and render")
+        print("PASS: the system has all \(symbols.count) symbols")
     }
 
     /// What `L` looks up, as it is written in a source file. Values become $1, $2 and so on, and may hold texts of their own.

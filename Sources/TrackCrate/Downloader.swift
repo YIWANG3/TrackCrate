@@ -104,6 +104,12 @@ struct SongResult: Identifiable {
     /// The results are the songs of a playlist, even when it has only one.
     private var fromList = false
     @Published private(set) var partTitle: String?
+    /// The parts of videos among the results, once they have been read. Each is a recording of its own.
+    @Published private(set) var parts = [Song.ID: [Song]]()
+    /// The videos whose parts are shown below them.
+    @Published private(set) var unfolded = Set<Song.ID>()
+    /// The playlist that was made for the parts of a video.
+    private var partLists = [Song.ID: UUID]()
     private var restoreResults: (() -> Void)?
     var selectionLimit: Int { partTitle == nil ? settings.maxBatchSize : results.count }
     var selectable: [Int] {
@@ -120,6 +126,8 @@ struct SongResult: Identifiable {
     @Published var folded = false
     /// The conditions have changed since these results were found.
     private var outdated = false
+    /// What the button was last pressed for.
+    private var searched = ""
     /// The chosen lines of `playlist`, or songs of a batch.
     @Published var selected = Set<Int>()
     @Published var status = ""
@@ -224,9 +232,9 @@ struct SongResult: Identifiable {
     var agentTitle: String { backend.isEmpty ? L("选择 Agent") : agentName }
 
     var hasVideo: Bool { VideoSource(Discovery.from(note)) != nil || ShortLink.first(in: note).map(ShortLink.site) == .bilibili }
-    /// The song isn't named, but there are hints: a moment in a video, or text about it.
+    /// The song isn't named, but there are hints: a moment in a video, a picture, or text about it.
     var hasClues: Bool {
-        if !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if options.picture != nil { return true }
         guard hasVideo else { return false }
         if !options.position.isEmpty || Discovery.from(note).flatMap({ Discovery.timestamp($0.caption) }) != nil { return true }
         // A comment pasted below a video belongs to that video. Leave lists of
@@ -262,7 +270,7 @@ struct SongResult: Identifiable {
     }
     /// There is something to look for, or to choose from.
     var isReady: Bool {
-        isBatch || !playlist.isEmpty || !input.isEmpty || !options.references.isEmpty || !options.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isBatch || !playlist.isEmpty || !input.isEmpty || !options.references.isEmpty || options.picture != nil
     }
     /// Shared by the primary button and Return in the search editor.
     var canSubmit: Bool {
@@ -369,15 +377,20 @@ struct SongResult: Identifiable {
         return Tune(source: .file(file), title: item.title, artist: item.artist, seconds: collection.local[file]?.seconds, picture: collection.picture(item), song: item.id)
     }
 
-    /// A version may have been downloaded while it was being listened to.
+    /// A version may have been downloaded while it was being listened to. A video sounds when one of its parts does.
     func sound(_ song: Song) -> Player.State {
+        if let parts = parts[song.id] { return parts.lazy.map(sound).first { $0 != .idle } ?? .idle }
         let streamed = player.state(of: .video(song.video))
         return streamed == .idle ? player.state(of: collection.download(of: song.link).map(Tune.Source.file)) : streamed
     }
 
     func listen(_ song: Song) {
         guard sound(song) == .idle else { return player.toggle() }
-        withRecording(song.video) { self.player.toggle(self.tune(song)) }
+        if let first = parts[song.id]?.first {
+            unfolded.insert(song.id)
+            return player.toggle(tune(first))
+        }
+        withParts(of: song, found: { self.listen(song) }) { self.player.toggle(self.tune(song)) }
     }
 
     /// Play a song of the catalog. The other songs of the list it was chosen from follow.
@@ -443,27 +456,28 @@ struct SongResult: Identifiable {
     }
 
     func removeImage() {
-        options.evidence = ""
+        options.picture = nil
         clueProblem = ""
         clear()
     }
 
-    /// Keep the locally recognized text separate from the main editor. A screenshot
-    /// of URLs or a list must never start a direct download or become a batch.
-    func readClues(_ text: @escaping () async throws -> String) {
+    /// The picture stays apart from the main editor. A screenshot of links or a list
+    /// must never start a direct download or become a batch.
+    func addPicture(_ picture: @escaping () async throws -> CluePicture) {
         readingJob?.cancel()
         reading = true
         clueProblem = ""
         readingJob = Task {
-            var found = "", problem = L("这张截图里没有读到文字。")
-            do { found = try await text() } catch { problem = error.localizedDescription }
+            var found: CluePicture?, problem = ""
+            do { found = try await picture() } catch { problem = error.localizedDescription }
             guard !Task.isCancelled else { return }
-            found = found.trimmingCharacters(in: .whitespacesAndNewlines)
-            if found.isEmpty {
-                clueProblem = problem
-            } else {
+            clueProblem = problem
+            if let found {
                 clear()
-                options.evidence = found
+                // Words that have been searched for already were about another song. A link or a song of the catalog
+                // is what the picture is about.
+                if input == searched && target == nil && !hasVideo && note.range(of: "://") == nil { note = "" }
+                options.picture = found
             }
             reading = false
         }
@@ -471,6 +485,8 @@ struct SongResult: Identifiable {
 
     func clear() {
         partTitle = nil
+        parts = [:]
+        unfolded = []
         restoreResults = nil
         stopWebSearch()
         playlist = []
@@ -613,10 +629,11 @@ struct SongResult: Identifiable {
     func submit() {
         guard isReady, !working, !testing, !reading else { return }
         if reopens { return folded = false }
+        searched = input
         if folded { clear() }
         if isBatch {
             let jobs = selected.sorted().compactMap { index in results[index].picked.map { Download($0, for: results[index]) } }
-            if partTitle != nil { downloadParts(jobs[...]) }
+            if partTitle != nil { downloadGroup(jobs[...]) }
             else { download(jobs, filing: true) }
         } else if !playlist.isEmpty {
             let requests = selected.sorted().map { request(for: playlist[$0]) }
@@ -625,8 +642,7 @@ struct SongResult: Identifiable {
             openShortLinks(downloading: true) { [weak self] in self?.submit() }
         } else if !options.references.isEmpty {
             let references = options.references.map(\.display).joined(separator: "\n")
-            var clues: Object = ["references": references]
-            if !options.evidence.isEmpty { clues["evidence"] = SongClues.sanitized(options.evidence, limit: 1500) }
+            let clues: Object = ["references": references]
             clear()
             target = nil
             find(input, clues: clues)
@@ -654,8 +670,8 @@ struct SongResult: Identifiable {
     }
 
     private func find(_ text: String, asking: Bool?, clues: Object = [:], guessing: Bool = false, origin: Discovery?, with engine: Engine) async throws {
-        let target = target
-        let reading = try await Self.inBackground { try engine.interpret(text, asking: asking, clues: clues) }
+        let target = target, picture = options.picture?.data
+        let reading = try await Self.inBackground { try engine.interpret(text, asking: asking, clues: clues, picture: picture) }
         // A song that others should be like is none of them, whatever the reply says.
         let known = options.references.map { RecordingRanker.baseTitle($0.title) }
         let requests = reading.songs.filter { song in !known.contains { $0 == RecordingRanker.baseTitle(song.title ?? "") } }.map { song in
@@ -678,12 +694,12 @@ struct SongResult: Identifiable {
     }
 
     /// Find the song that is heard at some point of a video, or that is written about in the clues.
-    /// What a playlist or the video's own text already says needs no agent.
+    /// What a playlist or the video's own text already says needs no agent, but a picture is always looked at.
     private func identify() {
         var clues = SongClues(input)
+        let picture = options.picture
         // Without a video the field for the time isn't there, whatever was typed in it before.
         if hasVideo && !options.position.isEmpty { clues.position = options.position }
-        clues.evidence = [clues.evidence, options.evidence].filter { !$0.isEmpty }.joined(separator: "\n")
         run(L("正在核对线索…")) { [clues] engine in
             var clues = clues
             if let problem = clues.problem { throw Failure(problem) }
@@ -694,14 +710,14 @@ struct SongResult: Identifiable {
                     else { clues.video = try await source.read(engine: engine, at: clues.seconds) }
                 } catch {
                     try engine.cancellation.check()
-                    if clues.evidence.isEmpty && clues.question.isEmpty { throw Failure(L("读取失败，\(error.localizedDescription) 可以在输入框粘贴歌单或评论。")) }
+                    if picture == nil && clues.evidence.isEmpty && clues.question.isEmpty { throw Failure(L("读取失败，\(error.localizedDescription) 可以在输入框粘贴歌单或评论。")) }
                 }
                 try engine.cancellation.check()
             }
             if let problem = clues.problem { throw Failure(problem) }
             // The catalog already knows where this song came from.
             let target = self.target, origin = target == nil ? clues.origin : nil
-            if let song = clues.named {
+            if picture == nil, let song = clues.named {
                 try await self.search([SongResult(query: song, songs: [], browse: false, origin: origin, item: target?.item,
                                                   replacing: target?.replacing ?? false)], with: engine)
                 let time = clues.activeCue == nil ? nil : clues.seconds.map { L("视频 \(Discovery.clock($0)) 处") }
@@ -724,13 +740,33 @@ struct SongResult: Identifiable {
     /// While something else is going on the list stays as it is. A single recording plays or waits in the queue,
     /// and a multipart upload says itself that it has to be opened first.
     private func withRecording(_ video: Video, preferred: Int? = nil, expanded: (() -> Void)? = nil, single: @escaping () -> Void) {
+        lookForParts(of: video, show: { try self.showParts($0, title: $1, preferred: preferred) }, found: expanded, single: single)
+    }
+
+    /// The same for a row of the results. The parts appear below it, and everything else stays where it is.
+    private func withParts(of song: Song, found: (() -> Void)? = nil, single: @escaping () -> Void) {
+        guard parts[song.id] == nil else {
+            unfolded.insert(song.id)
+            return
+        }
+        lookForParts(of: song.video, show: { parts, _ in
+            self.parts[song.id] = parts.map { part in
+                var part = part
+                part.picture = song.picture ?? part.picture
+                return part
+            }
+            self.unfolded.insert(song.id)
+        }, found: found, single: single)
+    }
+
+    private func lookForParts(of video: Video, show: @escaping ([Song], String?) throws -> Void, found: (() -> Void)?, single: @escaping () -> Void) {
         guard video.site == .bilibili, video.part == nil, collection.download(of: video.link) == nil, !working, !testing else {
             return single()
         }
         let previous = status
         var opened = false
         run(L("正在读取分 P…"), then: {
-            if opened { expanded?() }
+            if opened { found?() }
             else { self.status = previous; single() }
         }) { engine in
             let view = try await Bili.read(.info, video.id, engine: engine)
@@ -738,10 +774,15 @@ struct SongResult: Identifiable {
             let parts = try Bili.parts(view, video.id)
             if !parts.isEmpty {
                 self.status = previous
-                try self.showParts(parts, title: view["title"] as? String, preferred: preferred)
+                try show(parts, view["title"] as? String)
                 opened = true
             }
         }
+    }
+
+    /// Show or hide the parts of a video that have been read.
+    func fold(_ song: Song) {
+        if unfolded.remove(song.id) == nil, parts[song.id] != nil { unfolded.insert(song.id) }
     }
 
     func showParts(_ parts: [Song], title: String?, preferred: Int? = nil) throws {
@@ -751,7 +792,7 @@ struct SongResult: Identifiable {
         if !results.isEmpty {
             let previousWeb = webJob == nil ? webSearch : nil
             restoreResults = { [weak self, results, selected, status, fromList, offered, outdated, playlist, playlistInfo, playlistName,
-                                destination, ownList, filed, target, failures] in
+                                destination, ownList, filed, target, failures, known = self.parts, unfolded] in
                 guard let self else { return }
                 self.results = results
                 self.selected = selected
@@ -767,6 +808,8 @@ struct SongResult: Identifiable {
                 self.filed = filed
                 self.target = target
                 self.failures = failures
+                self.parts = known
+                self.unfolded = unfolded
                 self.webSearch = previousWeb
             }
         }
@@ -1091,8 +1134,9 @@ struct SongResult: Identifiable {
         if selected.remove(index) == nil && selected.count < selectionLimit && (partTitle == nil || !isHere(index)) { selected.insert(index) }
     }
 
-    /// Take another version of a song in the batch.
+    /// Take another version of a song in the batch. It may be one part of a video that was found.
     func choose(_ song: Song, at index: Int) {
+        if !results[index].songs.contains(song) { results[index].songs.append(song) }
         results[index].pick = song.id
         if !selected.contains(index) { toggle(index) }
     }
@@ -1127,12 +1171,34 @@ struct SongResult: Identifiable {
 
     /// The result a song on screen belongs to. The same video may be among the versions of several.
     private func result(of song: Song) -> SongResult? {
-        results.first { $0.pick == song.id } ?? results.first { $0.songs.contains(song) }
+        if let result = results.first(where: { $0.pick == song.id }) ?? results.first(where: { $0.songs.contains(song) }) { return result }
+        guard song.video.part != nil, var result = results.first(where: { $0.songs.contains { parts[$0.id]?.contains(song) == true } }) else { return nil }
+        // The search was for something else than this part, unless it was for a song of the catalog.
+        if result.item == nil { result = SongResult(query: song.title, songs: [song], origin: result.origin, discovery: result.discovery) }
+        return result
     }
 
     func download(_ song: Song) {
         guard let result = result(of: song) else { return }
-        withRecording(song.video) { self.download([Download(song, for: result)]) }
+        withParts(of: song) { self.download([Download(song, for: result)]) }
+    }
+
+    /// Every part of a video that isn't here yet. They come into a playlist of their own, in their order.
+    func downloadParts(of song: Song) {
+        guard let all = parts[song.id] else { return }
+        let jobs = all.filter { collection.download(of: $0.link) == nil && !isWaiting($0) }.compactMap { part in
+            result(of: part).map { Download(part, for: SongResult(query: part.title, songs: [part], origin: $0.origin, discovery: $0.discovery)) }
+        }
+        downloadGroup(jobs[...], of: Album(id: song.id, title: Self.listName(song.title), parts: all))
+    }
+
+    /// Whether it is on its way already.
+    func isWaiting(_ song: Song) -> Bool {
+        guard active != song.id, collection.download(of: song.link) == nil else { return false }
+        return pendingDownloads.contains { batch in
+            batch.remaining.contains { $0.video == song.video }
+                || batch.jobs.contains { $0.video == song.video && (batch.state == .queued || failures[$0.key] == nil) }
+        }
     }
 
     /// The sound of a Bilibili video as it is, without looking for the song.
@@ -1215,6 +1281,13 @@ struct SongResult: Identifiable {
     /// The song of a line of the list has been downloaded.
     private func isHere(_ line: Int) -> Bool { collection.download(of: results[line].picked?.link) != nil }
 
+    /// A video that consists of several recordings.
+    struct Album {
+        let id: Song.ID
+        let title: String
+        let parts: [Song]
+    }
+
     /// The panel, library, browser and MCP clients feed the same serial worker.
     struct Batch: Identifiable {
         enum Source: String {
@@ -1243,6 +1316,8 @@ struct SongResult: Identifiable {
         let filing: Filing?
         let source: Source
         var remaining: ArraySlice<Download> = []
+        /// The video among the results that all of these are parts of.
+        var album: Album?
         var external: Bool { source != .app }
         var state = State.queued
         var completed = 0
@@ -1277,11 +1352,12 @@ struct SongResult: Identifiable {
         else { downloads[i].state = .cancelled }
     }
 
-    private func downloadParts(_ jobs: ArraySlice<Download>) {
-        guard partTitle != nil, !jobs.isEmpty else { return }
+    /// Parts of one video, as many at a time as a batch may have.
+    private func downloadGroup(_ jobs: ArraySlice<Download>, of album: Album? = nil) {
+        guard partTitle != nil || album != nil, !jobs.isEmpty else { return }
         let group = jobs.prefix(max(1, settings.maxBatchSize))
         do {
-            _ = try enqueue(Array(group), fromInput: true, filing: true, source: .app, remaining: jobs.dropFirst(group.count))
+            _ = try enqueue(Array(group), fromInput: true, filing: true, source: .app, remaining: jobs.dropFirst(group.count), album: album)
         } catch { status = error.localizedDescription }
     }
 
@@ -1296,7 +1372,7 @@ struct SongResult: Identifiable {
         }
     }
 
-    private func enqueue(_ jobs: [Download], fromInput: Bool, filing: Bool, source: Batch.Source, remaining: ArraySlice<Download> = []) throws -> UUID {
+    private func enqueue(_ jobs: [Download], fromInput: Bool, filing: Bool, source: Batch.Source, remaining: ArraySlice<Download> = [], album: Album? = nil) throws -> UUID {
         guard jobs.count <= settings.maxBatchSize else { throw Failure(L("一次最多 \(settings.maxBatchSize) 首，请分批添加")) }
         let pending = pendingDownloads
         // A panel selection may carry playlist order or discovery metadata.
@@ -1308,7 +1384,7 @@ struct SongResult: Identifiable {
         }) { return existing.id }
         guard pending.count < settings.maxBatchSize else { throw Failure(L("下载队列已满，请稍后重试")) }
         let batch = Batch(jobs: jobs, catalog: collection.file.url, folder: collection.folder,
-                          fromInput: fromInput, filing: filing ? filingPlan() : nil, source: source, remaining: remaining)
+                          fromInput: fromInput, filing: filing ? filingPlan(for: album) : nil, source: source, remaining: remaining, album: album)
         // Bound completed history without dropping queued work.
         if downloads.count >= 80, let old = downloads.firstIndex(where: { !$0.state.pending }) {
             downloads.remove(at: old)
@@ -1334,7 +1410,12 @@ struct SongResult: Identifiable {
 
     /// Capture the chosen playlist and order at submission, before later
     /// searches or selections can change the visible results.
-    private func filingPlan() -> Batch.Filing? {
+    private func filingPlan(for album: Album? = nil) -> Batch.Filing? {
+        if let album {
+            let list = partLists[album.id].flatMap { id in collection.playlists.contains { $0.id == id } ? id : nil }
+            return Batch.Filing(destination: list.map(Destination.playlist) ?? .new(album.title),
+                                listed: album.parts.enumerated().compactMap { line, part in part.link.map { (line: line, link: $0) } })
+        }
         guard isBatch, let destination else { return nil }
         let others: (Int) -> Bool = switch destination {
         case .new: isHere
@@ -1348,7 +1429,7 @@ struct SongResult: Identifiable {
 
     private func startDownload(_ batch: Batch) {
         let jobs = batch.jobs, fromInput = batch.fromInput
-        run(L("准备下载…"), then: { self.downloadParts(batch.remaining) }) { engine in
+        run(L("准备下载…"), then: { self.downloadGroup(batch.remaining, of: batch.album) }) { engine in
             var saved = [Entry](), failed = [Entry]()
             // Stopping keeps what was finished.
             defer {
@@ -1358,9 +1439,10 @@ struct SongResult: Identifiable {
                         saved.count == jobs.count ? .completed : saved.isEmpty ? .failed : .partial
                 }
                 if self.finished > 0, let filing = batch.filing {
-                    self.fileAway(filing.listed.compactMap { song in
+                    let list = self.fileAway(filing.listed.compactMap { song in
                         self.collection.item(for:self.collection.download(of:song.link)).map { (song.line, $0.id) }
                     }, in:filing.destination)
+                    if let album = batch.album, let list { self.partLists[album.id] = list }
                 }
                 if !fromInput, let problem = failed.first { self.fetchProblem = problem.text + (failed.count > 1 ? L(" · 共 \(failed.count) 首失败") : "") }
                 if self.results.isEmpty { self.entries = failed + saved }
@@ -1445,8 +1527,8 @@ struct SongResult: Identifiable {
 
     func keep(_ song: Song) {
         guard let result = result(of: song) else { return }
-        let title = offered ? result.query : song.title
-        withRecording(song.video) { self.keep(song, for: result, title: title) }
+        let title = offered && song.video.part == nil ? result.query : song.title
+        withParts(of: song) { self.keep(song, for: result, title: title) }
     }
 
     private func keep(_ song: Song, for result: SongResult, title: String) {
@@ -1492,12 +1574,11 @@ struct SongResult: Identifiable {
         } else if !playlist.isEmpty {
             let lines = selected.sorted().filter(playlist.indices.contains)
             keep(lines.map { Favorite.cue(playlist[$0], from: origin) }, lines: lines)
-        } else if hasVideo && !input.contains("\n") && (!options.position.isEmpty || !options.evidence.isEmpty) {
+        } else if hasVideo && !input.contains("\n") && !options.position.isEmpty {
             // What is known about the moment is saved with it.
             var clues = SongClues(input)
-            if !options.position.isEmpty { clues.position = options.position }
-            clues.evidence = options.evidence
-            if !options.position.isEmpty, Discovery.timestamp(options.position) == nil { return collectionError = clues.problem ?? "" }
+            clues.position = options.position
+            if Discovery.timestamp(options.position) == nil { return collectionError = clues.problem ?? "" }
             keep([clues.origin].compactMap { $0 }.map(Favorite.bookmark))
         } else {
             let rows = Bili.timedRows(note)
@@ -1520,17 +1601,21 @@ struct SongResult: Identifiable {
 
     /// The name of the playlist or video the songs on screen come from.
     var suggestedName: String {
-        let name = playlistName.isEmpty ? playlistInfo?.videoTitle ?? "" : playlistName
-        return name.isEmpty ? L("歌单 ") + Date().formatted(.iso8601.month().day()) : String(name.prefix(60))
+        Self.listName(playlistName.isEmpty ? playlistInfo?.videoTitle ?? "" : playlistName)
     }
 
-    private func fileAway(_ songs: [(line: Int, id: UUID)], in place: Destination?) {
-        guard let place, !songs.isEmpty else { return }
+    static func listName(_ name: String) -> String {
+        name.isEmpty ? L("歌单 ") + Date().formatted(.iso8601.month().day()) : String(name.prefix(60))
+    }
+
+    /// The playlist they are in now, when it is a new one.
+    @discardableResult private func fileAway(_ songs: [(line: Int, id: UUID)], in place: Destination?) -> UUID? {
+        guard let place, !songs.isEmpty else { return nil }
         do {
             switch place {
             case .playlist(let id):
                 // It may have been deleted while the songs were downloaded.
-                guard let list = collection.playlists.first(where: { $0.id == id }) else { return }
+                guard let list = collection.playlists.first(where: { $0.id == id }) else { return nil }
                 // What was in the playlist before says nothing about the order of this list.
                 let before = Set(list.songs)
                 for song in songs where !before.contains(song.id) { filed[id, default: [:]][song.line] = song.id }
@@ -1543,7 +1628,9 @@ struct SongResult: Identifiable {
                     destination = .playlist(list)
                     ownList = list
                 }
+                return list
             }
         } catch { collectionError = error.localizedDescription }
+        return nil
     }
 }

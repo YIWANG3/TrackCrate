@@ -2,16 +2,10 @@ import SwiftUI
 
 /// Use the same monochrome double note that Music uses for unillustrated songs.
 /// The system app's artwork can vary by OS release. Keep a system-symbol fallback.
-/// The beam is fainter than the heads, to go with the two strengths of the other icons.
 struct SongNote: View {
     static let template = Bundle(path: "/System/Applications/Music.app")?.image(forResource: "Empty_Music_Note")
 
     var body: some View {
-        note.mask(LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0.35), .init(color: .black, location: 0.6)],
-                                 startPoint: .top, endPoint: .bottom))
-    }
-
-    @ViewBuilder private var note: some View {
         if let image = Self.template {
             Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
         } else {
@@ -40,6 +34,8 @@ struct Cover: View {
 /// A picture that plays what it shows. The one place to start a song in every list.
 struct CoverButton: View {
     let picture: URL?
+    /// Shown instead of a picture that all the songs around it have in common.
+    var number: Int?
     let width: CGFloat
     let height: CGFloat
     var radius: CGFloat = 8
@@ -54,7 +50,13 @@ struct CoverButton: View {
     var body: some View {
         let shown = enabled && (hover || near || state != .idle), small = height < 60
         Button(action: action) {
-            Cover(picture: picture, size: small ? 14 : 30)
+            Group {
+                if let number {
+                    Text("\(number)").font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary).opacity(shown ? 0 : 1)
+                } else {
+                    Cover(picture: picture, size: small ? 14 : 30)
+                }
+            }
                 .frame(width: width, height: height)
                 .background(Color.ink.opacity(0.06))
                 .overlay {
@@ -212,13 +214,22 @@ struct PlayerBar: View {
     }
 }
 
+/// What a menu offers for the order of playing, by the player and above a list. Both show and set the same.
+struct PlayModes: View {
+    @ObservedObject var player: Player
+
+    var body: some View {
+        Picker(L("播放顺序"), selection: $player.mode) {
+            ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
+        }
+        .pickerStyle(.inline).labelsHidden()
+    }
+}
+
 extension PlayerBar {
     private var modes: some View {
         Menu {
-            Picker(L("播放顺序"), selection: $player.mode) {
-                ForEach(Player.Mode.allCases, id: \.self) { mode in Label { Text(mode.title) } icon: { Glyph(mode.symbol) }.tag(mode) }
-            }
-            .pickerStyle(.inline).labelsHidden()
+            PlayModes(player: player)
         } label: {
             Glyph(player.mode.symbol, size: 17)
                 .foregroundStyle(player.mode == .order ? .secondary : .primary)

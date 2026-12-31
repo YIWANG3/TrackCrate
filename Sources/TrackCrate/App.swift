@@ -98,7 +98,7 @@ struct TrackCrateApp: App {
                 NSApp.terminate(nil)
             }
         } label: {
-            Glyph(.waveform, size: 19).accessibilityElement().accessibilityLabel("TrackCrate")
+            Glyph(.waveform, size: 16).accessibilityElement().accessibilityLabel("TrackCrate")
         }
         .commands {
             CommandGroup(replacing: .appSettings) {

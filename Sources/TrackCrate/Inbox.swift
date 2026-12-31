@@ -371,7 +371,7 @@ struct Inbox: View {
             // Every part follows its own height, and the panel their sum.
             Growing {
                 VStack(spacing: 0) {
-                    if !listing && !lib.options.evidence.isEmpty { imageChip.transition(.opacity) }
+                    if !listing, let picture = lib.options.picture { imageChip(picture).transition(.opacity) }
                     if let target = lib.target {
                         TargetChip(target: target) { lib.dropTarget() }
                             .disabled(lib.working)
@@ -380,7 +380,7 @@ struct Inbox: View {
                             .transition(.opacity)
                     }
                 }
-                .moves(Motion.fade, with: lib.options.evidence.isEmpty)
+                .moves(Motion.fade, with: lib.options.picture == nil)
                 .moves(Motion.fade, with: lib.target == nil)
             }
             OptionsView(lib: lib, library: lib.collection, expanded: wm.optionsExpanded && !listing)
@@ -447,19 +447,19 @@ struct Inbox: View {
         return kind + (lib.status.isEmpty && lib.tools.missing.isEmpty ? "" : " status")
     }
 
-    private var imageChip: some View {
+    private func imageChip(_ picture: CluePicture) -> some View {
         HStack {
             Button(action: lib.removeImage) {
                 HStack(spacing: 6) {
-                    Glyph(.image, size: 16)
-                    Text(Engine.oneLine(lib.options.evidence)).lineLimit(1)
+                    Image(decorative: picture.preview, scale: 1).resizable().scaledToFill()
+                        .frame(width: 18, height: 18).clipShape(.rect(cornerRadius: 4))
+                    Text(L("图片"))
                     Glyph(.remove, size: 13)
                 }
             }
             .buttonStyle(ChipStyle(selected: true))
             .accessibilityLabel(L("移除图片"))
-            .accessibilityValue(lib.options.evidence)
-            .help(lib.options.evidence)
+            .help(L("移除图片"))
             .disabled(lib.working || lib.reading)
             Spacer(minLength: 0)
         }
@@ -651,44 +651,65 @@ struct Inbox: View {
     @ViewBuilder
     private var results: some View {
         if lib.isBatch {
-            ScrollView {
+            unfolding {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(lib.results.enumerated()), id: \.element.id) { index, result in
+                        let whole = whole(of: result)
                         BatchRow(result: result, selected: lib.selected.contains(index),
                                  full: lib.selected.count >= lib.selectionLimit, state: state(result.picked),
-                                 sound: result.picked.map(lib.sound) ?? .idle, listen: lib.listen) {
+                                 sound: result.picked.map(lib.sound) ?? .idle, listen: lib.listen,
+                                 unfolded: whole.map { lib.unfolded.contains($0.id) }, fold: { if let whole { lib.fold(whole) } }) {
                             lib.toggle(index)
                         } choose: {
                             lib.choose($0, at: index)
                         }
+                        if let whole, lib.unfolded.contains(whole.id) {
+                            ForEach(lib.parts[whole.id] ?? []) { part in
+                                PartRow(song: part, state: state(part), sound: lib.sound(part), listen: { lib.listen(part) },
+                                        chosen: result.pick == part.id, choose: { lib.choose(part, at: index) })
+                                    .padding(.leading, 50)
+                                    .transition(.arrive)
+                            }
+                        }
                     }
                 }
+                .moves(with: lib.unfolded)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(310, CGFloat(lib.results.count) * 46 - 2))
+            .frame(height: min(310, CGFloat(lib.results.count) * 46 - 2 + partsHeight(lib.results.compactMap(whole), spacing: 2)))
             .disabled(lib.working)
             .padding(.horizontal, 14)
             .padding(.bottom, 2)
         } else if !lib.results.isEmpty {
             let candidates = lib.candidates
-            ScrollView {
+            unfolding {
                 LazyVStack(spacing: 4) {
                     ForEach(candidates) { candidate in
-                        let song = candidate.song
+                        let song = candidate.song, parts = lib.parts[song.id], unfolded = lib.unfolded.contains(song.id)
                         CandidateRow(song: song, hint: candidate.hint, state: state(song), busy: lib.working, missing: lib.tools.missing(for: song.site),
-                                     saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) }) {
+                                     saved: lib.collection.contains(song.link), sound: lib.sound(song), listen: { lib.listen(song) },
+                                     parts: parts?.count, left: parts?.count { !isHere($0) && !lib.isWaiting($0) } ?? 0, unfolded: unfolded,
+                                     fold: { lib.fold(song) }, chooseAll: { lib.downloadParts(of: song) }) {
                             lib.keep(song)
                         } choose: {
                             lib.download(song)
                         }
                         .transition(.arrive)
+                        if let parts, unfolded {
+                            ForEach(parts) { part in
+                                PartRow(song: part, state: state(part), sound: lib.sound(part), listen: { lib.listen(part) },
+                                        missing: lib.tools.missing(for: part.site), saved: lib.collection.contains(part.link),
+                                        keep: { lib.keep(part) }, choose: { lib.download(part) })
+                                    .padding(.leading, 56)
+                                    .transition(.arrive)
+                            }
+                        }
                     }
                 }
                 .moves(with: candidates.map(\.id))
+                .moves(with: lib.unfolded)
             }
-            .scrollBounceBehavior(.basedOnSize)
             // Half a row shows that there is more.
-            .frame(height: max(0, min(275, CGFloat(candidates.count) * 62 - 4)))
+            .frame(height: max(0, min(lib.unfolded.isEmpty ? 275 : 300, CGFloat(candidates.count) * 62 - 4 + partsHeight(candidates.map(\.song), spacing: 4))))
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
             if let phrase = lib.webPhrase { webRow(phrase) }
@@ -720,9 +741,36 @@ struct Inbox: View {
         }
     }
 
+    /// The video of a batch's song that has parts to choose from. Afterwards the song may be one of them.
+    private func whole(of result: SongResult) -> Song? {
+        guard lib.partTitle == nil, let pick = result.picked else { return nil }
+        return result.songs.first { lib.parts[$0.id] != nil && ($0 == pick || lib.parts[$0.id]?.contains(pick) == true) }
+    }
+
+    private func partsHeight(_ songs: [Song], spacing: CGFloat) -> CGFloat {
+        CGFloat(songs.reduce(0) { $0 + (lib.unfolded.contains($1.id) ? lib.parts[$1.id]?.count ?? 0 : 0) }) * (PartRow.height + spacing)
+    }
+
+    /// A list whose rows can show more below them. It moves as far as it takes to see that.
+    private func unfolding(@ViewBuilder _ content: () -> some View) -> some View {
+        let list = content()
+        return ScrollViewReader { place in
+            ScrollView { list }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: lib.unfolded) { before, now in
+                    guard let id = now.subtracting(before).first, let parts = lib.parts[id], let last = parts.last else { return }
+                    // The rows are there only after this.
+                    Task { Motion.run(Motion.content) { parts.count > 4 ? place.scrollTo(id, anchor: .top) : place.scrollTo(last.id) } }
+                }
+        }
+    }
+
+    private func isHere(_ song: Song) -> Bool { lib.collection.download(of: song.link) != nil }
+
     private func state(_ song: Song?) -> SongState {
         guard let song else { return .idle }
         if lib.active == song.id { return .downloading(lib.progress) }
+        if song.video.part != nil && lib.isWaiting(song) { return .waiting }
         if let reason = lib.failures[song.id] { return .failed(reason) }
         return lib.collection.download(of: song.link).map(SongState.downloaded) ?? .idle
     }
@@ -946,7 +994,7 @@ private struct PlaylistRow: View {
 
 /// What has happened to a version on this Mac.
 private enum SongState {
-    case idle, downloading(DownloadProgress), downloaded(URL), failed(String)
+    case idle, waiting, downloading(DownloadProgress), downloaded(URL), failed(String)
 
     var progress: DownloadProgress? {
         if case .downloading(let progress) = self { return progress }
@@ -956,8 +1004,10 @@ private enum SongState {
 
 private extension Song {
     /// A readable source name also works without platform colors.
-    var summary: String {
-        [site.name, channel, duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    var summary: String { summary(parts: nil) }
+
+    func summary(parts: Int?) -> String {
+        [site.name, channel, parts.map { L("\($0) 个分 P") } ?? "", duration.flatMap(LocalTrack.formatDuration) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -1020,6 +1070,9 @@ private struct BatchRow: View {
     let state: SongState
     let sound: Player.State
     let listen: (Song) -> Void
+    /// Whether its parts are shown, nil when it has none.
+    var unfolded: Bool?
+    var fold: () -> Void = {}
     let toggle: () -> Void
     let choose: (Song) -> Void
     @State private var hover = false
@@ -1080,7 +1133,8 @@ private struct BatchRow: View {
                     Text(L("待确认")).font(TrackFont.detail).foregroundStyle(.warning).help(result.title == nil ? L("Agent 不确定这是不是你要的版本") : L("搜到的视频标题里没有这首歌名，先试听一下"))
                 }
             }
-            if !result.songs.isEmpty && result.picked?.video.part == nil {
+            if let unfolded { FoldButton(unfolded: unfolded, action: fold) }
+            if result.songs.count > 1 || !result.songs.isEmpty && result.picked?.video.part == nil {
                 Menu {
                     ForEach(result.songs) { song in
                         Toggle(isOn: Binding(get: { song.id == result.pick }, set: { _ in choose(song) })) {
@@ -1115,6 +1169,13 @@ private struct CandidateRow: View {
     let saved: Bool
     let sound: Player.State
     let listen: () -> Void
+    /// How many parts it has, nil when it has none or nobody has looked yet.
+    var parts: Int?
+    /// The parts that can still be downloaded.
+    var left = 0
+    var unfolded = false
+    var fold: () -> Void = {}
+    var chooseAll: () -> Void = {}
     let keep: () -> Void
     let choose: () -> Void
     @State private var hover = false
@@ -1130,7 +1191,7 @@ private struct CandidateRow: View {
                 if case .failed(let reason) = state {
                     Text(reason).foregroundStyle(.warning).font(TrackFont.detail).help(reason)
                 } else {
-                    Text(song.summary).foregroundStyle(.secondary).font(TrackFont.detail)
+                    Text(song.summary(parts: parts)).foregroundStyle(.secondary).font(TrackFont.detail)
                 }
             }
             .lineLimit(1)
@@ -1144,7 +1205,14 @@ private struct CandidateRow: View {
                     .allowsHitTesting(hover)
             }
 
-            if case .downloaded(let file) = state {
+            if parts != nil {
+                if left > 0 {
+                    GhostButton(L("全部下载"), action: chooseAll).fixedSize()
+                        .disabled(!missing.isEmpty)
+                        .help(missing.isEmpty ? L("下载还没有的 \(left) 首，按顺序放进歌单「\(Downloader.listName(song.title))」") : L("下载需要 ") + missing.joined(separator: "、"))
+                }
+                FoldButton(unfolded: unfolded, action: fold)
+            } else if case .downloaded(let file) = state {
                 GhostIconButton(symbol: .folder, help: L("在访达中显示"), size: 13) {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
@@ -1164,8 +1232,87 @@ private struct CandidateRow: View {
         .frame(height: 58)
         .downloadProgress(state.progress)
         .contentShape(Rectangle())
+        // The part that is playing says so by itself.
+        .background(Color.ink.opacity(sound != .idle && !unfolded ? 0.07 : hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
+        .onHover { hover = $0 }
+    }
+}
+
+private struct FoldButton: View {
+    let unfolded: Bool
+    let action: () -> Void
+
+    var body: some View {
+        GhostIconButton(symbol: .expand, help: unfolded ? L("收起分 P") : L("展开分 P"), size: 11, action: action)
+            .rotationEffect(.degrees(unfolded ? 180 : 0))
+            .moves(with: unfolded)
+    }
+}
+
+/// One part of a video, below the video itself.
+private struct PartRow: View {
+    static let height: CGFloat = 40
+
+    let song: Song
+    let state: SongState
+    let sound: Player.State
+    let listen: () -> Void
+    var missing = [String]()
+    var saved = false
+    /// Whether it is the version a batch will download. nil outside of a batch, where each part is downloaded by itself.
+    var chosen: Bool?
+    var keep: () -> Void = {}
+    let choose: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            CoverButton(picture: nil, number: song.video.part, width: 30, height: 30, radius: 6, state: sound, near: hover, label: L("试听 ") + song.title, action: listen)
+                .padding(.trailing, 7)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title).font(TrackFont.body)
+                if case .failed(let reason) = state {
+                    Text(reason).font(TrackFont.detail).foregroundStyle(.warning).help(reason)
+                }
+            }
+            .lineLimit(1)
+            .help(song.title)
+            Spacer(minLength: 8)
+            if let duration = song.duration.flatMap(LocalTrack.formatDuration) {
+                Text(duration).font(TrackFont.detail).monospacedDigit().foregroundStyle(.secondary).padding(.trailing, 6)
+            }
+            actions
+        }
+        .padding(.leading, 6).padding(.trailing, 10)
+        .frame(height: Self.height)
+        .downloadProgress(state.progress)
+        .contentShape(Rectangle())
         .background(Color.ink.opacity(sound != .idle ? 0.07 : hover ? 0.05 : 0), in: .rect(cornerRadius: 9))
         .onHover { hover = $0 }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if let chosen {
+            if chosen {
+                Glyph(.check, size: 15).frame(width: 28, height: 28).accessibilityLabel(L("已选"))
+            } else {
+                GhostButton(L("用这个"), action: choose).fixedSize().accessibilityLabel(L("用这个 ") + song.title)
+            }
+        } else if case .downloaded(let file) = state {
+            GhostIconButton(symbol: .folder, help: L("在访达中显示"), size: 13) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        } else {
+            GhostIconButton(symbol: saved ? .selected : .bookmark, help: saved ? L("已记进曲库") : L("只记下，不下载"), size: 14, action: keep)
+                .disabled(saved)
+            switch state {
+            case .downloading(let progress): DownloadMeter(progress: progress)
+            case .waiting: Glyph(.queue, size: 16).foregroundStyle(.secondary).frame(width: 28, height: 28).help(L("排队中")).accessibilityLabel(L("排队中"))
+            default:
+                GhostIconButton(symbol: .download, help: missing.isEmpty ? L("下载") : L("下载需要 ") + missing.joined(separator: "、"), size: 15, action: choose)
+                    .disabled(!missing.isEmpty)
+                    .accessibilityLabel(L("下载 ") + song.title)
+            }
+        }
     }
 }
 
@@ -1225,15 +1372,14 @@ private struct ErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Glyph(.warning)
                 .foregroundStyle(.warning)
+            // Whole, an agent may ask for something here.
             Text(text)
                 .font(TrackFont.body)
                 .foregroundStyle(.primary.opacity(0.9))
-                .lineLimit(2)
                 .textSelection(.enabled)
-                .help(text)
             Spacer(minLength: 6)
             GhostButton(L("知道了"), action: onDismiss).fixedSize()
         }

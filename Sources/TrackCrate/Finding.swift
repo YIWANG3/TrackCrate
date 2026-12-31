@@ -34,8 +34,8 @@ struct SearchOptions: Equatable {
     var references: [SavedReference] = []
     /// Where in the linked video the song is heard.
     var position = ""
-    /// Only locally recognized image text. Typed hints belong to the main editor.
-    var evidence = ""
+    /// The agent looks at it. Typed hints belong to the main editor.
+    var picture: CluePicture?
 
     /// The sites without those the user left out before. When none would be left, all of them are back.
     static func sites(without skipped: [String]) -> Set<Site> {

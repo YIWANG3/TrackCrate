@@ -164,7 +164,8 @@ struct EngineConfig {
     var longest: Double?
     /// Where to search for songs, as ticked by the user.
     var sites: Set<Site> = [.youtube]
-    var handoff: ((String, String) -> String?)?
+    /// The agent, the question and the picture that goes with it.
+    var handoff: ((String, String, Data?) -> String?)?
     var cliTimeout: Double = 150
     var ocrInterval: Int = 6
     var ocrMaxMinutes: Int = 60
@@ -241,7 +242,8 @@ struct Engine {
     var pictureReady: ((URL) -> Void)?
     var transferProgress: ((Double) -> Void)?
     let report: (String)->Void
-    func run(_ tool: String, _ args: [String], input: String = "", timeout: Double = 150, executable: String? = nil,
+    /// `piped` input is for tools that read nothing from a file.
+    func run(_ tool: String, _ args: [String], input: String = "", piped: Bool = false, timeout: Double = 150, executable: String? = nil,
              environment: [String:String]? = nil, useErrorOutput: Bool = false, partial: Bool = false, in folder: URL? = nil, trackDownload: Bool = false) throws -> String {
         try cancellation.check()
         guard let path = executable ?? tools.find(tool) else { throw Failure(L("未检测到 ")+tool) }
@@ -263,7 +265,8 @@ struct Engine {
         let out = try FileHandle(forWritingTo:file("out"))
         let err = try FileHandle(forWritingTo:file("err"))
         defer { try? out.close(); try? err.close(); try? reader.close() }
-        task.standardInput = reader
+        let pipe = piped ? Pipe() : nil
+        if let pipe { task.standardInput = pipe } else { task.standardInput = reader }
         task.standardOutput = out
         task.standardError = err
         var meter = TransferReader(tool: tool, in: folder, output: file("out"), error: file("err"),
@@ -272,6 +275,14 @@ struct Engine {
         let done = DispatchSemaphore(value:0)
         task.terminationHandler = { _ in done.signal() }
         try task.run()
+        if let writer = pipe?.fileHandleForWriting {
+            // The tool may stop before it has read everything.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global().async {
+                try? writer.write(contentsOf: Data(input.utf8))
+                try? writer.close()
+            }
+        }
         let deadline = DispatchTime.now() + timeout
         do {
             while done.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
@@ -459,9 +470,9 @@ struct Engine {
     }
     /// The songs in the input, or songs that fit its description. Links are taken as they are before this, see `links`.
     /// `asking` is what the user chose, nil leaves it to the text. `clues` always need the agent.
-    func interpret(_ note:String, asking:Bool? = nil, clues:Object = [:]) throws -> Reading {
+    func interpret(_ note:String, asking:Bool? = nil, clues:Object = [:], picture:Data? = nil) throws -> Reading {
         let addresses = ShortLink.links(in:note), link = addresses.first
-        if asking != true && clues.isEmpty {
+        if asking != true && clues.isEmpty && picture == nil {
             let lines = note.components(separatedBy:.newlines).map{Bili.query($0)}.filter{!$0.isEmpty}
             if let queries = Self.plainQueries(note) ?? (asking == false && link == nil && !lines.isEmpty ? lines : nil) {
                 return Reading(songs:queries.map{Wanted(query:$0)})
@@ -498,8 +509,8 @@ struct Engine {
                 }
             }
         }
-        report(L("正在请 ") + AgentClient.title(backend) + L(" 找歌…"))
-        let result = try ask(Self.findInstruction,context)
+        report(L("正在请 ") + AgentClient.title(backend) + (picture == nil ? L(" 找歌…") : L(" 看图找歌…")))
+        let result = try ask(Self.findInstruction + (picture == nil ? "" : Self.pictureInstruction),context,picture:picture)
         var seen = Set<String>()
         let songs = (result["songs"] as? [Object] ?? []).compactMap { row -> Wanted? in
             func text(_ key:String, _ limit:Int = 90) -> String {
@@ -513,9 +524,11 @@ struct Engine {
         }
         let suggested = result["suggested"] as? Bool ?? false
         if !songs.isEmpty {return Reading(songs:suggested ? Array(songs.prefix(10)) : songs,asked:true,suggested:suggested)}
-        if let question = result["question"] as? String, !question.isEmpty {throw Failure(String(question.prefix(160)))}
+        if let question = result["question"] as? String, !question.isEmpty {
+            throw Failure(question.count > 400 ? String(question.prefix(400)) + "…" : question)
+        }
         let plain = note.trimmingCharacters(in:.whitespacesAndNewlines)
-        if link == nil && (2...80).contains(plain.count) && !plain.contains("\n") {
+        if link == nil && picture == nil && (2...80).contains(plain.count) && !plain.contains("\n") {
             return Reading(songs:[Wanted(query:plain,browse:true)],asked:true)
         }
         throw Failure(L("请补充歌名、歌手或歌单评论"))
@@ -531,6 +544,12 @@ struct Engine {
     完全看不出要找什么时 songs 为空，在 question 里用一句\(InterfaceLanguage.shared.english ? "英文" : "中文")问最有用的一点。
     仅返回 {"songs":[{"artist":"歌手","title":"歌名","version":"","reason":""}],"suggested":false,"question":""}
     """ }
+    static let pictureInstruction = """
+    随附的图片是用户给的线索，可能是专辑封面、播放器截图、歌单或视频画面。先看清图里是什么，再和 note 一起判断，两者说的不是一首歌时以 note 为准。角落里的字可能只是水印。
+    图里写着歌名就逐首列出，suggested=false。
+    图片像专辑封面时，note 里歌手名后面的词多半是专辑名，例如「Adele 25」指专辑《25》，「Weezer Weezer」指同名专辑。知道是哪张专辑、又没说要哪首时，先回想它的完整曲目，再从中列出三到五首，不要拿同一歌手其他专辑的歌来凑，reason 写明专辑名和年份，suggested=true。
+    只根据文字、图案和版式辨认，不凭长相猜人物是谁。图里只有人像、风景、水印或与音乐无关的字，note 也没有说明时，就是认不出，不要猜歌：songs 必须为空，question 先请用户补充歌手或专辑名，再用几个词说看到了什么，一共不超过两个短句。
+    """
     private func searchYouTube(_ query:String) throws -> [Song] {
         let data = try parse(run("yt-dlp",yt+["--flat-playlist","-J","--","ytsearch\(config.longest == nil ? 10 : 20):"+query],timeout:18))
         var songs = [Song]()

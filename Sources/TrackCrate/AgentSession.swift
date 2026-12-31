@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// A single ACP v1 text turn. No terminal, client filesystem, authentication
+/// A single ACP v1 turn with text and maybe a picture. No terminal, client filesystem, authentication
 /// flow, external MCP server, or shared conversation is exposed to the agent.
 final class AgentSession {
     private let provider: Subscription
@@ -69,18 +69,21 @@ final class AgentSession {
     }
 
     func run(_ path: String, _ args: [String], _ environment: [String:String], _ directory: URL,
-             account: String, prompt: String?) throws -> String {
+             account: String, prompt: String?, picture: Data? = nil) throws -> String {
         try withProcess(path, args, environment, directory) {
-            try converse(directory, account: account, prompt: prompt)
+            try converse(directory, account: account, prompt: prompt, picture: picture)
         }
     }
 
-    private func converse(_ directory: URL, account: String, prompt: String?) throws -> String {
+    private func converse(_ directory: URL, account: String, prompt: String?, picture: Data?) throws -> String {
         let hello = try call("initialize", [
             "protocolVersion": 1, "clientInfo": ["name":"TrackCrate", "version":"1"],
             "clientCapabilities": ["fs": ["readTextFile":false, "writeTextFile":false], "terminal":false] as Object
         ])
         guard hello["protocolVersion"] as? Int == 1, let capabilities = hello["agentCapabilities"] as? Object else { throw stopped }
+        if picture != nil, (capabilities["promptCapabilities"] as? Object)?["image"] as? Bool != true {
+            throw Failure(L("\(provider.name) 看不了图片。请换一个 Agent，或移除图片后输入线索。"))
+        }
         let auth = capabilities["auth"] as? Object
         if auth?["status"] is Object {
             let state = try call("auth/status", [:])["state"] as? String
@@ -98,7 +101,9 @@ final class AgentSession {
         guard let prompt else { return identity }
         if let path = process.environment?["HOME"] { try provider.checkConfiguration(in: URL(fileURLWithPath: path)) }
         prompting = true
-        let finish = try call("session/prompt", ["sessionId": id, "prompt": [["type":"text", "text":prompt]]])
+        var content: [Object] = [["type":"text", "text":prompt]]
+        if let picture { content.insert(["type":"image", "mimeType":"image/jpeg", "data":picture.base64EncodedString()], at: 0) }
+        let finish = try call("session/prompt", ["sessionId": id, "prompt": content])
         guard finish["stopReason"] as? String == "end_turn", !reply.isEmpty else { throw stopped }
         return reply
     }

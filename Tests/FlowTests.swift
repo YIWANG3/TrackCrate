@@ -1,6 +1,8 @@
 import AppKit
 import JavaScriptCore
 import Combine
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Search, choose and download with fake command line tools. They log every call, so the counts are real.
 @MainActor
@@ -18,6 +20,7 @@ func checkFlow(settings: AppSettings) throws {
     let searches = temp.appendingPathComponent("searches"), requests = temp.appendingPathComponent("requests")
     let prompt = temp.appendingPathComponent("prompt"), fixed = temp.appendingPathComponent("fixed")
     let answer = temp.appendingPathComponent("answer"), sound = temp.appendingPathComponent("sound.opus")
+    let seen = temp.appendingPathComponent("seen.jpg")
     let real = Tools()
     _ = try Engine(tools: real, backend: "", root: temp, report: { _ in })
         .run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.3", "-c:a", "libopus", sound.path])
@@ -52,6 +55,7 @@ func checkFlow(settings: AppSettings) throws {
     """)
     try script("codex", """
     if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi
+    rm -f '\(seen.path)'; [ "$2" = --image ] && cp "$3" '\(seen.path)'
     cat > '\(prompt.path)'; echo asked >> '\(requests.path)'; cat '\(answer.path)'
     """)
     func lines(_ file: URL) -> Int { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count }
@@ -320,12 +324,12 @@ func checkFlow(settings: AppSettings) throws {
     try library.edit(reference, from: before42)
     model.similar(to: reference)
     precondition(model.isReady && model.asksAgent && !model.canChooseAgent)
-    model.options.evidence = "更安静 https://private.example"
+    model.note = "更安静"
     try Data(#"{"songs":[{"artist":"Iris","title":"Song7 (Live)"},{"artist":"Iris","title":"Song32"},{"artist":"Leo","title":"Song33"}],"suggested":true}"#.utf8).write(to: answer)
     model.submit()
     finish("similar songs")
     let sent = try String(contentsOf: prompt, encoding: .utf8)
-    precondition(sent.contains("更安静") && !sent.contains("private.example") && sent.contains("Iris · Song7") && !sent.contains("secret note") && !sent.contains("music.apple.com") && !sent.contains(folder.path))
+    precondition(sent.contains("更安静") && sent.contains("Iris · Song7") && !sent.contains("secret note") && !sent.contains("music.apple.com") && !sent.contains(folder.path))
     precondition(model.results.map(\.query) == ["Iris Song32", "Leo Song33"])
     model.options.forgetSong()
 
@@ -347,7 +351,10 @@ func checkFlow(settings: AppSettings) throws {
     // Without a name in the text the agent gets the clues, without the link.
     submit("")
     model.options.forgetSong()
-    model.options.evidence = "片尾字幕 Music by Iris"
+    let photo = temp.appendingPathComponent("photo.jpg")
+    try writePhoto(to: photo)
+    let shot = try CluePicture(at: photo)
+    model.options.picture = shot
     try Data(#"{"songs":[{"artist":"Iris","title":"Song44","reason":"字幕写了 Iris"}]}"#.utf8).write(to: answer)
     model.submit()
     finish("clues")
@@ -356,6 +363,12 @@ func checkFlow(settings: AppSettings) throws {
     model.submit()
     finish("question")
     precondition(model.entries.first?.text == "是哪一年的演出？" && model.results.isEmpty)
+    // What the user is asked for may come last, so a long question stays whole.
+    let long = "I can see " + String(repeating: "a portrait and ", count: 20) + "some text. Which artist or album is it?"
+    try Data(#"{"songs":[],"question":"\#(long)"}"#.utf8).write(to: answer)
+    model.submit()
+    finish("a long question")
+    precondition(long.count > 300 && model.entries.first?.text == long)
     model.options.forgetSong()
     print("PASS: the agent suggests songs with reasons, references and clues stay private, a known moment needs no agent")
 
@@ -452,7 +465,7 @@ func checkFlow(settings: AppSettings) throws {
     model.fetch(library.items.first { $0.id == puzzle }!)
     finish("unreadable video")
     precondition(model.target?.item == puzzle && model.results.isEmpty)
-    model.options.evidence = "弦乐开头，女声"
+    model.options.picture = shot
     try Data(#"{"songs":[{"artist":"Iris","title":"Song47","reason":"弦乐"},{"artist":"Leo","title":"Song48"}],"suggested":false}"#.utf8).write(to: answer)
     model.submit()
     finish("guesses")
@@ -469,7 +482,7 @@ func checkFlow(settings: AppSettings) throws {
 
     // Guesses for a moment that isn't in the catalog aren't ticked either.
     model.forget()
-    model.options.evidence = "弦乐开头，女声"
+    model.options.picture = shot
     model.submit()
     finish("free guesses")
     precondition(model.candidates.count == 2 && model.selected.isEmpty && model.results.allSatisfy { $0.item == nil })
@@ -477,52 +490,112 @@ func checkFlow(settings: AppSettings) throws {
 
     // The time belongs to the video. Without one it isn't used, with one it is saved along.
     model.options.position = "3点"
-    model.options.evidence = "00:10 Song49"
+    model.options.picture = shot
     model.submit()
     finish("time without a video")
-    precondition(model.results.map(\.query) == ["Song49"], model.entries.first?.text ?? "")
+    precondition(model.candidates.count == 2 && model.entries.isEmpty, model.entries.first?.text ?? "")
     model.note = "https://www.bilibili.com/video/BV12g4y137UA/?p=3"
     model.keepInput()
     precondition(model.collectionError.contains("时间点格式") && library.items.count == sofar)
     model.collectionError = ""
-    model.options.evidence = ""
+    model.options.picture = nil
     model.options.position = "01:23"
     model.keepInput()
     precondition(library.items.count == sofar + 1 && library.items[0].sources[0].seconds == 83)
     model.note = ""
 
-    // Text from a screenshot arrives late. It is for the song that was looked for when it was opened.
+    // A picture is read late. It is for the song that was looked for when it was opened.
+    func addPicture(_ file: URL) {
+        model.addPicture { try CluePicture(at: file) }
+        while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
     model.forget()
-    model.readClues { try await Task.sleep(for: .milliseconds(80)); return "late" }
+    model.addPicture { try await Task.sleep(for: .milliseconds(80)); return shot }
     precondition(model.reading)
     model.forget()
     RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-    precondition(model.options.evidence.isEmpty && !model.reading)
+    precondition(model.options.picture == nil && !model.reading)
     model.note = "https://youtu.be/ABC12345678\n片尾字幕\n00:10 Song49"
     precondition(model.hasClues && !model.submitsDownload)
     model.submit()
     finish("typed clues in main editor")
     precondition(model.results.map(\.query) == ["Song49"])
     model.note = "海边的歌"
-    model.readClues { "字幕" }
-    while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    precondition(model.options.evidence == "字幕" && model.note == "海边的歌" && model.hasClues)
-    model.readClues { "  " }
-    while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    precondition(!model.clueProblem.isEmpty && model.options.evidence == "字幕")
-    model.readClues { "https://youtu.be/ABC12345678" }
-    while model.reading { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    precondition(model.options.evidence == "https://youtu.be/ABC12345678" && !model.submitsDownload)
+    addPicture(photo)
+    precondition(model.options.picture == shot && model.note == "海边的歌" && model.hasClues && !model.submitsDownload)
+    addPicture(answer)
+    precondition(model.clueProblem == "打不开这张图片。" && model.options.picture == shot)
     model.removeImage()
     precondition(!model.hasClues && model.note == "海边的歌" && model.clueProblem.isEmpty)
+    // Words that were searched for before the picture came were about another song. A link stays, the picture is about it.
+    model.options.agent = false
+    model.note = "Song49"
+    model.submit()
+    finish("a search before the picture")
+    precondition(!model.results.isEmpty)
+    addPicture(answer)
+    precondition(model.note == "Song49" && !model.results.isEmpty, "It isn't a picture, so nothing changes")
+    addPicture(photo)
+    precondition(model.note.isEmpty && model.options.picture == shot && model.results.isEmpty && model.canSubmit)
+    model.note = "Song49 现场"
+    addPicture(photo)
+    precondition(model.note == "Song49 现场", "This has not been searched for yet")
+    model.forget()
+    model.note = "https://youtu.be/ABC12345678\n00:10 Song49"
+    model.submit()
+    finish("a video before the picture")
+    let linked = model.note
+    addPicture(photo)
+    precondition(model.note == linked && !linked.isEmpty)
     model.note = ""
     model.forget()
+
+    // The agent looks at the picture itself.
+    func sees() -> Bool { (try? Data(contentsOf: seen)) == shot.data }
+    try Data(#"{"songs":[{"artist":"Iris","title":"Song55"},{"artist":"Iris","title":"Song56"}],"suggested":true}"#.utf8).write(to: answer)
+    var looks = lines(requests)
+    addPicture(photo)
+    precondition(model.hasClues && model.canSubmit && model.action == "按线索找歌" && !model.canChooseAgent)
+    model.submit()
+    finish("a cover")
+    precondition(lines(requests) == looks + 1 && sees() && model.offered && model.results.map(\.query) == ["Iris Song55", "Iris Song56"], model.status)
+    looks = lines(requests)
+    // The text beside it names a song, but the picture is looked at all the same.
+    model.note = "https://youtu.be/ABC12345678\n片尾字幕\n00:10 Song49"
+    addPicture(photo)
+    model.submit()
+    finish("a moment in a picture")
+    let told = try String(contentsOf: prompt, encoding: .utf8)
+    precondition(lines(requests) == looks + 1 && sees() && told.contains("Song49") && told.contains("随附的图片"))
+    model.forget()
+    model.note = ""
+    model.similar(to: library.items.first { $0.id == apple }!)
+    addPicture(photo)
+    model.submit()
+    finish("a picture and a song like it")
+    precondition(lines(requests) == looks + 2 && sees())
+    model.removeImage()
+    precondition(model.options.picture == nil)
+    model.submit()
+    finish("without the picture")
+    precondition(lines(requests) == looks + 3 && !fm.fileExists(atPath: seen.path))
+    // Nothing comes of it, and the words beside it aren't searched for as if they were a song.
+    model.forget()
+    try Data(#"{"songs":[]}"#.utf8).write(to: answer)
+    model.note = "这张是谁的专辑"
+    addPicture(photo)
+    model.submit()
+    finish("an unknown cover")
+    precondition(model.results.isEmpty && model.entries.first?.failed == true)
+    model.note = ""
+    model.forget()
+    print("PASS: the agent gets the picture with every search, without the place it was taken")
 
     // One guess is downloaded. The other ones stay, and are songs of their own from then on.
     let riddle = try library.add([.bookmark(Discovery(link: URL(string: "https://youtu.be/ABC12345678"), seconds: 200, caption: ""))])
     model.fetch(library.items.first { $0.id == riddle }!)
     finish("another unreadable video")
-    model.options.evidence = "弦乐开头，女声"
+    model.options.picture = shot
     try Data(#"{"songs":[{"artist":"Iris","title":"Song50","reason":"弦乐"},{"artist":"Leo","title":"Song51"}],"suggested":false}"#.utf8).write(to: answer)
     model.submit()
     finish("more guesses")
@@ -1481,20 +1554,77 @@ func checkSites(settings: AppSettings) throws {
     model.note = "Four parts"
     let group = Song(id: "BV1iR4y127wd", title: "Four parts", channel: "U", site: .bilibili)
     model.results = [SongResult(query: "collection", songs: [group])]
+    // The parts of a video appear below it. The results stay, and the first part plays.
+    func plays(_ song: Song) -> Bool { model.player.tune?.source == .video(song.video) }
     model.listen(group)
-    wait("expand on preview") { !model.working }
+    wait("unfold on preview") { !model.working }
+    let four = model.parts[group.id] ?? []
+    precondition(four.map(\.title) == ["Part 1", "Part 2", "Part 3", "Part 4"] && model.unfolded == [group.id], model.status)
+    precondition(model.partTitle == nil && !model.isBatch && model.candidates.map(\.song) == [group] && plays(four[0]) && model.sound(group).isOn)
+    model.listen(four[2])
+    precondition(plays(four[2]) && model.sound(group).isOn && model.sound(four[0]) == .idle && !model.working)
+    model.listen(group)
+    precondition(plays(four[2]) && !model.sound(group).isOn, "The video pauses what it plays")
+    model.player.stop()
+    model.fold(group)
+    precondition(model.unfolded.isEmpty && model.parts[group.id] == four)
+    // They are known now. Nothing is downloaded before a part is chosen.
+    let reads = called("info BV1iR4y127wd")
+    model.download(group)
+    model.keep(group)
+    precondition(!model.working && model.unfolded == [group.id] && model.pendingDownloads.isEmpty && called("info BV1iR4y127wd") == reads && called("audio BV1iR4y127wd") == 0)
+    precondition(!library.contains(group.link))
+    // One part, while another one is still being downloaded.
+    model.download(four[3])
+    model.download(four[1])
+    precondition(model.working && model.isWaiting(four[1]) && !model.isWaiting(four[0]))
+    wait("two parts") { !model.working && model.pendingDownloads.isEmpty }
+    precondition(library.download(of: four[1].link) != nil && library.download(of: four[3].link) != nil && !model.isWaiting(four[1]))
+    precondition(library.items.contains { $0.title == "Part 2" } && library.playlists.isEmpty, "\(library.items.map(\.title))")
+    model.keep(four[0])
+    precondition(library.items.contains { $0.recording == four[0].link && $0.title == "Part 1" } && library.download(of: four[0].link) == nil)
+    // The rest, in two batches. All of them come into one playlist, in their order.
+    let limit = settings.maxBatchSize
+    settings.maxBatchSize = 1
+    model.downloadParts(of: group)
+    wait("the other parts") { !model.working && model.pendingDownloads.isEmpty }
+    settings.maxBatchSize = limit
+    let mine = four.compactMap { library.item(for: library.download(of: $0.link))?.id }
+    precondition(mine.count == 4 && called("audio BV1iR4y127wd") == 4 && library.playlists.map(\.name) == ["Four parts"], "\(library.playlists)")
+    precondition(library.playlists[0].songs == mine && model.partTitle == nil && model.results.count == 1, "\(library.playlists[0].songs) \(mine)")
+    model.downloadParts(of: group)
+    precondition(!model.working && library.playlists.count == 1)
+    for id in mine { try library.remove(id) }
+    try library.removePlaylist(library.playlists[0].id)
+    try four.compactMap { library.download(of: $0.link) }.forEach(fm.removeItem)
+    var synced = false
+    Task { await library.sync(); synced = true }
+    wait("their files are gone") { synced }
+    precondition(four.allSatisfy { library.download(of: $0.link) == nil })
+    // In a batch, a part is a version of the song. Searching for one song of the catalog, it is a version of that one.
+    model.results = [SongResult(query: "One", songs: [group], pick: group.id), SongResult(query: "Two", songs: [bili], pick: bili.id)]
+    model.choose(four[1], at: 0)
+    precondition(model.isBatch && model.results[0].picked == four[1] && model.results[0].songs == [group, four[1]] && model.selected == [0])
+    let wanted = Favorite(title: "Wanted", artist: "")
+    try library.add([wanted])
+    model.results = [SongResult(query: "Wanted", songs: [group], item: wanted.id)]
+    model.keep(four[2])
+    precondition(library.items.first { $0.id == wanted.id }?.recording == four[2].link && library.items.first { $0.id == wanted.id }?.title == "Wanted")
+    try library.remove(wanted.id)
+    model.clear()
+    precondition(model.parts.isEmpty && model.unfolded.isEmpty)
+    print("PASS: the parts of a video unfold among the results, play, wait in line and come into one playlist")
+    let audios = called("audio BV1iR4y127wd")
+    model.results = [SongResult(query: "collection", songs: [group])]
+    try model.showParts(four, title: group.title)
     precondition(model.partTitle == group.title && model.results.count == 4 && model.selected.count == 4, model.status)
-    list = TrackList(source: "Parts", rows: [], videoTitle: group.title, parts: model.results.compactMap(\.picked))
-    let stream = try engine.streams(list.parts[3].video)
+    list = TrackList(source: "Parts", rows: [], videoTitle: group.title, parts: four)
+    let stream = try engine.streams(four[3].video)
     precondition(stream.first?.url?.path == "/4.m4s")
     model.toggle(1)
     precondition(model.selected == [0, 2, 3])
     model.backFromParts()
     precondition(model.results.first?.songs == [group] && !model.isBatch)
-    model.download(group)
-    wait("expand on download") { !model.working }
-    precondition(model.isBatch && called("audio BV1iR4y127wd") == 0)
-    model.backFromParts()
     submit("https://www.bilibili.com/video/BV1iR4y127wd/?p=3")
     precondition(model.selected == [2])
     let oldLimit = settings.maxBatchSize
@@ -1505,7 +1635,7 @@ func checkSites(settings: AppSettings) throws {
     model.submit()
     wait("download all across two batches") { !model.working && model.pendingDownloads.isEmpty }
     let files = list.parts.compactMap { library.download(of: $0.link) }
-    precondition(Set(files).count == 4 && called("audio BV1iR4y127wd") == 4, "\(model.failures) \(model.status) \(files)")
+    precondition(Set(files).count == 4 && called("audio BV1iR4y127wd") == audios + 4, "\(model.failures) \(model.status) \(files)")
     let partIDs = files.compactMap { library.item(for: $0)?.id }
     precondition(Set(partIDs).count == 4 && library.playlists.contains { $0.songs == partIDs })
     precondition(model.selected.isEmpty && model.selectable.isEmpty)
@@ -1583,4 +1713,27 @@ func checkLinks() {
     precondition(!DouyinPage.isFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)) && DouyinPage.isFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
     precondition(Engine.seconds("59:21") == 3561 && Engine.seconds("1:00:01") == 3601 && Engine.seconds("") == nil && Engine.seconds("a:1") == nil)
     print("PASS: links of four sites are told apart, other addresses are refused")
+}
+
+/// A large picture that says where it was taken. The copy for the agent is smaller and doesn't.
+private func writePhoto(to file: URL) throws {
+    let context = CGContext(data: nil, width: 3000, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 3000, height: 1200))
+    func write(_ properties: [CFString: Any], to file: URL) {
+        let image = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(image, context.makeImage()!, properties as CFDictionary)
+        precondition(CGImageDestinationFinalize(image))
+    }
+    func properties(_ data: Data) -> [CFString: Any] {
+        CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil) as! [CFString: Any]
+    }
+    write([kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.85, kCGImagePropertyGPSLatitudeRef: "N"],
+           kCGImagePropertyOrientation: 6], to: file)
+    let original = properties(try Data(contentsOf: file)), sent = properties(try CluePicture(at: file).data)
+    precondition(original[kCGImagePropertyGPSDictionary] != nil && sent[kCGImagePropertyGPSDictionary] == nil)
+    // The photo was taken upright.
+    precondition(sent[kCGImagePropertyPixelWidth] as? Int == 800 && sent[kCGImagePropertyPixelHeight] as? Int == CluePicture.longest, "\(sent)")
+    precondition((sent[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
 }

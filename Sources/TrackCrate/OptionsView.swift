@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Vision
 import UniformTypeIdentifiers
 
 /// 更多条件: how to look for a song, below the panel's input.
@@ -62,10 +61,10 @@ struct OptionsView: View {
                     ProgressView().controlSize(.small).frame(width: 28)
                 } else {
                     Button(action: readImage) {
-                        Label { Text(lib.options.evidence.isEmpty ? L("添加图片") : L("更换图片")) } icon: { Glyph(.image, size: 16) }
+                        Label { Text(lib.options.picture == nil ? L("添加图片") : L("更换图片")) } icon: { Glyph(.image, size: 16) }
                     }
                     .buttonStyle(ChipStyle(selected: false))
-                    .help(L("在本机识别图片文字"))
+                    .help(lib.manualAgent ? L("找歌时把图片和提问一起交给 Agent") : L("找歌时把图片发给 \(lib.agentName) 看，使用订阅额度"))
                 }
                 if !lib.clueProblem.isEmpty {
                     Text(lib.clueProblem).foregroundStyle(.warning).lineLimit(1).help(lib.clueProblem)
@@ -134,15 +133,7 @@ struct OptionsView: View {
         panel.allowedContentTypes = [.image]
         panel.prompt = L("添加图片")
         guard inFront(panel.runModal) == .OK, let url = panel.url else { return }
-        lib.readClues {
-            try await Task.detached {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-                request.recognitionLevel = .accurate
-                try VNImageRequestHandler(url: url).perform([request])
-                return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-            }.value
-        }
+        lib.addPicture { try await Task.detached { try CluePicture(at: url) }.value }
     }
 }
 
